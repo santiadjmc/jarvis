@@ -10,6 +10,7 @@
     "start": "tsx src/backend/index.ts",
     "dev": "tsx watch src/backend/index.ts",
     "start:managed": "tsx src/backend/ProcessManager.ts",
+    "jarvis": "tsx src/cli/index.ts",
     "typecheck": "tsc --noEmit"
   },
   "keywords": [
@@ -35,7 +36,11 @@
     "node": ">=22.19"
   },
   "type": "commonjs",
+  "bin": {
+    "jarvis": "bin/jarvis.js"
+  },
   "dependencies": {
+    "@clack/prompts": "^1.9.0",
     "chalk": "^6.0.1",
     "cli-table3": "^0.6.5",
     "cors": "^2.8.6",

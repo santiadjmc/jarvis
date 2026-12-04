@@ -1,0 +1,390 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, copyFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { main } from "../../cli/index";
+import { parseCli, UsageError } from "../../cli/args";
+import { ENV_SPECS, specFor, validateEnvValue, maskSecret } from "../../cli/envCatalog";
+import { createScriptedPrompter } from "../../cli/ui";
+import { parseEnvText } from "../config/envFile";
+import { closeDb } from "../db/connection";
+import { repos } from "../db/repositories";
+import type { FetchLike } from "../ai/providers/types";
+
+const KEYS = ["JARVIS_DATA_DIR", "JARVIS_ENV_PATH", "JARVIS_CONFIG_PATH", "JARVIS_DB_PATH", "JARVIS_MASTER_KEY", "AI_API_KEY", "AI_BASE_URL", "AI_MODEL", "AI_DEEP_MODEL", "PORT", "HOST"];
+
+interface Sandbox { dir: string; env: string; config: string; backups: string; run(args: string[], extra?: Parameters<typeof main>[1]): Promise<{ code: number; out: string; err: string }> }
+
+async function sandbox(fn: (s: Sandbox) => Promise<void>, envText = "# Server\nPORT=3000\n\n# Auth\nJARVIS_MASTER_KEY=jvs_change_me_this_is_the_admin_key\n"): Promise<void> {
+    const saved = Object.fromEntries(KEYS.map(k => [k, process.env[k]]));
+    const dir = mkdtempSync(join(tmpdir(), "jarvis-cli-"));
+    for (const k of KEYS) delete process.env[k];
+    process.env.JARVIS_DATA_DIR = join(dir, "data");
+    process.env.JARVIS_ENV_PATH = join(dir, ".env");
+    writeFileSync(join(dir, ".env"), envText);
+    closeDb();
+    const s: Sandbox = {
+        dir, env: join(dir, ".env"), config: join(dir, "data", "jarvis.config.json"), backups: join(dir, "data", "backups"),
+        async run(args, extra = {}) {
+            let out = "", err = "";
+            const code = await main(args, { ui: null, stdout: x => { out += x; }, stderr: x => { err += x; }, ...extra });
+            return { code, out, err };
+        },
+    };
+    try { await fn(s); } finally {
+        closeDb();
+        for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+    }
+}
+
+const modelsFetch = (ids: string[]): FetchLike => async () => ({
+    ok: true, status: 200, statusText: "OK", body: null,
+    json: async () => ({ data: ids.map(id => ({ id })) }), text: async () => "",
+});
+const failingFetch: FetchLike = async () => { throw new Error("connection refused"); };
+
+// ---- parsing ----
+
+test("parseCli handles positionals, flags, short options and rejects unknown flags", () => {
+    const a = parseCli(["providers", "add", "--type", "openai", "--id=oa", "-y", "--json"]);
+    assert.deepEqual(a.positionals, ["providers", "add"]);
+    assert.equal(a.flags.type, "openai");
+    assert.equal(a.flags.id, "oa");
+    assert.equal(a.flags.yes, true);
+    assert.equal(a.flags.json, true);
+    assert.throws(() => parseCli(["--bogus"]), UsageError);
+});
+
+test("help, unknown command and usage errors return the right exit codes", async () => {
+    await sandbox(async s => {
+        const h = await s.run(["--help"]);
+        assert.equal(h.code, 0);
+        assert.match(h.out, /jarvis setup|setup /);
+        assert.equal((await s.run([])).code, 0);
+        const u = await s.run(["nope"]);
+        assert.equal(u.code, 2);
+        assert.match(u.err, /unknown command/);
+        const j = await s.run(["nope", "--json"]);
+        assert.ok(JSON.parse(j.out).error);
+        assert.match((await s.run(["subagents"])).out, /soon/);
+    });
+});
+
+// ---- catalog ----
+
+test("the settings catalog covers every key in .env.example", () => {
+    const example = parseEnvText(readFileSync(join(__dirname, "..", "..", "..", ".env.example"), "utf-8"));
+    const missing = Object.keys(example).filter(k => !specFor(k));
+    assert.deepEqual(missing, [], `add these to src/cli/envCatalog.ts: ${missing.join(", ")}`);
+    // And every default in the catalog that .env.example also sets must validate.
+    for (const spec of ENV_SPECS) {
+        if (spec.key === "JARVIS_MASTER_KEY") continue;
+        const v = example[spec.key] ?? spec.default;
+        if (v !== undefined) assert.equal(validateEnvValue(spec, v), undefined, `${spec.key}=${v}`);
+    }
+});
+
+test("validateEnvValue enforces types, ranges, enums and the master key rules", () => {
+    const v = (k: string, val: string) => validateEnvValue(specFor(k)!, val);
+    assert.match(v("PORT", "abc")!, /whole number/);
+    assert.match(v("PORT", "70000")!, /≤/);
+    assert.equal(v("PORT", "8080"), undefined);
+    assert.match(v("JARVIS_ROUTING", "sometimes")!, /one of/);
+    assert.match(v("TRUST_PROXY", "yes")!, /0, 1/);
+    assert.match(v("JARVIS_SEARXNG_URL", "nope")!, /URL/);
+    assert.match(v("CORS_ORIGINS", "http://ok.com, ftp://x")!, /http/);
+    assert.match(v("JARVIS_MASTER_KEY", "jvs_change_me_this_is_the_admin_key")!, /placeholder/);
+    assert.match(v("JARVIS_MASTER_KEY", "short")!, /32/);
+    assert.equal(v("SMTP_HOST", ""), undefined);
+    assert.ok(maskSecret("sk-ant-1234567890abcdef").includes("••••"));
+    assert.ok(!maskSecret("sk-ant-1234567890abcdef").includes("1234567890"));
+});
+
+// ---- config ----
+
+test("config set/get/unset: validated, comment-preserving, backed up, secrets masked", async () => {
+    await sandbox(async s => {
+        const set = await s.run(["config", "set", "PORT", "4000", "--json"]);
+        assert.equal(set.code, 0);
+        const j = JSON.parse(set.out);
+        assert.equal(j.restartNeeded, true);
+        assert.equal(j.backups.length, 1);
+        const text = readFileSync(s.env, "utf-8");
+        assert.ok(text.startsWith("# Server\nPORT=4000\n"), text);
+        assert.ok(text.includes("# Auth\n"));
+        assert.equal(readdirSync(s.backups).filter(f => f.startsWith(".env.")).length, 1);
+        assert.match(readFileSync(join(s.backups, readdirSync(s.backups)[0]), "utf-8"), /PORT=3000/);
+
+        const bad = await s.run(["config", "set", "PORT", "nope"]);
+        assert.equal(bad.code, 2);
+        assert.equal(parseEnvText(readFileSync(s.env, "utf-8")).PORT, "4000");
+        assert.equal((await s.run(["config", "set", "NOT_A_KEY", "1"])).code, 2);
+        assert.equal((await s.run(["config", "set", "NOT_A_KEY", "1", "--force"])).code, 0);
+
+        const gen = JSON.parse((await s.run(["config", "set", "JARVIS_MASTER_KEY", "--generate", "--json"])).out);
+        assert.match(gen.generatedValue, /^jvs_[A-Za-z0-9_-]{40,}$/);
+        const masked = JSON.parse((await s.run(["config", "get", "JARVIS_MASTER_KEY", "--json"])).out);
+        assert.ok(!masked.value.includes(gen.generatedValue));
+        assert.equal(masked.source, ".env");
+        const shown = JSON.parse((await s.run(["config", "get", "JARVIS_MASTER_KEY", "--show-secrets", "--json"])).out);
+        assert.equal(shown.value, gen.generatedValue);
+        const list = await s.run(["config", "list", "--json"]);
+        assert.ok(!list.out.includes(gen.generatedValue));
+        assert.equal((await s.run(["config", "set", "JARVIS_MASTER_KEY", "tooshort"])).code, 2);
+
+        const un = JSON.parse((await s.run(["config", "unset", "PORT", "--json"])).out);
+        assert.equal(un.removed, true);
+        const port = JSON.parse((await s.run(["config", "get", "PORT", "--json"])).out);
+        assert.equal(port.source, "default");
+        assert.equal(port.value, "3000");
+    });
+});
+
+test("config set --no-backup skips the backup; secrets can come from stdin", async () => {
+    await sandbox(async s => {
+        await s.run(["config", "set", "HOST", "127.0.0.1", "--no-backup"]);
+        assert.equal(existsSync(s.backups), false);
+        const r = await s.run(["config", "set", "SMTP_PASS", "--api-key-stdin"], { base: { readStdin: async () => "s3cret-pass\n" } });
+        assert.equal(r.code, 0);
+        assert.equal(parseEnvText(readFileSync(s.env, "utf-8")).SMTP_PASS, "s3cret-pass");
+        assert.ok(!r.out.includes("s3cret-pass"));
+    });
+});
+
+test("config edit (interactive) writes validated answers via the prompter", async () => {
+    await sandbox(async s => {
+        const ui = createScriptedPrompter([
+            "Server", ["PORT", "TRUST_PROXY"], // group, keys to change
+            "4321", true,                      // PORT text, TRUST_PROXY confirm
+            "__back",
+        ]);
+        const r = await s.run(["config", "edit"], { ui });
+        assert.equal(r.code, 0);
+        const env = parseEnvText(readFileSync(s.env, "utf-8"));
+        assert.equal(env.PORT, "4321");
+        assert.equal(env.TRUST_PROXY, "1");
+        assert.equal(ui.remaining(), 0);
+    });
+});
+
+// ---- providers & models ----
+
+test("providers add: secrets go to .env only, non-secrets to the config file; remove cleans the key", async () => {
+    await sandbox(async s => {
+        const add = await s.run(["providers", "add", "--type", "anthropic", "--id", "claude", "--api-key-stdin", "--offline", "--json"], { base: { readStdin: async () => "sk-ant-api03-SECRETVALUE\n" } });
+        assert.equal(add.code, 0, add.err + add.out);
+        const cfgText = readFileSync(s.config, "utf-8");
+        assert.ok(!cfgText.includes("SECRETVALUE"));
+        const cfg = JSON.parse(cfgText);
+        const p = cfg.providers.find((x: any) => x.id === "claude");
+        assert.equal(p.authMode, "api-key");
+        assert.equal(p.apiKeyEnv, "JARVIS_PROVIDER_CLAUDE_API_KEY");
+        assert.equal(parseEnvText(readFileSync(s.env, "utf-8")).JARVIS_PROVIDER_CLAUDE_API_KEY, "sk-ant-api03-SECRETVALUE");
+
+        const list = await s.run(["providers", "list", "--json"]);
+        assert.ok(!list.out.includes("SECRETVALUE"));
+        assert.equal(JSON.parse(list.out).providers.find((x: any) => x.id === "claude").keyConfigured, true);
+
+        const dup = await s.run(["providers", "add", "--type", "anthropic", "--id", "claude", "--api-key-stdin", "--offline"], { base: { readStdin: async () => "k" } });
+        assert.equal(dup.code, 1);
+
+        // roles still use the synthesized default provider, so removing claude is fine
+        const rm = await s.run(["providers", "remove", "claude", "--yes", "--json"]);
+        assert.equal(rm.code, 0, rm.err);
+        assert.equal(parseEnvText(readFileSync(s.env, "utf-8")).JARVIS_PROVIDER_CLAUDE_API_KEY, undefined);
+        assert.equal((await s.run(["providers", "remove", "claude"])).code, 2);
+    });
+});
+
+test("anthropic setup-token needs an explicit --experimental acknowledgement; keyless providers need no key", async () => {
+    await sandbox(async s => {
+        const r = await s.run(["providers", "add", "--type", "anthropic", "--id", "sub", "--auth-mode", "setup-token", "--api-key-stdin", "--offline"], { base: { readStdin: async () => "sk-ant-oat01-x" } });
+        assert.equal(r.code, 2);
+        assert.match(r.err, /EXPERIMENTAL/);
+        assert.equal(existsSync(s.config), false);
+        const ok = await s.run(["providers", "add", "--type", "anthropic", "--id", "sub", "--auth-mode", "setup-token", "--experimental", "--api-key-stdin", "--offline"], { base: { readStdin: async () => "sk-ant-oat01-x" } });
+        assert.equal(ok.code, 0, ok.err);
+        assert.equal(JSON.parse(readFileSync(s.config, "utf-8")).providers.find((p: any) => p.id === "sub").authMode, "setup-token");
+        const local = await s.run(["providers", "add", "--type", "openai-compatible", "--id", "lm", "--base-url", "http://127.0.0.1:1234/v1", "--no-key", "--offline"]);
+        assert.equal(local.code, 0, local.err);
+        const missing = await s.run(["providers", "add", "--type", "openai", "--id", "oa", "--offline"]);
+        assert.equal(missing.code, 2);
+    });
+});
+
+test("providers test runs a live (mocked) connection test and reports failures via exit code", async () => {
+    await sandbox(async s => {
+        await s.run(["providers", "add", "--type", "openai-compatible", "--id", "lm", "--base-url", "http://127.0.0.1:1234/v1", "--flavor", "generic", "--no-key", "--offline"]);
+        const ok = await s.run(["providers", "test", "lm", "--json"], { base: { fetchImpl: modelsFetch(["a", "b"]) } });
+        assert.equal(ok.code, 0, ok.out + ok.err);
+        assert.equal(JSON.parse(ok.out).results[0].modelCount, 2);
+        const bad = await s.run(["providers", "test", "lm", "--json"], { base: { fetchImpl: failingFetch } });
+        assert.equal(bad.code, 1);
+        assert.equal(JSON.parse(bad.out).results[0].ok, false);
+    });
+});
+
+test("models discover/add/alias/roles/remove round trip", async () => {
+    await sandbox(async s => {
+        await s.run(["providers", "add", "--type", "openai-compatible", "--id", "lm", "--base-url", "http://127.0.0.1:1234/v1", "--flavor", "generic", "--no-key", "--offline"]);
+        const f = modelsFetch(["chat-a", "chat-b", "text-embedding-x"]);
+        const peek = await s.run(["models", "discover", "--provider", "lm", "--json"], { base: { fetchImpl: f } });
+        assert.equal(JSON.parse(peek.out).providers.lm.found.length, 3);
+        const added = await s.run(["models", "discover", "--provider", "lm", "--yes", "--json"], { base: { fetchImpl: f } });
+        assert.equal(added.code, 0, added.err + added.out);
+        const refs = JSON.parse((await s.run(["models", "list", "--json"])).out).models.map((m: any) => m.ref);
+        assert.ok(refs.includes("lm/chat-a") && refs.includes("lm/text-embedding-x"));
+
+        const roles = await s.run(["models", "roles", "--fast", "lm/chat-a", "--deep", "lm/chat-b", "--embedding", "lm/text-embedding-x", "--json"]);
+        assert.equal(roles.code, 0, roles.err);
+        assert.deepEqual(JSON.parse(roles.out).roles, { fast: "lm/chat-a", deep: "lm/chat-b", embedding: "lm/text-embedding-x" });
+        assert.equal((await s.run(["models", "alias", "lm/chat-a", "quick"])).code, 0);
+        assert.equal(JSON.parse(readFileSync(s.config, "utf-8")).models.find((m: any) => m.ref === "lm/chat-a").alias, "quick");
+        const inUse = await s.run(["models", "remove", "lm/chat-a"]);
+        assert.equal(inUse.code, 1);
+        assert.match(inUse.err, /role/);
+        assert.equal((await s.run(["models", "roles", "--subagent", "none"])).code, 0);
+    });
+});
+
+// ---- data ----
+
+function seed(): void {
+    const r = repos();
+    r.memories.insert({ id: "m1", content: "Franco likes espresso" });
+    r.memories.insert({ id: "m2", content: "Server runs on port 3000" });
+}
+
+test("data: stats, memory pin/search/delete and JSON output", async () => {
+    await sandbox(async s => {
+        seed();
+        const st = JSON.parse((await s.run(["data", "stats", "--json"])).out);
+        assert.equal(st.memories.total, 2);
+        const found = JSON.parse((await s.run(["data", "memories", "search", "espresso", "--json"])).out);
+        assert.equal(found.memories[0].id, "m1");
+        assert.equal((await s.run(["data", "memories", "pin", "m1"])).code, 0);
+        assert.equal(JSON.parse((await s.run(["data", "memories", "show", "m1", "--json"])).out).pinned, true);
+        assert.equal((await s.run(["data", "memories", "delete", "m2"])).code, 2, "needs --yes without a terminal");
+        assert.equal((await s.run(["data", "memories", "delete", "m2", "--yes"])).code, 0);
+        assert.equal(repos().memories.count(), 1);
+    });
+});
+
+test("data clear refuses without confirmation, then backs up before deleting", async () => {
+    await sandbox(async s => {
+        seed();
+        const no = await s.run(["data", "clear", "memories"]);
+        assert.notEqual(no.code, 0);
+        assert.equal(repos().memories.count(), 2);
+        assert.equal((await s.run(["data", "clear", "bogus", "--yes"])).code, 2);
+
+        const yes = await s.run(["data", "clear", "memories", "--yes", "--json"]);
+        assert.equal(yes.code, 0, yes.err);
+        const j = JSON.parse(yes.out);
+        assert.equal(j.removed.memories, 2);
+        assert.equal(repos().memories.count(), 0);
+        const backup = JSON.parse(readFileSync(j.backup, "utf-8"));
+        assert.equal(backup.memories.length, 2);
+        assert.ok(j.backup.startsWith(s.backups));
+
+        // --no-backup is ignored for data clears
+        seed();
+        const again = JSON.parse((await s.run(["data", "clear", "all", "--yes", "--no-backup", "--json"])).out);
+        assert.ok(existsSync(again.backup));
+    });
+});
+
+test("data clear (interactive) requires typing the scope word", async () => {
+    await sandbox(async s => {
+        seed();
+        const wrong = await s.run(["data", "clear", "memories"], { ui: createScriptedPrompter(["yes"]) });
+        assert.equal(wrong.code, 1);
+        assert.equal(repos().memories.count(), 2);
+        const right = await s.run(["data", "clear", "memories"], { ui: createScriptedPrompter(["memories"]) });
+        assert.equal(right.code, 0);
+        assert.equal(repos().memories.count(), 0);
+    });
+});
+
+test("data export writes a private JSON file", async () => {
+    await sandbox(async s => {
+        seed();
+        const out = join(s.dir, "export.json");
+        const r = await s.run(["data", "export", "--out", out, "--json"]);
+        assert.equal(r.code, 0, r.err);
+        assert.equal(JSON.parse(readFileSync(out, "utf-8")).memories.length, 2);
+    });
+});
+
+// ---- doctor & setup ----
+
+test("doctor flags the placeholder master key, then passes after setup", async () => {
+    await sandbox(async s => {
+        const bad = JSON.parse((await s.run(["doctor", "--offline", "--json"])).out);
+        assert.equal(bad.ok, false);
+        assert.equal(bad.checks.find((c: any) => c.id === "master-key").status, "fail");
+        assert.ok(bad.checks.find((c: any) => c.id === "master-key").fix);
+
+        const setup = await s.run(["setup", "--yes", "--offline", "--json", "--type", "openai-compatible", "--id", "lm", "--base-url", "http://127.0.0.1:1234/v1", "--no-key", "--no-models", "--port", "4100", "--origins", "https://jarvis.example.com"]);
+        assert.equal(setup.code, 0, setup.err + setup.out);
+        const sj = JSON.parse(setup.out);
+        assert.match(sj.masterKey, /^jvs_/);
+        const env = parseEnvText(readFileSync(s.env, "utf-8"));
+        assert.equal(env.JARVIS_MASTER_KEY, sj.masterKey);
+        assert.equal(env.PORT, "4100");
+        assert.equal(env.CORS_ORIGINS, "https://jarvis.example.com");
+
+        const good = JSON.parse((await s.run(["doctor", "--offline", "--json"])).out);
+        assert.equal(good.checks.find((c: any) => c.id === "master-key").status, "ok");
+        assert.equal(good.checks.find((c: any) => c.id === "database").status, "ok");
+    });
+});
+
+test("doctor reports provider failures with a fix and a non-zero exit", async () => {
+    await sandbox(async s => {
+        await s.run(["config", "set", "JARVIS_MASTER_KEY", "--generate"]);
+        await s.run(["providers", "add", "--type", "openai-compatible", "--id", "lm", "--base-url", "http://127.0.0.1:1234/v1", "--flavor", "generic", "--no-key", "--offline"]);
+        const r = await s.run(["doctor", "--json"], { base: { fetchImpl: failingFetch } });
+        assert.equal(r.code, 1);
+        const lm = JSON.parse(r.out).checks.find((c: any) => c.id === "provider:lm");
+        assert.equal(lm.status, "fail");
+        assert.ok(lm.fix);
+    });
+});
+
+test("setup wizard (scripted): server, key, provider, models, roles, features", async () => {
+    await sandbox(async s => {
+        const dataDir = process.env.JARVIS_DATA_DIR!;
+        const ui = createScriptedPrompter([
+            dataDir,                       // data dir
+            "127.0.0.1",                   // host
+            "4200",                        // PORT
+            false, "",                     // TRUST_PROXY, CORS_ORIGINS
+            "openai-compatible",           // provider type
+            "http://127.0.0.1:1234/v1",    // base url (Ollama probe fails in the mock)
+            "",                            // api key (blank = none)
+            "lm",                          // provider id
+            ["chat-a", "chat-b"],          // models to add
+            false,                         // add another provider?
+            "lm/chat-a", "lm/chat-b", "lm/chat-b" /* embedding: any */, "__none__", // roles
+            true,                          // remove placeholder default provider
+            ["searxng"],                   // features
+            "http://searx.local:8080",     // JARVIS_SEARXNG_URL
+        ]);
+        const models = modelsFetch(["chat-a", "chat-b"]);
+        const noOllama: FetchLike = (url, init) => (url.endsWith("/api/version") ? failingFetch(url, init) : models(url, init));
+        const r = await s.run(["setup"], { ui, base: { fetchImpl: noOllama } });
+        assert.equal(r.code, 0, r.err);
+        assert.equal(ui.remaining(), 0);
+        const env = parseEnvText(readFileSync(s.env, "utf-8"));
+        assert.equal(env.HOST, "127.0.0.1");
+        assert.equal(env.PORT, "4200");
+        assert.match(env.JARVIS_MASTER_KEY, /^jvs_/);
+        assert.equal(env.JARVIS_SEARXNG_URL, "http://searx.local:8080");
+        const cfg = JSON.parse(readFileSync(s.config, "utf-8"));
+        assert.deepEqual(cfg.providers.map((p: any) => p.id), ["lm"]);
+        assert.equal(cfg.roles.fast, "lm/chat-a");
+        assert.equal(cfg.defaultProvider, "lm");
+    });
+});
