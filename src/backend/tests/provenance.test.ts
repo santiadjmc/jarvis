@@ -4,6 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import scheduleTools from "../tools/implementations/schedule";
+import subagentTools from "../tools/implementations/subagents";
 import memoryTools from "../tools/implementations/memory";
 import { listDueTasks, listTasks, addTask, removeTask, markRan } from "../agent/Scheduler/taskStore";
 import { searchMemory } from "../agent/Memory/memoryStore";
@@ -17,7 +18,7 @@ process.env.JARVIS_DATA_DIR = mkdtempSync(join(tmpdir(), "jarvis-provenance-"));
 // No embedding server in tests: memory falls back to substring search.
 (llmClient as any).embedSingle = async () => { throw new Error("no embeddings in tests"); };
 
-const tool = (name: string) => [...scheduleTools, ...memoryTools].find(t => t.name === name)!;
+const tool = (name: string) => [...scheduleTools, ...subagentTools, ...memoryTools].find(t => t.name === name)!;
 const tainted = { clientId: "c", requestId: "r", provenance: { tainted: true, sources: ["gmail_read_message"] } };
 const clean = { clientId: "c", requestId: "r", provenance: { tainted: false, sources: [] } };
 

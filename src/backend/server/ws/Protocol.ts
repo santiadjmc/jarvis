@@ -62,6 +62,19 @@ export const CancelMessageSchema = z.object({
     requestId: z.string(),
 });
 
+export const SubagentCancelMessageSchema = z.object({
+    type: z.literal("subagent_cancel"),
+    id: z.string().uuid(),
+    runId: z.string().min(1).max(100),
+});
+
+export const SubagentListMessageSchema = z.object({
+    type: z.literal("subagent_list"),
+    id: z.string().uuid(),
+    status: z.enum(["queued", "running", "succeeded", "failed", "cancelled", "timeout"]).optional(),
+    limit: z.number().int().min(1).max(200).optional(),
+});
+
 export const PingMessageSchema = z.object({
     type: z.literal("ping"),
     id: z.string().uuid(),
@@ -84,6 +97,8 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     ToolExecuteResultMessageSchema,
     SpeakMessageSchema,
     CancelMessageSchema,
+    SubagentCancelMessageSchema,
+    SubagentListMessageSchema,
     PingMessageSchema,
     ConfigMessageSchema,
 ]);
