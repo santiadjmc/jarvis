@@ -196,6 +196,8 @@ All configuration lives in environment variables, loaded from `.env` in the repo
 | `OLLAMA_BASE_URL` | `AI_BASE_URL` without `/v1` | Native Ollama API, used for embeddings and model discovery. |
 | `OLLAMA_EMBEDDING_MODEL` | `nomic-embed-text` | Embedding model for memory recall. |
 
+> **Multiple providers / models:** Anthropic (API key recommended; `setup-token` is experimental and, per Anthropic's [terms](https://code.claude.com/docs/en/legal-and-compliance), subscription OAuth is intended for Claude Code/native Anthropic apps, so use it only with Anthropic's permission), OpenAI and any number of OpenAI-compatible endpoints can be configured side by side with `<provider>/<model>` refs. See [docs/providers.md](docs/providers.md); the `AI_*` variables above keep working when no config file exists.
+
 ### Agent, tools and chat
 
 | Variable | Default | Purpose |

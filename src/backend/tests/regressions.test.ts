@@ -140,7 +140,7 @@ test("cancelling a chat stream closes the upstream LLM connection (dev H2)", { t
     });
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
     const port = (server.address() as import("node:net").AddressInfo).port;
-    const client = llmClient as any;
+    const client = llmClient.getAdapter() as any;
     const previousBase = client.baseUrl;
     client.baseUrl = `http://127.0.0.1:${port}/v1`;
     // Resolves on the n-th upstream close; the test's own timeout catches a leak.
@@ -387,7 +387,7 @@ test("streamed tool calls are kept when the server sends no finish_reason (dev L
         res.end("data: [DONE]\n\n");
     });
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-    const client = llmClient as any;
+    const client = llmClient.getAdapter() as any;
     const previousBase = client.baseUrl;
     client.baseUrl = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}/v1`;
     try {

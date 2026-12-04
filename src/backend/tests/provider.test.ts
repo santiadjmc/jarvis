@@ -21,7 +21,7 @@ test("parseProvider", () => {
 test("chat body: keep_alive only for ollama", async () => {
     for (const [prov, expect] of [["ollama", true], ["openai", false]] as const) {
         const { default: client } = await freshClient(prov);
-        const body = (client as any).buildChatBody({ model: "m", messages: [{ role: "user", content: "hi" }], keepAlive: -1 }, false);
+        const body = (client.getAdapter() as any).buildChatBody({ model: "m", messages: [{ role: "user", content: "hi" }], keepAlive: -1 }, false);
         assert.equal("keep_alive" in body, expect, prov);
     }
 });
