@@ -23,6 +23,7 @@ import { closeBrowser } from "./agent/Browser/browserSession";
 import type { AuthenticatedClient } from "./types/ws";
 import Log from "./Log";
 import { v4 as uuid } from "uuid";
+import { subagentManager } from "./agent/Subagent/subagentRunner";
 import { installCrashHandlers } from "./utils/crashHandlers";
 
 const PORT = parseInt(process.env.PORT || "3000", 10);
@@ -104,6 +105,29 @@ async function boot(): Promise<void> {
             }
             aiOrchestrator.cancelStream(message.requestId);
         }
+    });
+
+    messageRouter.register("subagent_cancel", (client, message) => {
+        if (message.type !== "subagent_cancel") return;
+        if (!authService.hasPermission(client.apiKeyId, "tools:execute")) {
+            Log.warn("Subagent cancel rejected: missing tools:execute permission", { clientId: client.id });
+            return;
+        }
+        if (!subagentManager.cancel(message.runId, "Cancelled by user")) {
+            Log.info("Subagent cancel ignored: run not active", { clientId: client.id, runId: message.runId });
+        }
+    });
+
+    messageRouter.register("subagent_list", (client, message) => {
+        if (message.type !== "subagent_list") return;
+        if (!authService.hasPermission(client.apiKeyId, "tools:execute")) return;
+        const runs = subagentManager.list({ status: message.status, limit: message.limit ?? 50 }).map(r => ({
+            runId: r.id, parentRunId: r.parentRunId ?? undefined, agent: r.agent, status: r.status, mode: r.mode,
+            model: r.model ?? undefined, task: r.task, result: r.result ?? undefined, error: r.error ?? undefined,
+            createdAt: r.createdAt, startedAt: r.startedAt ?? undefined, finishedAt: r.finishedAt ?? undefined,
+            usage: { promptTokens: r.promptTokens, completionTokens: r.completionTokens },
+        }));
+        connectionManager.send(client.id, JSON.stringify({ type: "subagent_list_response", id: uuid(), requestId: message.id, runs }));
     });
 
     messageRouter.register("tool_response", (client, message) => {

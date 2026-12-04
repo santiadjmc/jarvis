@@ -98,13 +98,16 @@ export class CalendarRepository {
     }
 }
 
-export type SubagentStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+export type SubagentStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "timeout";
+export const SUBAGENT_TERMINAL: readonly SubagentStatus[] = ["succeeded", "failed", "cancelled", "timeout"];
 
 export interface SubagentRunRecord {
     id: string;
     agent: string;
+    /** The input: instructions given to the subagent. */
     task: string;
     status: SubagentStatus;
+    /** The output: the subagent's final report. */
     result: string | null;
     error: string | null;
     clientId: string | null;
@@ -113,37 +116,76 @@ export interface SubagentRunRecord {
     createdAt: number;
     startedAt: number | null;
     finishedAt: number | null;
+    model: string | null;
+    mode: "sync" | "background";
+    depth: number;
+    origin: "user" | "external";
+    tainted: boolean;
+    taintSources: string[];
+    promptTokens: number;
+    completionTokens: number;
+    steps: number;
+}
+
+export interface SubagentFinish {
+    result?: string | null;
+    error?: string | null;
+    model?: string | null;
+    promptTokens?: number;
+    completionTokens?: number;
+    steps?: number;
+    tainted?: boolean;
+    taintSources?: string[];
 }
 
 export class SubagentRunRepository {
     constructor(private db: DatabaseSync) {}
 
     private map(r: Row): SubagentRunRecord {
+        let taintSources: string[] = [];
+        try { taintSources = r.taint_sources ? JSON.parse(r.taint_sources) : []; } catch { /* ignore corrupt */ }
         return {
             id: r.id, agent: r.agent, task: r.task, status: r.status, result: r.result ?? null, error: r.error ?? null,
             clientId: r.client_id ?? null, conversationId: r.conversation_id ?? null, parentRunId: r.parent_run_id ?? null,
             createdAt: r.created_at, startedAt: r.started_at ?? null, finishedAt: r.finished_at ?? null,
+            model: r.model ?? null, mode: r.mode === "sync" ? "sync" : "background", depth: Number(r.depth ?? 0),
+            origin: r.origin === "external" ? "external" : "user", tainted: !!r.tainted, taintSources,
+            promptTokens: Number(r.prompt_tokens ?? 0), completionTokens: Number(r.completion_tokens ?? 0), steps: Number(r.steps ?? 0),
         };
     }
-    create(r: { id?: string; agent: string; task: string; clientId?: string | null; conversationId?: string | null; parentRunId?: string | null; createdAt?: number }): SubagentRunRecord {
+    create(r: {
+        id?: string; agent: string; task: string; clientId?: string | null; conversationId?: string | null; parentRunId?: string | null; createdAt?: number;
+        model?: string | null; mode?: "sync" | "background"; depth?: number; origin?: "user" | "external";
+    }): SubagentRunRecord {
         const id = r.id ?? uuid();
-        this.db.prepare("INSERT INTO subagent_runs (id, agent, task, status, client_id, conversation_id, parent_run_id, created_at) VALUES (?, ?, ?, 'queued', ?, ?, ?, ?)")
-            .run(id, r.agent, r.task, r.clientId ?? null, r.conversationId ?? null, r.parentRunId ?? null, r.createdAt ?? Date.now());
+        this.db.prepare("INSERT INTO subagent_runs (id, agent, task, status, client_id, conversation_id, parent_run_id, created_at, model, mode, depth, origin) VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)")
+            .run(id, r.agent, r.task, r.clientId ?? null, r.conversationId ?? null, r.parentRunId ?? null, r.createdAt ?? Date.now(),
+                r.model ?? null, r.mode ?? "background", r.depth ?? 0, r.origin ?? "user");
         return this.get(id)!;
     }
     get(id: string): SubagentRunRecord | null {
         const row = this.db.prepare("SELECT * FROM subagent_runs WHERE id = ?").get(id) as Row | undefined;
         return row ? this.map(row) : null;
     }
-    markRunning(id: string, at = Date.now()): void {
-        this.db.prepare("UPDATE subagent_runs SET status = 'running', started_at = ? WHERE id = ?").run(at, id);
+    markRunning(id: string, at = Date.now(), model?: string | null): void {
+        this.db.prepare("UPDATE subagent_runs SET status = 'running', started_at = ?, model = COALESCE(?, model) WHERE id = ?").run(at, model ?? null, id);
     }
-    finish(id: string, status: "succeeded" | "failed" | "cancelled", out: { result?: string | null; error?: string | null } = {}, at = Date.now()): void {
-        this.db.prepare("UPDATE subagent_runs SET status = ?, result = ?, error = ?, finished_at = ? WHERE id = ?").run(status, out.result ?? null, out.error ?? null, at, id);
+    /** Only moves a run that is not already terminal, so a late executor result can't overwrite a cancel/timeout. */
+    finish(id: string, status: "succeeded" | "failed" | "cancelled" | "timeout", out: SubagentFinish = {}, at = Date.now()): boolean {
+        const res = this.db.prepare(`UPDATE subagent_runs SET status = ?, result = ?, error = ?, finished_at = ?,
+            model = COALESCE(?, model), prompt_tokens = ?, completion_tokens = ?, steps = ?, tainted = ?, taint_sources = ?
+            WHERE id = ? AND status IN ('queued','running')`)
+            .run(status, out.result ?? null, out.error ?? null, at, out.model ?? null, out.promptTokens ?? 0, out.completionTokens ?? 0,
+                out.steps ?? 0, out.tainted ? 1 : 0, JSON.stringify(out.taintSources ?? []), id);
+        return Number(res.changes) > 0;
     }
-    list(opts: { status?: SubagentStatus; limit?: number } = {}): SubagentRunRecord[] {
-        const rows = this.db.prepare(`SELECT * FROM subagent_runs ${opts.status ? "WHERE status = ?" : ""} ORDER BY created_at DESC LIMIT ?`)
-            .all(...(opts.status ? [opts.status] : []), opts.limit ?? 50) as Row[];
+    list(opts: { status?: SubagentStatus; limit?: number; parentRunId?: string } = {}): SubagentRunRecord[] {
+        const where: string[] = [];
+        const args: (string | number)[] = [];
+        if (opts.status) { where.push("status = ?"); args.push(opts.status); }
+        if (opts.parentRunId) { where.push("parent_run_id = ?"); args.push(opts.parentRunId); }
+        const rows = this.db.prepare(`SELECT * FROM subagent_runs ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY created_at DESC LIMIT ?`)
+            .all(...args, opts.limit ?? 50) as Row[];
         return rows.map(r => this.map(r));
     }
     /** Runs that were queued/running when the process died. */

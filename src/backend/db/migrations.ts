@@ -151,6 +151,42 @@ CREATE TRIGGER messages_ad AFTER DELETE ON messages WHEN old.role IN ('user','as
 END;
 `,
     },
+    {
+        version: 2,
+        name: "subagent run lifecycle: timeout status, model, usage, mode, depth, taint",
+        // SQLite cannot alter a CHECK constraint, so the table is rebuilt (rows are kept).
+        sql: `
+CREATE TABLE subagent_runs_v2 (
+    id TEXT PRIMARY KEY,
+    agent TEXT NOT NULL,
+    task TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','succeeded','failed','cancelled','timeout')),
+    result TEXT,
+    error TEXT,
+    client_id TEXT,
+    conversation_id TEXT,
+    parent_run_id TEXT,
+    created_at INTEGER NOT NULL,
+    started_at INTEGER,
+    finished_at INTEGER,
+    model TEXT,
+    mode TEXT NOT NULL DEFAULT 'background',
+    depth INTEGER NOT NULL DEFAULT 0,
+    origin TEXT NOT NULL DEFAULT 'user',
+    tainted INTEGER NOT NULL DEFAULT 0,
+    taint_sources TEXT,
+    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0,
+    steps INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO subagent_runs_v2 (id, agent, task, status, result, error, client_id, conversation_id, parent_run_id, created_at, started_at, finished_at)
+    SELECT id, agent, task, status, result, error, client_id, conversation_id, parent_run_id, created_at, started_at, finished_at FROM subagent_runs;
+DROP TABLE subagent_runs;
+ALTER TABLE subagent_runs_v2 RENAME TO subagent_runs;
+CREATE INDEX idx_subagent_runs_status ON subagent_runs(status, created_at DESC);
+CREATE INDEX idx_subagent_runs_parent ON subagent_runs(parent_run_id);
+`,
+    },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

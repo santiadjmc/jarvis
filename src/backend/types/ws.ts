@@ -21,6 +21,8 @@ export type ClientMessage =
     | ToolExecuteResultMessage
     | SpeakMessage
     | CancelMessage
+    | SubagentCancelMessage
+    | SubagentListMessage
     | PingMessage
     | ConfigMessage;
 
@@ -86,6 +88,21 @@ export interface CancelMessage {
     requestId: string;
 }
 
+/** Cancel a subagent run (queued or running) and any runs it spawned. */
+export interface SubagentCancelMessage {
+    type: "subagent_cancel";
+    id: string;
+    runId: string;
+}
+
+/** Ask for recent subagent runs; answered with `subagent_list_response`. */
+export interface SubagentListMessage {
+    type: "subagent_list";
+    id: string;
+    status?: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "timeout";
+    limit?: number;
+}
+
 export interface PingMessage {
     type: "ping";
     id: string;
@@ -111,7 +128,61 @@ export type ServerMessage =
     | PongMessage
     | ConfigResponseMessage
     | GoogleAccountStatusMessage
-    | SessionCreatedMessage;
+    | SessionCreatedMessage
+    | SubagentEventMessage
+    | SubagentListResponseMessage;
+
+/**
+ * Subagent progress (protocol v1). Optional and additive: clients that don't know `subagent_event` ignore it.
+ * See docs/subagents.md.
+ */
+export interface SubagentEventMessage {
+    type: "subagent_event";
+    id: string;
+    v: number;
+    event: "queued" | "started" | "progress" | "tool_call" | "tool_result" | "completed" | "failed" | "cancelled" | "timeout";
+    runId: string;
+    parentRunId?: string;
+    agent: string;
+    mode: "sync" | "background";
+    depth: number;
+    status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "timeout";
+    model?: string;
+    delta?: string;
+    tool?: string;
+    success?: boolean;
+    step?: number;
+    error?: string;
+    result?: string;
+    usage?: { promptTokens: number; completionTokens: number };
+    durationMs?: number;
+    tainted?: boolean;
+    timestamp: number;
+}
+
+export interface SubagentRunSummary {
+    runId: string;
+    parentRunId?: string;
+    agent: string;
+    status: SubagentEventMessage["status"];
+    mode: "sync" | "background";
+    model?: string;
+    task: string;
+    result?: string;
+    error?: string;
+    createdAt: number;
+    startedAt?: number;
+    finishedAt?: number;
+    usage: { promptTokens: number; completionTokens: number };
+}
+
+/** Reply to a client `subagent_list` request. */
+export interface SubagentListResponseMessage {
+    type: "subagent_list_response";
+    id: string;
+    requestId: string;
+    runs: SubagentRunSummary[];
+}
 
 export interface TokenMessage {
     type: "token";
@@ -121,6 +192,8 @@ export interface TokenMessage {
     kind?: "assistant" | "thinking";
     proactive?: boolean;
     subagent?: boolean;
+    /** Set (with `subagent`) on messages that belong to a persisted subagent run. */
+    subagentRunId?: string;
 }
 
 export interface StreamEndMessage {
@@ -132,6 +205,8 @@ export interface StreamEndMessage {
     model: string;
     proactive?: boolean;
     subagent?: boolean;
+    /** Set (with `subagent`) on messages that belong to a persisted subagent run. */
+    subagentRunId?: string;
 }
 
 export interface StatusMessage {

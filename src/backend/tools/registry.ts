@@ -9,6 +9,7 @@ import shellTools from "./implementations/shell";
 import webTools from "./implementations/web";
 import memoryTools from "./implementations/memory";
 import scheduleTools from "./implementations/schedule";
+import subagentTools from "./implementations/subagents";
 import codeTools from "./implementations/code";
 import emailTools from "./implementations/email";
 import networkTools from "./implementations/network";
@@ -33,7 +34,7 @@ class ToolRegistry {
     private init(): void {
         if (this.initialized) return;
         this.initialized = true;
-        for (const spec of [...systemTools, ...fileTools, ...shellTools, ...webTools, ...memoryTools, ...scheduleTools, ...codeTools, ...emailTools, ...networkTools, ...utilityTools, ...gitTools, ...calendarTools, ...browserTools, ...gmailTools, ...googleCalendarTools, ...driveTools, ...youtubeTools, ...googleAccountTools, ...deviceTools]) {
+        for (const spec of [...systemTools, ...fileTools, ...shellTools, ...webTools, ...memoryTools, ...scheduleTools, ...subagentTools, ...codeTools, ...emailTools, ...networkTools, ...utilityTools, ...gitTools, ...calendarTools, ...browserTools, ...gmailTools, ...googleCalendarTools, ...driveTools, ...youtubeTools, ...googleAccountTools, ...deviceTools]) {
             this.specs.set(spec.name, spec);
         }
         Log.info("Tool registry initialized", { tools: this.specs.size });

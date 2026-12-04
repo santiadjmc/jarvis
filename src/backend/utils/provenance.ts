@@ -52,6 +52,12 @@ const TAINT_SOURCES = new Set([
 /** Memory tools only taint when they return an entry stored as untrusted. */
 const MEMORY_READERS = new Set(["recall", "list_memories", "search_history"]);
 
+/**
+ * Subagent tools that hand a subagent's output to the caller. Whatever a subagent read taints its own
+ * run; the result then carries `tainted: true`, which taints the calling conversation too.
+ */
+const SUBAGENT_RESULT_TOOLS = new Set(["delegate_task", "get_subagent_result", "get_subagent_status"]);
+
 const DEFAULT_TAINTED_RUN_TOOLS = [
     "get_time", "calculate", "convert_units", "generate_uuid", "list_events", "list_scheduled_tasks", "recall",
 ];
@@ -84,8 +90,16 @@ export function originOf(provenance: Provenance | undefined): Origin {
 export function isTaintingResult(name: string, result: ToolResult): boolean {
     if (!result.success) return false;
     if (TAINT_SOURCES.has(name)) return true;
+    if (SUBAGENT_RESULT_TOOLS.has(name)) return subagentResultTainted(result.data);
     if (MEMORY_READERS.has(name)) return containsUntrusted(result.data);
     return false;
+}
+
+function subagentResultTainted(data: unknown): boolean {
+    if (!data || typeof data !== "object") return false;
+    const d = data as Record<string, unknown>;
+    if (d.tainted === true) return true;
+    return Array.isArray(d.runs) && d.runs.some(r => !!r && typeof r === "object" && (r as Record<string, unknown>).tainted === true);
 }
 
 function containsUntrusted(value: unknown, depth = 0): boolean {
