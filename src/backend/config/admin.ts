@@ -69,6 +69,14 @@ export function setRoleAssignment(role: keyof Roles, ref: string | undefined, o:
     return mutate(o, c => setRole(c, role, ref));
 }
 
+/** Provider that bare model names (no "<id>/" prefix) resolve to. */
+export function setDefaultProvider(id: string, o: AdminOptions = {}): JarvisConfig {
+    return mutate(o, c => {
+        if (!c.providers.some(p => p.id === id)) throw new Error(`Unknown provider "${id}"`);
+        return { ...c, defaultProvider: id };
+    });
+}
+
 export function saveModel(model: ModelEntry, o: AdminOptions = {}): JarvisConfig {
     return mutate(o, c => upsertModel(c, model));
 }
