@@ -895,7 +895,7 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
 
     private async runSubagentTask(taskId: string, req: SubagentRequest): Promise<void> {
         const streamId = uuid();
-        const model = req.model || modelManager.getActive();
+        const model = req.model ? modelManager.resolveAlias(req.model) : modelManager.getSubagent();
         const systemPrompt = this.subagentSystemPrompt(req.agentName, req.agentDescription);
         const conversation = conversationManager.getOrCreate(`subagent-${taskId}`, "subagent", systemPrompt, model);
 
@@ -1108,10 +1108,10 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
     }
 
     private reWarmFastAfterDeep(model: string): void {
-        if (model !== modelManager.getDeep()) return;
+        if (!modelManager.isSameModel(model, modelManager.getDeep())) return;
         const fast = modelManager.getActive();
         setTimeout(() => {
-            llmClient.isOllamaNative().then(isOllama => {
+            llmClient.isOllamaNative(fast).then(isOllama => {
                 if (isOllama) llmClient.warmup(fast).catch(() => {});
             });
         }, 250);

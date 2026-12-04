@@ -1,5 +1,6 @@
 import llmClient from "./LLMClient";
-import { getAIConfig } from "./config";
+import type { ProviderRegistry } from "./providers/registry";
+import type { ProviderType } from "../config/schema";
 import Log from "../Log";
 
 interface ModelConfig {
@@ -13,15 +14,63 @@ interface ModelConfig {
 
 class ModelManager {
     private models = new Map<string, ModelConfig>();
-    private activeModel: string;
-    private deepModel: string;
+    private activeModel!: string;
+    private deepModel!: string;
     private fallbackModels: string[] = [];
 
+    private subagentModel: string | undefined;
+
     constructor() {
-        const cfg = getAIConfig();
-        this.activeModel = cfg.defaultModel;
-        this.deepModel = cfg.deepModel;
         this.registerDefaults();
+        this.loadFromConfig();
+    }
+
+    private get registry(): ProviderRegistry {
+        return llmClient.getRegistry();
+    }
+
+    /**
+     * (Re)load roles and per-model metadata from the Jarvis config. Model ids here are
+     * "canonical": bare for models of the default provider (so single-provider setups look
+     * exactly as before), "<provider>/<model>" for everything else. Both forms are accepted
+     * as input everywhere.
+     */
+    loadFromConfig(): void {
+        const reg = this.registry;
+        const { roles, models } = reg.config;
+        this.activeModel = reg.canonicalId(roles.fast);
+        this.deepModel = reg.canonicalId(roles.deep);
+        this.subagentModel = roles.subagent ? reg.canonicalId(roles.subagent) : undefined;
+        for (const m of models) {
+            const id = reg.canonicalId(m.ref);
+            const existing = this.models.get(id);
+            const isEmbedding = m.capabilities ? m.capabilities.includes("embedding") && !m.capabilities.includes("chat") : (existing?.isEmbedding ?? false);
+            this.register({
+                name: id,
+                displayName: m.alias || existing?.displayName || id,
+                maxContext: m.contextWindow || existing?.maxContext || this.guessContext(reg.split(m.ref).providerId),
+                supportsTools: m.capabilities ? m.capabilities.includes("tools") : (existing?.supportsTools ?? true),
+                supportsStreaming: true,
+                isEmbedding,
+            });
+        }
+    }
+
+    private guessContext(providerId: string): number {
+        const type: ProviderType | undefined = this.registry.config.providers.find(p => p.id === providerId)?.type;
+        if (type === "anthropic") return 200000;
+        if (type === "openai") return 128000;
+        return 32000;
+    }
+
+    /** Resolve an alias (from config models) to its canonical id; other input passes through. */
+    resolveAlias(name: string): string {
+        const hit = this.registry.config.models.find(m => m.alias && m.alias === name);
+        return hit ? this.registry.canonicalId(hit.ref) : name;
+    }
+
+    getSubagent(): string {
+        return this.subagentModel ?? this.activeModel;
     }
 
     private registerDefaults(): void {
@@ -71,12 +120,13 @@ class ModelManager {
         this.models.set(config.name, config);
     }
 
-    set(modelName: string): boolean {
+    set(requested: string): boolean {
+        const modelName = this.registry.canonicalId(this.resolveAlias(requested));
         if (!this.models.has(modelName)) {
             const config: ModelConfig = {
                 name: modelName,
                 displayName: modelName,
-                maxContext: 32000,
+                maxContext: this.guessContext(this.registry.split(modelName).providerId),
                 supportsTools: true,
                 supportsStreaming: true,
                 isEmbedding: false,
@@ -96,13 +146,14 @@ class ModelManager {
         return this.deepModel;
     }
 
-    setDeep(modelName: string): void {
+    setDeep(requested: string): void {
+        const modelName = this.registry.canonicalId(this.resolveAlias(requested));
         this.deepModel = modelName;
         Log.info("Deep model switched", { model: modelName });
     }
 
     getConfig(modelName?: string): ModelConfig | undefined {
-        return this.models.get(modelName || this.activeModel);
+        return this.models.get(this.canonical(modelName || this.activeModel));
     }
 
     list(): ModelConfig[] {
@@ -121,6 +172,14 @@ class ModelManager {
         return this.fallbackModels.find(m => m !== this.activeModel && this.models.has(m));
     }
 
+    isSameModel(a: string, b: string): boolean {
+        return this.canonical(a) === this.canonical(b);
+    }
+
+    private canonical(name: string): string {
+        return this.registry.canonicalId(this.resolveAlias(name));
+    }
+
     getMaxContext(modelName?: string): number {
         const configured = this.getConfig(modelName)?.maxContext || 32000;
         // The backend's effective window (e.g. Ollama num_ctx) may be far smaller
@@ -129,24 +188,35 @@ class ModelManager {
         return Number.isFinite(numCtx) && numCtx > 0 ? Math.min(configured, numCtx) : configured;
     }
 
+    /** Register models discovered on the default provider (kept for the Ollama startup path). */
     async syncWithOllama(): Promise<void> {
+        await this.syncProvider(this.registry.defaultProviderId);
+    }
+
+    /** Discover models on every enabled provider; failures are logged, never thrown. */
+    async syncAll(): Promise<void> {
+        for (const p of this.registry.enabledProviders()) await this.syncProvider(p.id);
+    }
+
+    async syncProvider(providerId: string): Promise<void> {
         try {
-            const remoteModels = await llmClient.listModels();
-            for (const remote of remoteModels) {
-                if (!this.models.has(remote.name)) {
-                    this.register({
-                        name: remote.name,
-                        displayName: remote.name,
-                        maxContext: 32000,
-                        supportsTools: true,
-                        supportsStreaming: true,
-                        isEmbedding: remote.name.includes("embed"),
-                    });
-                }
+            const adapter = this.registry.getAdapter(providerId);
+            const remote = await adapter.listModels();
+            for (const m of remote) {
+                const id = this.registry.canonicalId(`${providerId}/${m.id}`);
+                if (this.models.has(id)) continue;
+                this.register({
+                    name: id,
+                    displayName: m.displayName || id,
+                    maxContext: m.contextWindow || this.guessContext(providerId),
+                    supportsTools: true,
+                    supportsStreaming: true,
+                    isEmbedding: m.kind === "embedding",
+                });
             }
-            Log.info("Model registry synced with Ollama", { count: remoteModels.length });
+            Log.info("Model registry synced", { provider: providerId, count: remote.length });
         } catch (err: any) {
-            Log.warn("Failed to sync models from Ollama", { error: err.message });
+            Log.warn("Failed to sync models from provider", { provider: providerId, error: err.message });
         }
     }
 }

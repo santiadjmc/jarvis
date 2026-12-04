@@ -34,7 +34,8 @@ const DEEP_PATTERNS: RegExp[] = [
 class ModelRouter {
     async route(content: string, requestedModel?: string): Promise<RouteResult> {
         if (requestedModel) {
-            return { model: requestedModel, tier: requestedModel === modelManager.getDeep() ? "deep" : "fast" };
+            const model = modelManager.resolveAlias(requestedModel);
+            return { model, tier: modelManager.isSameModel(model, modelManager.getDeep()) ? "deep" : "fast" };
         }
 
         const routingMode = (process.env.JARVIS_ROUTING || "auto").toLowerCase();

@@ -1,0 +1,132 @@
+import { z } from "zod";
+
+export const PROVIDER_TYPES = ["anthropic", "openai", "openai-compatible"] as const;
+export type ProviderType = (typeof PROVIDER_TYPES)[number];
+/**
+ * "setup-token" (anthropic only, experimental, opt-in): a `claude setup-token` token (sk-ant-oat...)
+ * sent as a Bearer token. API keys are the default and recommended mode.
+ */
+export const AUTH_MODES = ["api-key", "setup-token", "none"] as const;
+export type AuthMode = (typeof AUTH_MODES)[number];
+export const CAPABILITIES = ["chat", "tools", "vision", "reasoning", "embedding"] as const;
+
+const providerId = z.string().regex(/^[a-z0-9][a-z0-9_-]*$/, "provider id must be lowercase letters, digits, '-' or '_' (no '/')");
+const envName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be an environment variable NAME (e.g. JARVIS_PROVIDER_OPENAI_API_KEY), not the secret itself");
+
+export const ProviderSchema = z.object({
+    id: providerId,
+    type: z.enum(PROVIDER_TYPES),
+    /** Required for openai-compatible; defaults to the vendor URL for anthropic/openai. */
+    baseUrl: z.string().url("baseUrl must be an absolute URL").optional(),
+    authMode: z.enum(AUTH_MODES).default("api-key"),
+    /** NAME of the env var that holds the secret. The secret itself never lives in this file. */
+    apiKeyEnv: envName.optional(),
+    enabled: z.boolean().default(true),
+    /** openai-compatible only: auto-detect Ollama (default), or force it on/off. */
+    flavor: z.enum(["auto", "ollama", "generic"]).default("auto"),
+    /** Ollama native API root when it differs from baseUrl without "/v1". */
+    nativeBaseUrl: z.string().url().optional(),
+    timeoutMs: z.number().int().positive().optional(),
+}).superRefine((p, ctx) => {
+    if (p.type === "openai-compatible" && !p.baseUrl) {
+        ctx.addIssue({ code: "custom", path: ["baseUrl"], message: "baseUrl is required for openai-compatible providers" });
+    }
+    if (p.type === "openai" && p.authMode !== "api-key") {
+        ctx.addIssue({ code: "custom", path: ["authMode"], message: "openai providers require authMode \"api-key\"" });
+    }
+    if (p.type === "anthropic" && p.authMode === "none") {
+        ctx.addIssue({ code: "custom", path: ["authMode"], message: "anthropic providers need authMode \"api-key\" (recommended) or \"setup-token\" (experimental)" });
+    }
+    if (p.type !== "anthropic" && p.authMode === "setup-token") {
+        ctx.addIssue({ code: "custom", path: ["authMode"], message: "\"setup-token\" is only valid for anthropic providers" });
+    }
+});
+
+const modelRef = z.string().regex(/^[a-z0-9][a-z0-9_-]*\/.+$/, "model ref must look like <providerId>/<modelId>");
+
+export const ModelSchema = z.object({
+    ref: modelRef,
+    alias: z.string().min(1).optional(),
+    contextWindow: z.number().int().positive().optional(),
+    capabilities: z.array(z.enum(CAPABILITIES)).optional(),
+});
+
+export const RolesSchema = z.object({
+    fast: modelRef,
+    deep: modelRef,
+    embedding: modelRef.optional(),
+    subagent: modelRef.optional(),
+});
+
+export const JarvisConfigSchema = z.object({
+    version: z.literal(1).default(1),
+    providers: z.array(ProviderSchema),
+    models: z.array(ModelSchema).default([]),
+    roles: RolesSchema,
+    /** Provider that bare model names resolve to. Defaults to the provider of the fast role. */
+    defaultProvider: providerId.optional(),
+}).superRefine((cfg, ctx) => {
+    const ids = new Set<string>();
+    cfg.providers.forEach((p, i) => {
+        if (ids.has(p.id)) ctx.addIssue({ code: "custom", path: ["providers", i, "id"], message: `duplicate provider id "${p.id}"` });
+        ids.add(p.id);
+    });
+    const checkRef = (ref: string | undefined, path: (string | number)[]) => {
+        if (!ref) return;
+        const pid = ref.split("/")[0];
+        if (!ids.has(pid)) ctx.addIssue({ code: "custom", path, message: `unknown provider "${pid}" in model ref "${ref}"` });
+    };
+    const seen = new Set<string>();
+    cfg.models.forEach((m, i) => {
+        checkRef(m.ref, ["models", i, "ref"]);
+        if (seen.has(m.ref)) ctx.addIssue({ code: "custom", path: ["models", i, "ref"], message: `duplicate model ref "${m.ref}"` });
+        seen.add(m.ref);
+    });
+    checkRef(cfg.roles.fast, ["roles", "fast"]);
+    checkRef(cfg.roles.deep, ["roles", "deep"]);
+    checkRef(cfg.roles.embedding, ["roles", "embedding"]);
+    checkRef(cfg.roles.subagent, ["roles", "subagent"]);
+    if (cfg.defaultProvider && !ids.has(cfg.defaultProvider)) {
+        ctx.addIssue({ code: "custom", path: ["defaultProvider"], message: `unknown provider "${cfg.defaultProvider}"` });
+    }
+    // Anthropic has no embeddings API.
+    const emb = cfg.roles.embedding;
+    if (emb) {
+        const p = cfg.providers.find(x => x.id === emb.split("/")[0]);
+        if (p?.type === "anthropic") {
+            ctx.addIssue({ code: "custom", path: ["roles", "embedding"], message: "Anthropic has no embeddings API; point the embedding role at an openai or openai-compatible provider" });
+        }
+    }
+});
+
+export type ProviderConfig = z.infer<typeof ProviderSchema>;
+export type ModelEntry = z.infer<typeof ModelSchema>;
+export type Roles = z.infer<typeof RolesSchema>;
+export type JarvisConfig = z.infer<typeof JarvisConfigSchema>;
+
+export class ConfigValidationError extends Error {
+    constructor(public readonly issues: string[], source?: string) {
+        super(`Invalid Jarvis config${source ? ` (${source})` : ""}:\n${issues.map(i => `  - ${i}`).join("\n")}`);
+        this.name = "ConfigValidationError";
+    }
+}
+
+export function validateConfig(raw: unknown, source?: string): JarvisConfig {
+    const res = JarvisConfigSchema.safeParse(raw);
+    if (res.success) return res.data;
+    throw new ConfigValidationError(res.error.issues.map(i => `${i.path.length ? i.path.join(".") : "(root)"}: ${i.message}`), source);
+}
+
+export function providerKeyEnvName(providerId: string): string {
+    return `JARVIS_PROVIDER_${providerId.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_API_KEY`;
+}
+
+/** Split "<providerId>/<modelId>" against known provider ids; bare names return providerId undefined. */
+export function parseModelRef(ref: string, providerIds: Iterable<string>): { providerId?: string; model: string } {
+    const i = ref.indexOf("/");
+    if (i > 0) {
+        const pid = ref.slice(0, i);
+        for (const id of providerIds) if (id === pid) return { providerId: pid, model: ref.slice(i + 1) };
+    }
+    return { model: ref };
+}

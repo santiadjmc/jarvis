@@ -222,6 +222,8 @@ async function boot(): Promise<void> {
                 baseUrl: aiConfig.baseUrl,
             });
         }
+        // Additional configured providers (Anthropic, OpenAI, ...): discover their models in the background.
+        modelManager.syncAll().catch(() => {});
     } else {
         Log.warn("LLM endpoint not reachable - AI features will not work until it is started", {
             baseUrl: aiConfig.baseUrl,

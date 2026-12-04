@@ -1,0 +1,258 @@
+import type { OllamaChatOptions, OllamaMessage, OllamaTool } from "../../types/ai";
+import type { AuthMode, ProviderConfig } from "../../config/schema";
+import Log from "../../Log";
+import { createDispatcher, defaultFetch, finalizeToolCalls, jsonRequest, readSse, trimTrailingSlash, type PendingToolCall } from "./http";
+import {
+    UnsupportedOperationError,
+    type ChatStreamChunk, ConnectionTestResult, DiscoveredModel, FetchLike, ProviderAdapter,
+} from "./types";
+import type { AdapterDeps } from "./openaiCompatible";
+
+export const ANTHROPIC_BASE_URL = "https://api.anthropic.com";
+export const ANTHROPIC_VERSION = "2023-06-01";
+export const ANTHROPIC_SETUP_TOKEN_BETA = "oauth-2025-04-20";
+export const JARVIS_USER_AGENT = "Jarvis";
+
+let warnedSetupToken = false;
+
+/** Strip anything that looks like an Anthropic credential (and the configured secret) from text. */
+export function redactSecrets(text: string, secret?: string): string {
+    let out = text.replace(/sk-ant-[A-Za-z0-9_-]+/g, "sk-ant-***");
+    if (secret && secret.length >= 8) out = out.split(secret).join("***");
+    return out;
+}
+const DEFAULT_MAX_TOKENS = 8192;
+
+type Block =
+    | { type: "text"; text: string }
+    | { type: "image"; source: { type: "base64"; media_type: string; data: string } }
+    | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
+    | { type: "tool_result"; tool_use_id: string; content: string };
+export interface AnthropicMessage { role: "user" | "assistant"; content: Block[] }
+
+function imageBlock(data: string): Block {
+    const mediaType = data.startsWith("/9j/") ? "image/jpeg" : data.startsWith("R0lGOD") ? "image/gif" : data.startsWith("UklGR") ? "image/webp" : "image/png";
+    return { type: "image", source: { type: "base64", media_type: mediaType, data } };
+}
+
+/** Map Jarvis' (OpenAI-shaped) messages to Anthropic's: system hoisted, tool results as user blocks, same-role turns merged. */
+export function toAnthropicMessages(messages: OllamaMessage[]): { system: string; messages: AnthropicMessage[] } {
+    const system: string[] = [];
+    const out: AnthropicMessage[] = [];
+    const push = (role: "user" | "assistant", blocks: Block[]) => {
+        if (blocks.length === 0) return;
+        const last = out[out.length - 1];
+        if (last && last.role === role) last.content.push(...blocks);
+        else out.push({ role, content: blocks });
+    };
+    // tool_result blocks must come first in the user turn that answers a tool_use.
+    const pushToolResult = (block: Block) => {
+        const last = out[out.length - 1];
+        if (last && last.role === "user") {
+            const idx = last.content.findIndex(b => b.type !== "tool_result");
+            if (idx === -1) last.content.push(block); else last.content.splice(idx, 0, block);
+        } else out.push({ role: "user", content: [block] });
+    };
+
+    for (const msg of messages) {
+        if (msg.role === "system") {
+            if (msg.content) system.push(msg.content);
+        } else if (msg.role === "user") {
+            const blocks: Block[] = [];
+            for (const img of msg.images || []) blocks.push(imageBlock(img));
+            if (msg.content) blocks.push({ type: "text", text: msg.content });
+            push("user", blocks);
+        } else if (msg.role === "assistant") {
+            const blocks: Block[] = [];
+            if (msg.content) blocks.push({ type: "text", text: msg.content });
+            (msg.tool_calls || []).forEach((call, i) => {
+                blocks.push({ type: "tool_use", id: call.id || `call_${i}`, name: call.function.name, input: call.function.arguments ?? {} });
+            });
+            push("assistant", blocks);
+        } else if (msg.role === "tool") {
+            pushToolResult({ type: "tool_result", tool_use_id: msg.tool_call_id || msg.tool_name || "unknown", content: msg.content ?? "" });
+        }
+    }
+    if (out.length === 0 || out[0].role !== "user") out.unshift({ role: "user", content: [{ type: "text", text: "(start)" }] });
+    return { system: system.join("\n\n"), messages: out };
+}
+
+export function toAnthropicTools(tools: OllamaTool[]): Array<{ name: string; description: string; input_schema: Record<string, unknown> }> {
+    return tools.map(t => ({
+        name: t.function.name,
+        description: t.function.description,
+        input_schema: (t.function.parameters && Object.keys(t.function.parameters).length ? t.function.parameters : { type: "object", properties: {} }),
+    }));
+}
+
+export function normalizeStopReason(r: string | null | undefined): string {
+    if (r === "end_turn" || r === "stop_sequence") return "stop";
+    if (r === "max_tokens") return "length";
+    if (r === "tool_use") return "tool_calls";
+    return "other";
+}
+
+export class AnthropicAdapter implements ProviderAdapter {
+    readonly id: string;
+    readonly type = "anthropic" as const;
+    readonly supportsEmbeddings = false;
+    private baseUrl: string;
+    private apiKey: string;
+    private authMode: AuthMode;
+    private fetchImpl: FetchLike;
+    private dispatcher: unknown;
+
+    constructor(cfg: Pick<ProviderConfig, "id" | "baseUrl" | "timeoutMs"> & { authMode?: AuthMode }, deps: AdapterDeps = {}) {
+        this.id = cfg.id;
+        this.baseUrl = trimTrailingSlash(cfg.baseUrl || ANTHROPIC_BASE_URL).replace(/\/v1$/, "");
+        this.apiKey = deps.apiKey || "";
+        this.authMode = cfg.authMode === "setup-token" ? "setup-token" : "api-key";
+        if (this.authMode === "setup-token" && !warnedSetupToken) {
+            warnedSetupToken = true;
+            Log.warn("Anthropic provider is using EXPERIMENTAL setup-token auth. API keys are recommended; Anthropic's terms say subscription OAuth is intended for Claude Code and native Anthropic apps. Use this only if you have permission from Anthropic.", { provider: cfg.id });
+        }
+        this.fetchImpl = deps.fetchImpl || defaultFetch;
+        const timeout = deps.timeoutMs ?? cfg.timeoutMs;
+        this.dispatcher = deps.fetchImpl ? undefined : createDispatcher(timeout && timeout > 0 ? timeout : 120000);
+    }
+
+    /**
+     * The exact auth/version headers sent (exposed for tests). Honest Jarvis identity only: no
+     * Claude Code user-agent, client-version headers or system-prompt prefixes.
+     */
+    headers(): Record<string, string> {
+        const h: Record<string, string> = { "anthropic-version": ANTHROPIC_VERSION, "User-Agent": JARVIS_USER_AGENT };
+        if (this.authMode === "setup-token") {
+            if (this.apiKey) h.Authorization = `Bearer ${this.apiKey}`;
+            h["anthropic-beta"] = ANTHROPIC_SETUP_TOKEN_BETA;
+        } else if (this.apiKey) {
+            h["x-api-key"] = this.apiKey;
+        }
+        return h;
+    }
+
+    private async req(path: string, body: unknown, method: "GET" | "POST", signal?: AbortSignal) {
+        try {
+            return await jsonRequest({ fetchImpl: this.fetchImpl, dispatcher: this.dispatcher, headers: this.headers() }, `${this.baseUrl}${path}`, body, method, signal);
+        } catch (err: any) {
+            throw this.toSafeError(err);
+        }
+    }
+
+    /** Redact credentials from upstream errors and explain setup-token rejections. */
+    private toSafeError(err: any): Error {
+        const raw = redactSecrets(String(err?.message ?? err), this.apiKey);
+        if (err?.name === "AbortError") return err;
+        if (this.authMode === "setup-token" && /\((401|403)\)/.test(raw)) {
+            return new Error(`Anthropic rejected the setup token for third-party use; use an API key. (${raw})`);
+        }
+        return new Error(raw);
+    }
+
+    buildBody(options: OllamaChatOptions, stream: boolean): Record<string, unknown> {
+        const { system, messages } = toAnthropicMessages(options.messages);
+        const body: Record<string, unknown> = {
+            model: options.model,
+            max_tokens: options.options?.num_predict && options.options.num_predict > 0 ? options.options.num_predict : DEFAULT_MAX_TOKENS,
+            messages,
+            stream,
+        };
+        if (system) body.system = system;
+        if (options.tools && options.tools.length > 0) body.tools = toAnthropicTools(options.tools);
+        if (options.options?.temperature !== undefined) body.temperature = options.options.temperature;
+        else if (options.options?.top_p !== undefined) body.top_p = options.options.top_p; // newer models reject both together
+        if (options.options?.top_k !== undefined) body.top_k = options.options.top_k;
+        if (options.options?.stop?.length) body.stop_sequences = options.options.stop;
+        return body;
+    }
+
+    async chat(options: OllamaChatOptions): Promise<string> {
+        const res = await this.req("/v1/messages", this.buildBody(options, false), "POST", options.signal);
+        const data = await res.json() as { content?: Array<{ type: string; text?: string }> };
+        return (data.content || []).filter(b => b.type === "text").map(b => b.text || "").join("");
+    }
+
+    async *chatStream(options: OllamaChatOptions): AsyncGenerator<ChatStreamChunk> {
+        const res = await this.req("/v1/messages", this.buildBody(options, true), "POST", options.signal);
+        const pending = new Map<number, PendingToolCall>();
+        let promptTokens = 0;
+        let completionTokens = 0;
+        let stopReason: string | undefined;
+        let finished = false;
+
+        for await (const ev of readSse(res, options.signal)) {
+            let data: any;
+            try { data = JSON.parse(ev.data); } catch { continue; }
+            const type: string = data.type || ev.event || "";
+
+            if (type === "message_start") {
+                promptTokens = data.message?.usage?.input_tokens ?? 0;
+                completionTokens = data.message?.usage?.output_tokens ?? 0;
+            } else if (type === "content_block_start") {
+                const cb = data.content_block;
+                if (cb?.type === "tool_use") pending.set(data.index, { id: cb.id, name: cb.name, args: "" });
+            } else if (type === "content_block_delta") {
+                const d = data.delta || {};
+                if (d.type === "text_delta" && d.text) yield { content: d.text, thinking: "", done: false };
+                else if (d.type === "thinking_delta" && d.thinking) yield { content: "", thinking: d.thinking, done: false };
+                else if (d.type === "input_json_delta") {
+                    const p = pending.get(data.index);
+                    if (p) p.args += d.partial_json || "";
+                }
+            } else if (type === "message_delta") {
+                stopReason = data.delta?.stop_reason ?? stopReason;
+                if (typeof data.usage?.output_tokens === "number") completionTokens = data.usage.output_tokens;
+                if (typeof data.usage?.input_tokens === "number") promptTokens = data.usage.input_tokens;
+            } else if (type === "message_stop") {
+                finished = true;
+            } else if (type === "error") {
+                throw new Error(redactSecrets(`Anthropic stream error (${data.error?.type || "unknown"}): ${data.error?.message || ""}`, this.apiKey));
+            }
+            if (finished) break;
+        }
+
+        if (options.signal?.aborted) return;
+        const final: ChatStreamChunk = {
+            content: "", thinking: "", done: true,
+            usage: { promptTokens, completionTokens },
+            stopReason: normalizeStopReason(stopReason),
+        };
+        if (pending.size > 0) final.toolCalls = finalizeToolCalls(pending);
+        yield final;
+    }
+
+    async embed(): Promise<number[][]> {
+        throw new UnsupportedOperationError("Anthropic has no embeddings API; assign the embedding role to an openai or openai-compatible provider");
+    }
+
+    async listModels(): Promise<DiscoveredModel[]> {
+        const out: DiscoveredModel[] = [];
+        let after: string | undefined;
+        for (let page = 0; page < 10; page++) {
+            const res = await this.req(`/v1/models?limit=100${after ? `&after_id=${encodeURIComponent(after)}` : ""}`, undefined, "GET");
+            const json = await res.json() as { data?: Array<{ id?: string; display_name?: string }>; has_more?: boolean; last_id?: string };
+            for (const m of json.data || []) {
+                if (typeof m.id === "string") out.push({ id: m.id, displayName: m.display_name, kind: "chat" });
+            }
+            if (!json.has_more || !json.last_id) break;
+            after = json.last_id;
+        }
+        return out;
+    }
+
+    async testConnection(): Promise<ConnectionTestResult> {
+        const started = Date.now();
+        try {
+            const models = await this.listModels();
+            return { ok: true, latencyMs: Date.now() - started, modelCount: models.length };
+        } catch (err: any) {
+            return { ok: false, latencyMs: Date.now() - started, error: err?.message || String(err) };
+        }
+    }
+
+    async isOllamaNative(): Promise<boolean> { return false; }
+    async getLoadedModels(): Promise<string[]> { return []; }
+    async warmup(): Promise<number> { return -1; }
+    async warmupEmbedding(): Promise<number> { return -1; }
+    async isAvailable(): Promise<boolean> { return (await this.testConnection()).ok; }
+}
