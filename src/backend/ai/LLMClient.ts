@@ -8,7 +8,7 @@ import type {
     OllamaMessage,
     OllamaToolCall,
 } from "../types/ai";
-import { getAIConfig } from "./config";
+import { getAIConfig, type AIProviderSetting } from "./config";
 import Log from "../Log";
 
 type FetchResponse = Awaited<ReturnType<typeof undiciFetch>>;
@@ -87,10 +87,15 @@ class LLMClient {
     private embeddingModel: string;
     private timeout: number;
     private dispatcher: Agent;
+    private providerSetting: AIProviderSetting;
     private ollamaNative: boolean | null = null;
+    private detecting: Promise<boolean> | null = null;
 
     constructor() {
         const cfg = getAIConfig();
+        this.providerSetting = cfg.provider;
+        if (cfg.provider === "ollama") this.ollamaNative = true;
+        else if (cfg.provider === "openai") this.ollamaNative = false;
         this.baseUrl = cfg.baseUrl;
         this.nativeBaseUrl = cfg.nativeBaseUrl;
         this.apiKey = cfg.apiKey;
@@ -101,12 +106,14 @@ class LLMClient {
     }
 
     async chat(options: OllamaChatOptions): Promise<string> {
+        await this.isOllamaNative();
         const response = await this.request(`${this.baseUrl}/chat/completions`, this.buildChatBody(options, false), "POST", options.signal);
         const data = await response.json() as any;
         return data.choices?.[0]?.message?.content || "";
     }
 
     async *chatStream(options: OllamaChatOptions): AsyncGenerator<ChatStreamChunk> {
+        await this.isOllamaNative();
         const response = await this.request(`${this.baseUrl}/chat/completions`, this.buildChatBody(options, true), "POST", options.signal);
 
         const reader = response.body?.getReader();
@@ -188,6 +195,11 @@ class LLMClient {
     }
 
     async embed(texts: string[]): Promise<number[][]> {
+        if (!(await this.isOllamaNative())) {
+            const res = await this.request(`${this.baseUrl}/embeddings`, { model: this.embeddingModel, input: texts });
+            const json = await res.json() as { data?: Array<{ embedding: number[]; index?: number }> };
+            return (json.data || []).slice().sort((a, b) => (a.index ?? 0) - (b.index ?? 0)).map(d => d.embedding);
+        }
         const response = await this.nativeRequest("/api/embed", {
             model: this.embeddingModel,
             input: texts,
@@ -203,12 +215,18 @@ class LLMClient {
     }
 
     async listModels(): Promise<OllamaModelInfo[]> {
+        if (!(await this.isOllamaNative())) {
+            const res = await this.request(`${this.baseUrl}/models`, undefined, "GET");
+            const json = await res.json() as { data?: Array<{ id: string }> };
+            return (json.data || []).map(m => ({ name: m.id })) as unknown as OllamaModelInfo[];
+        }
         const response = await this.nativeRequest("/api/tags", undefined, "GET");
         const data = await response.json() as any;
         return data.models || [];
     }
 
     async getLoadedModels(): Promise<string[]> {
+        if (this.ollamaNative !== true) return [];
         try {
             const response = await this.nativeRequest("/api/ps", undefined, "GET");
             const data = await response.json() as any;
@@ -226,6 +244,7 @@ class LLMClient {
 
     async warmup(model?: string): Promise<number> {
         const target = model || this.defaultModel;
+        if (this.ollamaNative !== true) return -1;
         const startedAt = Date.now();
         try {
             await this.nativeRequest("/api/generate", {
@@ -243,6 +262,7 @@ class LLMClient {
     }
 
     async warmupEmbedding(): Promise<number> {
+        if (this.ollamaNative !== true) return -1;
         const startedAt = Date.now();
         try {
             await this.nativeRequest("/api/embed", {
@@ -262,6 +282,7 @@ class LLMClient {
             const response = await this.request(`${this.baseUrl}/models`, undefined, "GET");
             return response.ok;
         } catch {
+            if (this.ollamaNative === false) return false;
             try {
                 const response = await this.nativeRequest("/api/tags", undefined, "GET");
                 return response.ok;
@@ -271,17 +292,47 @@ class LLMClient {
         }
     }
 
+    /**
+     * Whether the endpoint is a real Ollama server. Honors AI_PROVIDER; in "auto" mode probes
+     * GET <native>/api/version once (Ollama answers with {"version": "..."}, other servers 404)
+     * and caches a definitive answer. Network failures fall back to "openai" without caching.
+     */
     async isOllamaNative(): Promise<boolean> {
         if (this.ollamaNative !== null) return this.ollamaNative;
-        try {
-            const response = await this.nativeRequest("/api/tags", undefined, "GET");
-            const data = await response.json() as any;
-            this.ollamaNative = Array.isArray(data?.models);
-        } catch {
-            // Don't cache a transient failure (LLM down/restarting); detect again next time.
-            return false;
+        if (!this.detecting) {
+            this.detecting = this.detectProvider().finally(() => { this.detecting = null; });
         }
-        return this.ollamaNative;
+        return this.detecting;
+    }
+
+    private async detectProvider(): Promise<boolean> {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 3000);
+        try {
+            const response = await undiciFetch(`${this.nativeBaseUrl}/api/version`, { method: "GET", signal: ctl.signal, dispatcher: this.dispatcher });
+            let isOllama = false;
+            if (response.ok) {
+                const data = await response.json().catch(() => null) as any;
+                isOllama = typeof data?.version === "string";
+            }
+            this.ollamaNative = isOllama;
+            Log.info(`AI provider auto-detected: ${isOllama ? "ollama" : "openai"}`, { provider: isOllama ? "ollama" : "openai", baseUrl: this.baseUrl });
+            return isOllama;
+        } catch (err: any) {
+            Log.info("AI provider auto-detection failed; treating endpoint as generic OpenAI-compatible", { error: err?.message });
+            return false;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    getProviderSetting(): AIProviderSetting {
+        return this.providerSetting;
+    }
+
+    /** Test hook / runtime override. */
+    setProvider(provider: "ollama" | "openai"): void {
+        this.ollamaNative = provider === "ollama";
     }
 
     getDefaultModel(): string {
