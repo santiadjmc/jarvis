@@ -19,7 +19,11 @@ export class AgentAdminError extends Error {
     }
 }
 
+const SAFE_ID = /^[a-z0-9][a-z0-9_-]{0,47}$/i;
+
 function fileFor(id: string): string {
+    // Ids come from CLI/admin callers: never let one escape the agents directory (path traversal).
+    if (!SAFE_ID.test(id)) throw new AgentAdminError(`Invalid agent id "${id}": use 1-48 letters, digits, '-' or '_'`, "invalid");
     return join(userAgentsDir(), `${id.toLowerCase()}.json`);
 }
 

@@ -112,6 +112,10 @@ test("agentAdmin: validate / create / get / update / delete (+ bundled override 
     admin.deleteAgent("writer");
     assert.throws(() => admin.deleteAgent("writer"), (e: any) => e.code === "not_found");
     assert.ok(!admin.listAgents().some(a => a.id === "writer"));
+    // ids can't escape the agents directory
+    for (const bad of ["../victim", "a/b", "..", ""]) {
+        assert.throws(() => admin.deleteAgent(bad), (e: any) => e.code === "invalid", `deleteAgent(${JSON.stringify(bad)})`);
+    }
 });
 
 // ── runtime through the orchestrator ────────────────────────────────────────
