@@ -1,0 +1,187 @@
+import type { DatabaseSync } from "node:sqlite";
+
+export interface Migration {
+    version: number;
+    name: string;
+    sql: string;
+}
+
+/**
+ * Append-only list. Never edit a released migration: add a new one.
+ * The applied version is tracked in `PRAGMA user_version` plus the `schema_migrations` log.
+ */
+export const MIGRATIONS: Migration[] = [
+    {
+        version: 1,
+        name: "initial schema",
+        sql: `
+CREATE TABLE conversations (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    model TEXT,
+    system_prompt TEXT,
+    summary TEXT,
+    tainted INTEGER NOT NULL DEFAULT 0,
+    message_count INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_conversations_client ON conversations(client_id, updated_at DESC);
+CREATE INDEX idx_conversations_session ON conversations(session_id);
+
+CREATE TABLE messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('system','user','assistant','tool')),
+    content TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    model TEXT,
+    tool_calls TEXT,
+    tool_results TEXT,
+    tool_name TEXT,
+    tool_call_id TEXT,
+    prompt_tokens INTEGER,
+    completion_tokens INTEGER,
+    UNIQUE (conversation_id, seq)
+);
+CREATE INDEX idx_messages_created ON messages(created_at);
+
+CREATE TABLE compactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    summary TEXT NOT NULL,
+    messages_summarized INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_compactions_conversation ON compactions(conversation_id);
+
+CREATE TABLE memories (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    content TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    type TEXT NOT NULL DEFAULT 'fact',
+    source TEXT,
+    untrusted INTEGER NOT NULL DEFAULT 0,
+    importance REAL NOT NULL DEFAULT 0.5,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    access_count INTEGER NOT NULL DEFAULT 0,
+    last_accessed_at INTEGER,
+    tags TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_memories_hash ON memories(content_hash, untrusted);
+CREATE INDEX idx_memories_created ON memories(created_at DESC);
+
+CREATE TABLE memory_embeddings (
+    memory_id TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+    model TEXT NOT NULL,
+    dim INTEGER NOT NULL,
+    vector BLOB NOT NULL
+);
+
+CREATE TABLE scheduled_tasks (
+    id TEXT PRIMARY KEY,
+    instructions TEXT NOT NULL,
+    due_at INTEGER NOT NULL,
+    recurring_every_ms INTEGER,
+    created_at INTEGER NOT NULL,
+    last_run_at INTEGER,
+    origin TEXT,
+    origin_sources TEXT
+);
+CREATE INDEX idx_tasks_due ON scheduled_tasks(due_at);
+
+CREATE TABLE calendar_events (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT,
+    location TEXT,
+    start_at INTEGER NOT NULL,
+    end_at INTEGER,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_events_start ON calendar_events(start_at);
+
+CREATE TABLE subagent_runs (
+    id TEXT PRIMARY KEY,
+    agent TEXT NOT NULL,
+    task TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','succeeded','failed','cancelled')),
+    result TEXT,
+    error TEXT,
+    client_id TEXT,
+    conversation_id TEXT,
+    parent_run_id TEXT,
+    created_at INTEGER NOT NULL,
+    started_at INTEGER,
+    finished_at INTEGER
+);
+CREATE INDEX idx_subagent_runs_status ON subagent_runs(status, created_at DESC);
+
+CREATE TABLE kv (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+-- Full-text indexes (external content; kept in sync by triggers).
+CREATE VIRTUAL TABLE memories_fts USING fts5(content, tags, content='memories', content_rowid='seq', tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER memories_ai AFTER INSERT ON memories BEGIN
+    INSERT INTO memories_fts(rowid, content, tags) VALUES (new.seq, new.content, new.tags);
+END;
+CREATE TRIGGER memories_ad AFTER DELETE ON memories BEGIN
+    INSERT INTO memories_fts(memories_fts, rowid, content, tags) VALUES ('delete', old.seq, old.content, old.tags);
+END;
+CREATE TRIGGER memories_au AFTER UPDATE OF content, tags ON memories BEGIN
+    INSERT INTO memories_fts(memories_fts, rowid, content, tags) VALUES ('delete', old.seq, old.content, old.tags);
+    INSERT INTO memories_fts(rowid, content, tags) VALUES (new.seq, new.content, new.tags);
+END;
+
+-- Only conversational text is indexed (tool output can be huge and untrusted noise).
+CREATE VIRTUAL TABLE messages_fts USING fts5(content, content='messages', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER messages_ai AFTER INSERT ON messages WHEN new.role IN ('user','assistant') BEGIN
+    INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content);
+END;
+CREATE TRIGGER messages_ad AFTER DELETE ON messages WHEN old.role IN ('user','assistant') BEGIN
+    INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.id, old.content);
+END;
+`,
+    },
+];
+
+export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
+
+export function currentVersion(db: DatabaseSync): number {
+    const row = db.prepare("PRAGMA user_version").get() as { user_version: number };
+    return row.user_version;
+}
+
+/** Applies pending migrations, each in its own transaction. Returns the versions applied. */
+export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS, now: () => number = Date.now): number[] {
+    db.exec("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL)");
+    const from = currentVersion(db);
+    const latest = migrations.length ? migrations[migrations.length - 1].version : 0;
+    if (from > latest) {
+        throw new Error(`Database schema v${from} is newer than this build (v${latest}); refusing to open it. Upgrade Jarvis.`);
+    }
+    const applied: number[] = [];
+    for (const m of migrations) {
+        if (m.version <= from) continue;
+        db.exec("BEGIN IMMEDIATE");
+        try {
+            db.exec(m.sql);
+            db.prepare("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)").run(m.version, m.name, now());
+            db.exec(`PRAGMA user_version = ${m.version}`);
+            db.exec("COMMIT");
+        } catch (err) {
+            db.exec("ROLLBACK");
+            throw new Error(`Migration ${m.version} (${m.name}) failed: ${(err as Error).message}`);
+        }
+        applied.push(m.version);
+    }
+    return applied;
+}

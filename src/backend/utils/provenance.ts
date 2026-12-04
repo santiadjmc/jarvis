@@ -50,7 +50,7 @@ const TAINT_SOURCES = new Set([
 ]);
 
 /** Memory tools only taint when they return an entry stored as untrusted. */
-const MEMORY_READERS = new Set(["recall", "list_memories"]);
+const MEMORY_READERS = new Set(["recall", "list_memories", "search_history"]);
 
 const DEFAULT_TAINTED_RUN_TOOLS = [
     "get_time", "calculate", "convert_units", "generate_uuid", "list_events", "list_scheduled_tasks", "recall",

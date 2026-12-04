@@ -1,3 +1,4 @@
+import "./isolateDataDir";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { checkOutbound, decodedVariants, isSecretEnvName, recordLocalData, redactSecrets } from "../utils/egressGuard";
