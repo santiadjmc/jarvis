@@ -89,7 +89,7 @@ class ToolStep {
 }
 
 class ChatMessage {
-  const ChatMessage({
+  ChatMessage({
     required this.id,
     required this.role,
     this.content = '',
@@ -101,7 +101,8 @@ class ChatMessage {
     this.tools = const [],
     this.proactive = false,
     this.subagent = false,
-  });
+    DateTime? createdAt,
+  }) : createdAt = createdAt ?? DateTime.now();
 
   final String id;
   final MessageRole role;
@@ -114,6 +115,9 @@ class ChatMessage {
   final List<ToolStep> tools;
   final bool proactive;
   final bool subagent;
+
+  /// When the message was created locally (used for timestamps / grouping).
+  final DateTime createdAt;
 
   ChatMessage copyWith({
     String? content,
@@ -139,6 +143,7 @@ class ChatMessage {
       tools: tools ?? this.tools,
       proactive: proactive ?? this.proactive,
       subagent: subagent ?? this.subagent,
+      createdAt: createdAt,
     );
   }
 
@@ -164,6 +169,7 @@ class ChatMessage {
         'tools': tools.map((t) => t.toJson()).toList(),
         'proactive': proactive,
         'subagent': subagent,
+        'createdAt': createdAt.toIso8601String(),
       };
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) => ChatMessage(
@@ -181,6 +187,7 @@ class ChatMessage {
             .toList(),
         proactive: json['proactive'] as bool? ?? false,
         subagent: json['subagent'] as bool? ?? false,
+        createdAt: json['createdAt'] is String ? DateTime.tryParse(json['createdAt'] as String) : null,
       );
 }
 
@@ -706,6 +713,15 @@ class ChatController extends Notifier<ChatState> {
     state = state.copyWith(messages: _messages, clearError: true);
     _schedulePersist();
     return true;
+  }
+
+  /// Re-sends the most recent user message (used by the "Retry" action on
+  /// error bubbles). Returns true if it was sent.
+  Future<bool> retryLast({String? model}) {
+    for (var i = _messages.length - 1; i >= 0; i--) {
+      if (_messages[i].role == MessageRole.user) return send(_messages[i].content, model: model);
+    }
+    return Future.value(false);
   }
 
   void speakMessage(String messageId, String text) {
