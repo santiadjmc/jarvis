@@ -46,7 +46,7 @@
     "moment": "^2.30.1",
     "nodemailer": "^10.6.2",
     "puppeteer": "^25.19.0",
-    "redis": "^6.2.1",
+    "redis": "^6.4.0",
     "undici": "^8.14.0",
     "uuid": "^14.0.3",
     "winston": "^3.19.0",
