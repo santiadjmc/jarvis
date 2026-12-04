@@ -198,15 +198,8 @@ test("providers add: secrets go to .env only, non-secrets to the config file; re
     });
 });
 
-test("anthropic setup-token needs an explicit --experimental acknowledgement; keyless providers need no key", async () => {
+test("keyless providers need no key; key providers do", async () => {
     await sandbox(async s => {
-        const r = await s.run(["providers", "add", "--type", "anthropic", "--id", "sub", "--auth-mode", "setup-token", "--api-key-stdin", "--offline"], { base: { readStdin: async () => "sk-ant-oat01-x" } });
-        assert.equal(r.code, 2);
-        assert.match(r.err, /EXPERIMENTAL/);
-        assert.equal(existsSync(s.config), false);
-        const ok = await s.run(["providers", "add", "--type", "anthropic", "--id", "sub", "--auth-mode", "setup-token", "--experimental", "--api-key-stdin", "--offline"], { base: { readStdin: async () => "sk-ant-oat01-x" } });
-        assert.equal(ok.code, 0, ok.err);
-        assert.equal(JSON.parse(readFileSync(s.config, "utf-8")).providers.find((p: any) => p.id === "sub").authMode, "setup-token");
         const local = await s.run(["providers", "add", "--type", "openai-compatible", "--id", "lm", "--base-url", "http://127.0.0.1:1234/v1", "--no-key", "--offline"]);
         assert.equal(local.code, 0, local.err);
         const missing = await s.run(["providers", "add", "--type", "openai", "--id", "oa", "--offline"]);

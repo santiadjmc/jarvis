@@ -23,7 +23,7 @@ test("upsert appends missing keys once, with a trailing newline", () => {
 });
 
 test("values with spaces/quotes/hashes are quoted and round-trip", () => {
-    for (const v of ["plain", "has space", 'quo"te', "a#b c", "sk-ant-oat01-abc_DEF.123", "back\\slash"]) {
+    for (const v of ["plain", "has space", 'quo"te', "a#b c", "sk-ant-api03-abc_DEF.123", "back\\slash"]) {
         const text = upsertEnvText("# c\n", "K", v);
         assert.equal(parseEnvText(text).K, v, v);
     }

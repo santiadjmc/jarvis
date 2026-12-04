@@ -10,11 +10,6 @@ import { table } from "../format";
 import { maskSecret } from "../envCatalog";
 import { discoverAndPick } from "./models";
 
-export const SETUP_TOKEN_NOTE =
-    "EXPERIMENTAL: a `claude setup-token` token is a Claude subscription OAuth token. Anthropic's terms (https://code.claude.com/docs/en/legal-and-compliance) " +
-    "say subscription OAuth is intended for Claude Code and native Anthropic apps; use it in Jarvis only if you have permission from Anthropic. " +
-    "An API key is the recommended mode. Jarvis never impersonates Claude Code, so Anthropic may reject the token.";
-
 const ID_RE = /^[a-z0-9][a-z0-9_-]*$/;
 
 export interface ProviderRow {
@@ -88,14 +83,7 @@ export async function collectProvider(ctx: Ctx): Promise<NewProvider> {
 
     if (type === "anthropic") {
         authMode ??= "api-key";
-        if (authMode === "setup-token") {
-            if (ctx.ui && !flagBool(a, "experimental")) {
-                ctx.ui.warn(SETUP_TOKEN_NOTE);
-                if (!await ctx.ui.confirm({ message: "Use the experimental setup-token mode anyway?", initial: false })) authMode = "api-key";
-            } else if (!flagBool(a, "experimental")) {
-                throw new UsageError(`--auth-mode setup-token needs --experimental to acknowledge: ${SETUP_TOKEN_NOTE}`);
-            }
-        } else if (authMode !== "api-key") throw new UsageError("anthropic --auth-mode must be api-key (default) or setup-token (experimental)");
+        if (authMode !== "api-key") throw new UsageError("anthropic --auth-mode must be api-key");
     } else if (type === "openai") {
         authMode = "api-key";
     }
@@ -103,7 +91,7 @@ export async function collectProvider(ctx: Ctx): Promise<NewProvider> {
     let apiKey: string | undefined;
     const wantsKey = type !== "openai-compatible" || authMode === "api-key" || (!authMode && !flagBool(a, "no-key"));
     if (!flagBool(a, "no-key")) {
-        const label = type === "anthropic" && authMode === "setup-token" ? "Setup token (sk-ant-oat…)" : `${type === "anthropic" ? "Anthropic" : type === "openai" ? "OpenAI" : "Provider"} API key${type === "openai-compatible" ? " (blank = none)" : ""}`;
+        const label = `${type === "anthropic" ? "Anthropic" : type === "openai" ? "OpenAI" : "Provider"} API key${type === "openai-compatible" ? " (blank = none)" : ""}`;
         if (wantsKey || flagStr(a, "api-key") || flagBool(a, "api-key-stdin") || flagStr(a, "api-key-from-env")) {
             apiKey = await readSecret(ctx, label, { allowEmpty: type === "openai-compatible" });
         }
@@ -180,7 +168,6 @@ export async function providersCommand(ctx: Ctx): Promise<number> {
             if (flagInt(a, "timeout") !== undefined) patch.timeoutMs = flagInt(a, "timeout");
             if (flagBool(a, "enabled")) patch.enabled = true;
             if (flagBool(a, "disabled")) patch.enabled = false;
-            if (patch.authMode === "setup-token" && !flagBool(a, "experimental")) throw new UsageError(`--auth-mode setup-token needs --experimental to acknowledge: ${SETUP_TOKEN_NOTE}`);
             const secret = (flagBool(a, "api-key-stdin") || flagStr(a, "api-key-from-env") || flagStr(a, "api-key")) ? await readSecret(ctx, "New API key") : undefined;
             if (!Object.keys(patch).length && !secret) throw new UsageError("nothing to change: pass at least one field flag or a key source");
             applyChange(ctx, () => {

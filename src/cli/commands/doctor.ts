@@ -97,7 +97,6 @@ export async function runDoctor(ctx: Ctx, opts: { offline?: boolean } = {}): Pro
                 add(`provider:${p.id}`, "fail", `${p.id}: ${p.apiKeyEnv} is not set`, `Run \`jarvis providers edit ${p.id} --api-key-stdin\`.`);
                 continue;
             }
-            if (p.authMode === "setup-token") add(`provider-auth:${p.id}`, "warn", `${p.id} uses the experimental Anthropic setup-token mode (see docs/providers.md for the terms note)`, "Switch to an API key for production use.");
             if (opts.offline) { add(`provider:${p.id}`, "skip", `${p.id}: connection test skipped (--offline)`); continue; }
             try {
                 const r = await testProvider(p.id, adminOpts(ctx));

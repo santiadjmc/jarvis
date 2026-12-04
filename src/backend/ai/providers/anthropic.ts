@@ -1,6 +1,5 @@
 import type { OllamaChatOptions, OllamaMessage, OllamaTool } from "../../types/ai";
-import type { AuthMode, ProviderConfig } from "../../config/schema";
-import Log from "../../Log";
+import type { ProviderConfig } from "../../config/schema";
 import { createDispatcher, defaultFetch, finalizeToolCalls, jsonRequest, readSse, trimTrailingSlash, type PendingToolCall } from "./http";
 import {
     UnsupportedOperationError,
@@ -10,10 +9,7 @@ import type { AdapterDeps } from "./openaiCompatible";
 
 export const ANTHROPIC_BASE_URL = "https://api.anthropic.com";
 export const ANTHROPIC_VERSION = "2023-06-01";
-export const ANTHROPIC_SETUP_TOKEN_BETA = "oauth-2025-04-20";
 export const JARVIS_USER_AGENT = "Jarvis";
-
-let warnedSetupToken = false;
 
 /** Strip anything that looks like an Anthropic credential (and the configured secret) from text. */
 export function redactSecrets(text: string, secret?: string): string {
@@ -98,36 +94,22 @@ export class AnthropicAdapter implements ProviderAdapter {
     readonly supportsEmbeddings = false;
     private baseUrl: string;
     private apiKey: string;
-    private authMode: AuthMode;
     private fetchImpl: FetchLike;
     private dispatcher: unknown;
 
-    constructor(cfg: Pick<ProviderConfig, "id" | "baseUrl" | "timeoutMs"> & { authMode?: AuthMode }, deps: AdapterDeps = {}) {
+    constructor(cfg: Pick<ProviderConfig, "id" | "baseUrl" | "timeoutMs">, deps: AdapterDeps = {}) {
         this.id = cfg.id;
         this.baseUrl = trimTrailingSlash(cfg.baseUrl || ANTHROPIC_BASE_URL).replace(/\/v1$/, "");
         this.apiKey = deps.apiKey || "";
-        this.authMode = cfg.authMode === "setup-token" ? "setup-token" : "api-key";
-        if (this.authMode === "setup-token" && !warnedSetupToken) {
-            warnedSetupToken = true;
-            Log.warn("Anthropic provider is using EXPERIMENTAL setup-token auth. API keys are recommended; Anthropic's terms say subscription OAuth is intended for Claude Code and native Anthropic apps. Use this only if you have permission from Anthropic.", { provider: cfg.id });
-        }
         this.fetchImpl = deps.fetchImpl || defaultFetch;
         const timeout = deps.timeoutMs ?? cfg.timeoutMs;
         this.dispatcher = deps.fetchImpl ? undefined : createDispatcher(timeout && timeout > 0 ? timeout : 120000);
     }
 
-    /**
-     * The exact auth/version headers sent (exposed for tests). Honest Jarvis identity only: no
-     * Claude Code user-agent, client-version headers or system-prompt prefixes.
-     */
+    /** The exact auth/version headers sent (exposed for tests). */
     headers(): Record<string, string> {
         const h: Record<string, string> = { "anthropic-version": ANTHROPIC_VERSION, "User-Agent": JARVIS_USER_AGENT };
-        if (this.authMode === "setup-token") {
-            if (this.apiKey) h.Authorization = `Bearer ${this.apiKey}`;
-            h["anthropic-beta"] = ANTHROPIC_SETUP_TOKEN_BETA;
-        } else if (this.apiKey) {
-            h["x-api-key"] = this.apiKey;
-        }
+        if (this.apiKey) h["x-api-key"] = this.apiKey;
         return h;
     }
 
@@ -139,13 +121,10 @@ export class AnthropicAdapter implements ProviderAdapter {
         }
     }
 
-    /** Redact credentials from upstream errors and explain setup-token rejections. */
+    /** Redact credentials from upstream errors. */
     private toSafeError(err: any): Error {
         const raw = redactSecrets(String(err?.message ?? err), this.apiKey);
         if (err?.name === "AbortError") return err;
-        if (this.authMode === "setup-token" && /\((401|403)\)/.test(raw)) {
-            return new Error(`Anthropic rejected the setup token for third-party use; use an API key. (${raw})`);
-        }
         return new Error(raw);
     }
 
