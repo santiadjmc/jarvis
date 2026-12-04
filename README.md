@@ -108,24 +108,19 @@ Speech-to-text runs in the client: Android/iOS use the platform recognizer (`spe
 git clone https://github.com/santiadjmc/jarvis.git
 cd jarvis
 npm install
-cp .env.example .env
+npm run jarvis -- setup
 ```
 
-Pull the default models:
+The setup wizard creates `.env`, generates your master key (shown once; it's what you enter in the app), adds your first AI provider (Ollama, OpenAI-compatible, Anthropic or OpenAI), discovers and assigns models, and configures optional features. No hand-editing of `.env` needed: see [docs/cli.md](docs/cli.md). Later, `npm run jarvis` opens a menu for providers, models, settings, data and a `doctor` health check.
+
+For local models with Ollama, pull the defaults first:
 
 ```bash
 ollama pull llama3.2
 ollama pull nomic-embed-text
 ```
 
-Edit `.env` and set at least:
-
-```dotenv
-JARVIS_MASTER_KEY=<long random admin key, e.g. from: openssl rand -base64 48>
-AI_BASE_URL=http://127.0.0.1:11434/v1
-AI_API_KEY=ollama
-AI_MODEL=llama3.2
-```
+Prefer to configure by hand? Copy `.env.example` to `.env` and see the [configuration section](#-configuration) below.
 
 Start it:
 
@@ -167,6 +162,8 @@ Open the chat and ask it something. Then try something useful: “What’s in my
 - Never commit your real `.env`.
 
 ## 🔧 Configuration
+
+> Every setting below can be read and changed with `npm run jarvis -- config` (validated, secrets masked, backed up): see [docs/cli.md](docs/cli.md).
 
 All configuration lives in environment variables, loaded from `.env` in the repo root. [`.env.example`](.env.example) has every setting with longer comments. Defaults below are what the code uses when a variable is unset or blank.
 
@@ -344,6 +341,7 @@ Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.m
 │   ├── tests/              backend tests
 │   ├── index.ts            server entry point (npm start / npm run dev)
 │   └── ProcessManager.ts   supervisor (npm run start:managed)
+├── src/cli/                the `jarvis` configuration CLI (npm run jarvis)
 ├── src/app/                Flutter client
 │   ├── lib/chat/           chat state
 │   ├── lib/core/           app config and settings migration
