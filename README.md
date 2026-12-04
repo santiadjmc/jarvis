@@ -76,7 +76,7 @@ No hosted Jarvis service. No telemetry. No account. Just your machine, your mode
 | --- | --- |
 | 🌐 **Web** | `web_search` (via SearXNG), `fetch_url`, `http_request`, `get_weather`, `convert_currency`, `get_public_ip` |
 | 📂 **Files & code** | `read_file`, `write_file`, `append_file`, `copy_file`, `move_file`, `delete_file`, `list_dir`, `search_files`, `grep_files`, `run_command`, `git_status`, `git_diff`, `git_log`, `git_commit` |
-| 🧠 **Memory & time** | `remember`, `recall`, `forget`, `list_memories`, `schedule_task`, `list_scheduled_tasks`, `cancel_scheduled_task`, `create_event`, `list_events`, `delete_event` |
+| 🧠 **Memory & time** | `remember`, `recall`, `forget`, `list_memories`, `search_history`, `schedule_task`, `list_scheduled_tasks`, `cancel_scheduled_task`, `create_event`, `list_events`, `delete_event` |
 | 🤝 **Subagents** | `delegate_task`, `list_agents` |
 | 📬 **Communication** | `send_email`, `gmail_list_messages`, `gmail_read_message`, `gmail_send`, `google_account_status`, `google_calendar_*`, `google_drive_*`, `youtube_*` |
 | 🖥️ **Browser** | `browser_open`, `browser_click`, `browser_type`, `browser_extract_text`, `browser_screenshot`, `browser_list_pages`, `browser_close` |
@@ -196,6 +196,8 @@ All configuration lives in environment variables, loaded from `.env` in the repo
 | `OLLAMA_BASE_URL` | `AI_BASE_URL` without `/v1` | Native Ollama API, used for embeddings and model discovery. |
 | `OLLAMA_EMBEDDING_MODEL` | `nomic-embed-text` | Embedding model for memory recall. |
 
+> **Multiple providers / models:** Anthropic (API key recommended; `setup-token` is experimental and, per Anthropic's [terms](https://code.claude.com/docs/en/legal-and-compliance), subscription OAuth is intended for Claude Code/native Anthropic apps, so use it only with Anthropic's permission), OpenAI and any number of OpenAI-compatible endpoints can be configured side by side with `<provider>/<model>` refs. See [docs/providers.md](docs/providers.md); the `AI_*` variables above keep working when no config file exists.
+
 ### Agent, tools and chat
 
 | Variable | Default | Purpose |
@@ -209,6 +211,11 @@ All configuration lives in environment variables, loaded from `.env` in the repo
 | `JARVIS_FETCH_ALLOW_PRIVATE` | off | `1` lets `fetch_url`, `http_request` (and redirects), `check_port` and the headless browser reach private/loopback addresses. |
 | `JARVIS_BROWSER_NO_SANDBOX` | off | `1` disables Chromium's sandbox. It is turned off automatically when running as root. |
 | `JARVIS_DATA_DIR` | `~/.local/share/jarvis` | Memory, tasks, calendar, agents, Google tokens, TTS cache and screenshots. |
+| `JARVIS_DB_PATH` | `<data dir>/jarvis.db` | SQLite database (memories, chat history, tasks, calendar, subagent runs). Legacy `memory.json`/`tasks.json`/`calendar.json` are imported once on first start (backup in `<data dir>/backups/`). |
+| `JARVIS_HISTORY_PERSIST` | on | `0` stops saving chat history to the database. |
+| `JARVIS_JSON_MIGRATION` | on | `0` skips the one-time legacy JSON import. |
+| `JARVIS_MEMORY_MAX` | `2000` | Max stored memories (oldest, least important unpinned ones are evicted). |
+| `JARVIS_MEMORY_DEDUPE_SIM` | `0.93` | Embedding similarity at which `remember` merges into an existing memory. |
 | `JARVIS_FS_ROOTS` | `$HOME`, cwd, temp dir, `/var/log`, `/etc`, `/opt`, `/mnt` | Comma-separated roots the approval-free file tools may read. `/` allows everything. Secrets are always refused (see below). |
 | `JARVIS_STREAM_IDLE_TIMEOUT_MS` | `180000` | Abort a chat request after this long without progress. Must exceed the 60 s approval and 90 s device-tool waits. |
 | `JARVIS_CHAT_QUEUE_MAX` | `5` | Messages that may wait behind the running one in a conversation; more get `CONVERSATION_BUSY`. `0` rejects any message while a reply runs. |
