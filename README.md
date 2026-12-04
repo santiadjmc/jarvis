@@ -187,6 +187,7 @@ All configuration lives in environment variables, loaded from `.env` in the repo
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `AI_BASE_URL` | `${OLLAMA_BASE_URL}/v1` → `http://127.0.0.1:11434/v1` | OpenAI-compatible API root (must expose `/v1/chat/completions`). |
+| `AI_PROVIDER` | `auto` | `auto`, `ollama` or `openai`. `auto` probes `<base>/api/version` once at startup (falls back to `openai` on failure). Non-Ollama providers never get Ollama-only params (`keep_alive`), `/api/*` calls, or the warm-up/keep-alive loop; embeddings use `/v1/embeddings`. |
 | `AI_API_KEY` | `ollama` | Bearer token for the model endpoint. Ollama ignores it. |
 | `AI_MODEL` | `llama3.2` | Fast, always-resident model. Falls back to the legacy `OLLAMA_DEFAULT_MODEL`. |
 | `AI_DEEP_MODEL` | same as `AI_MODEL` | Model for reasoning-heavy work. Falls back to the legacy `OLLAMA_DEEP_MODEL`. |

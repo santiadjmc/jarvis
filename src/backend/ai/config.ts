@@ -1,4 +1,7 @@
+export type AIProviderSetting = "auto" | "ollama" | "openai";
+
 export interface AIConfig {
+    provider: AIProviderSetting;
     baseUrl: string;
     nativeBaseUrl: string;
     apiKey: string;
@@ -10,6 +13,14 @@ export interface AIConfig {
 
 function trimTrailingSlash(url: string): string {
     return url.replace(/\/+$/, "");
+}
+
+export function parseProvider(raw: string | undefined): AIProviderSetting {
+    const v = (raw || "").trim().toLowerCase();
+    if (v === "ollama" || v === "openai") return v;
+    if (v === "" || v === "auto") return "auto";
+    if (v === "openai-compatible" || v === "generic") return "openai";
+    return "auto";
 }
 
 export function getAIConfig(): AIConfig {
@@ -24,6 +35,7 @@ export function getAIConfig(): AIConfig {
     const deepModel = process.env.AI_DEEP_MODEL?.trim() || process.env.OLLAMA_DEEP_MODEL?.trim() || defaultModel;
 
     return {
+        provider: parseProvider(process.env.AI_PROVIDER),
         baseUrl,
         nativeBaseUrl,
         apiKey: process.env.AI_API_KEY?.trim() || "ollama",
