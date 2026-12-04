@@ -71,8 +71,29 @@ jarvis providers test                                  # live test of every enab
 ### `jarvis doctor`
 Checks Node, `.env` (permissions, unknown keys, invalid values), the master key, incomplete feature groups (Google, SMTP, Piper), data dir, the database and schema, `jarvis.config.json`, each provider (live test, `--offline` to skip), role references, and SearXNG. Every problem comes with a fix. Exit code 1 when anything failed.
 
-### Subagents
-Listed in the menu as "Subagents (coming soon)".
+### `jarvis agents` (alias `subagents`)
+Manages the subagents described in [subagents.md](subagents.md) (built on `agent/Subagent/agentAdmin.ts`). In a terminal, `jarvis agents` opens a menu; main menu → "Subagents".
+
+| Command | What it does |
+| --- | --- |
+| `list [--type bundled\|legacy\|user]` | All agents with their source (bundled / legacy / user, "override" when a user file replaces a bundled id) plus any **invalid files** in `<data dir>/agents/` and why. |
+| `show <id>` | Full definition including the system prompt and file path. |
+| `create [id]` | Interactive wizard (id, name, description, model picker, fallback, system prompt via `$EDITOR` or typed lines, tool allow/deny from the real tool registry, max steps, timeout, temperature, `canSpawn`). Non-interactive: `create <id> --name N --description D [--model REF\|--role fast\|deep\|subagent] [--fallback REF] [--prompt T\|--prompt-file F\|--prompt-stdin] [--allow a,b] [--deny a,b] [--max-steps N] [--timeout-ms N] [--temperature X] [--can-spawn]`. Creating a bundled id makes an override. |
+| `edit <id>` | Wizard pre-filled with the current values, or flags (same as `create`; `--no-spawn`; `--clear model,role,fallback,prompt,tools,maxSteps,timeoutMs,temperature`; `--allow ""` clears the allow list). Editing a bundled agent saves a user override. |
+| `duplicate <id> <new-id> [--name N]` | Copies any agent into a new user agent. |
+| `delete <id> [--yes]` | Deletes a user agent file after confirmation. **Deleting an override restores the bundled agent**, and says so. Bundled/legacy agents can't be deleted. |
+| `validate [id] [--file F]` | Validates one agent, a JSON file, or (default) everything including invalid files. Warns on unknown tool names. Exit 1 when anything is invalid. |
+| `runs [list] [--status S] [--agent ID] [--limit N]` | Recent runs from the `subagent_runs` table (statuses: queued, running, succeeded, failed, cancelled, timeout). |
+| `runs show <id or prefix>` | Task, result/error, model, steps, tokens, taint info. |
+| `settings [--max-concurrent N] [--queue-max N] [--timeout-ms N] [--max-depth N]` | Reads/writes `JARVIS_MAX_SUBAGENTS`, `JARVIS_SUBAGENT_QUEUE_MAX`, `JARVIS_SUBAGENT_TIMEOUT_MS`, `JARVIS_SUBAGENT_MAX_DEPTH` in `.env` (validated, backed up). `settings unset <name>` returns to the default. Interactive without flags. |
+
+Agent files are written one per file to `<data dir>/agents/<id>.json` (atomic). Before a user agent file is overwritten or deleted it is copied to `<data dir>/backups/agents/`. Agent changes and settings are read at server start, so every write prints (and `--json` reports `"restartNeeded": true`) the restart notice. All commands accept `--json`.
+
+```bash
+jarvis agents create scout --name Scout --description "Quick lookups" --role fast --allow web_search,web_fetch --max-steps 8 --prompt "Answer in three bullets."
+jarvis agents runs --status failed --limit 5
+jarvis agents settings --max-concurrent 5
+```
 
 ## Exit codes
 `0` success, `1` runtime failure / failed checks, `2` usage error, `130` cancelled.

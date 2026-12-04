@@ -6,6 +6,7 @@ import { modelsCommand } from "./models";
 import { configCommand } from "./config";
 import { dataCommand } from "./data";
 import { doctorCommand } from "./doctor";
+import { agentsCommand } from "./agents";
 import { setupCommand } from "./setup";
 
 type Runner = (ctx: Ctx) => Promise<number>;
@@ -30,16 +31,16 @@ export async function mainMenu(ctx: Ctx): Promise<number> {
                 { value: "config", label: "Settings (.env)" },
                 { value: "data", label: "Data", hint: "memories, history, export, clear" },
                 { value: "doctor", label: "Doctor", hint: "check everything" },
-                { value: "subagents", label: "Subagents (coming soon)" },
+                { value: "subagents", label: "Subagents", hint: "agents, runs, limits" },
                 { value: "exit", label: "Exit" } ] });
             try {
                 if (c === "exit") break;
-                if (c === "subagents") { ui.info("Subagent configuration is being reworked and will appear here soon."); continue; }
                 if (c === "setup") await invoke(ctx, setupCommand, ["setup"]);
                 if (c === "providers") await invoke(ctx, providersCommand, ["providers"]);
                 if (c === "models") await invoke(ctx, modelsCommand, ["models"]);
                 if (c === "config") await invoke(ctx, configCommand, ["config", "edit"]);
                 if (c === "data") await invoke(ctx, dataCommand, ["data"]);
+                if (c === "subagents") await invoke(ctx, agentsCommand, ["agents"]);
                 if (c === "doctor") { ctx.json = false; await invoke(ctx, doctorCommand, ["doctor"]); }
             } catch (e: any) {
                 if (e instanceof CancelError) continue;

@@ -67,7 +67,8 @@ test("help, unknown command and usage errors return the right exit codes", async
         assert.match(u.err, /unknown command/);
         const j = await s.run(["nope", "--json"]);
         assert.ok(JSON.parse(j.out).error);
-        assert.match((await s.run(["subagents"])).out, /soon/);
+        assert.equal((await s.run(["subagents"])).code, 0);
+        assert.match((await s.run(["--help"])).out, /agents /);
     });
 });
 
