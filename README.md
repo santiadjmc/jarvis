@@ -77,7 +77,7 @@ No hosted Jarvis service. No telemetry. No account. Just your machine, your mode
 | 🌐 **Web** | `web_search` (via SearXNG), `fetch_url`, `http_request`, `get_weather`, `convert_currency`, `get_public_ip` |
 | 📂 **Files & code** | `read_file`, `write_file`, `append_file`, `copy_file`, `move_file`, `delete_file`, `list_dir`, `search_files`, `grep_files`, `run_command`, `git_status`, `git_diff`, `git_log`, `git_commit` |
 | 🧠 **Memory & time** | `remember`, `recall`, `forget`, `list_memories`, `search_history`, `schedule_task`, `list_scheduled_tasks`, `cancel_scheduled_task`, `create_event`, `list_events`, `delete_event` |
-| 🤝 **Subagents** | `delegate_task`, `list_agents` |
+| 🤝 **Subagents** | `delegate_task`, `list_agents`, `get_subagent_result`, `get_subagent_status`, `cancel_subagent` (see [docs/subagents.md](docs/subagents.md)) |
 | 📬 **Communication** | `send_email`, `gmail_list_messages`, `gmail_read_message`, `gmail_send`, `google_account_status`, `google_calendar_*`, `google_drive_*`, `youtube_*` |
 | 🖥️ **Browser** | `browser_open`, `browser_click`, `browser_type`, `browser_extract_text`, `browser_screenshot`, `browser_list_pages`, `browser_close` |
 | 📱 **Device** | `device_get_battery`, `device_get_location`, `device_send_sms`, `device_send_whatsapp_message`, `device_call_number`, `device_list_contacts`, `device_launch_app`, `device_show_notification`, `device_read_screen`, `device_tap`, `device_type_text`, and more |
@@ -206,7 +206,10 @@ All configuration lives in environment variables, loaded from `.env` in the repo
 | `JARVIS_DEVICE_TOOLS` | `*` | Same syntax, for tools that run on the connected device. |
 | `JARVIS_AUTO_APPROVE` | off | `1`/`true`/`yes` skips approval prompts for risky tools. |
 | `JARVIS_MAX_TOOL_TURNS` | unlimited | Max LLM↔tool round-trips per response (live chat, tasks, subagents). Blank or `0` means no limit. |
-| `JARVIS_MAX_SUBAGENTS` | `3` | Max subagents running at once. |
+| `JARVIS_MAX_SUBAGENTS` | `3` | Max subagents running at once; more are queued. |
+| `JARVIS_SUBAGENT_QUEUE_MAX` | `10` | Max subagent runs waiting for a slot before `delegate_task` is refused. |
+| `JARVIS_SUBAGENT_TIMEOUT_MS` | `600000` | Default wall-clock limit per subagent run (an agent's `timeoutMs` overrides it). |
+| `JARVIS_SUBAGENT_MAX_DEPTH` | `2` | Max nesting of subagents that start subagents (only agents with `canSpawn`). |
 | `JARVIS_SEARXNG_URL` | `http://127.0.0.1:8080` | SearXNG instance for `web_search` (enable the JSON format). |
 | `JARVIS_FETCH_ALLOW_PRIVATE` | off | `1` lets `fetch_url`, `http_request` (and redirects), `check_port` and the headless browser reach private/loopback addresses. |
 | `JARVIS_BROWSER_NO_SANDBOX` | off | `1` disables Chromium's sandbox. It is turned off automatically when running as root. |
