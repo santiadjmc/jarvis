@@ -1,0 +1,184 @@
+import type { DatabaseSync } from "node:sqlite";
+import { transaction, ftsQuery, parseJson, type Row } from "./util";
+
+export interface ConversationRecord {
+    id: string;
+    sessionId: string;
+    clientId: string;
+    model: string | null;
+    systemPrompt: string | null;
+    summary: string | null;
+    tainted: boolean;
+    messageCount: number;
+    createdAt: number;
+    updatedAt: number;
+}
+
+export interface MessageRecord {
+    id: number;
+    conversationId: string;
+    seq: number;
+    role: "system" | "user" | "assistant" | "tool";
+    content: string;
+    createdAt: number;
+    model: string | null;
+    toolCalls: unknown[] | null;
+    toolResults: unknown[] | null;
+    toolName: string | null;
+    toolCallId: string | null;
+    promptTokens: number | null;
+    completionTokens: number | null;
+}
+
+export interface NewMessage {
+    role: MessageRecord["role"];
+    content: string;
+    createdAt?: number;
+    model?: string | null;
+    toolCalls?: unknown[] | null;
+    toolResults?: unknown[] | null;
+    toolName?: string | null;
+    toolCallId?: string | null;
+    promptTokens?: number | null;
+    completionTokens?: number | null;
+}
+
+export interface HistoryHit {
+    message: MessageRecord;
+    conversation: ConversationRecord;
+    /** Short excerpt around the match. */
+    snippet: string;
+}
+
+function toConversation(r: Row): ConversationRecord {
+    return {
+        id: r.id, sessionId: r.session_id, clientId: r.client_id, model: r.model ?? null,
+        systemPrompt: r.system_prompt ?? null, summary: r.summary ?? null, tainted: !!r.tainted,
+        messageCount: r.message_count, createdAt: r.created_at, updatedAt: r.updated_at,
+    };
+}
+
+function toMessage(r: Row): MessageRecord {
+    return {
+        id: r.id, conversationId: r.conversation_id, seq: r.seq, role: r.role, content: r.content, createdAt: r.created_at,
+        model: r.model ?? null, toolCalls: parseJson<unknown[] | null>(r.tool_calls, null), toolResults: parseJson<unknown[] | null>(r.tool_results, null),
+        toolName: r.tool_name ?? null, toolCallId: r.tool_call_id ?? null, promptTokens: r.prompt_tokens ?? null, completionTokens: r.completion_tokens ?? null,
+    };
+}
+
+function snippet(content: string, tokens: string[], width = 160): string {
+    const lower = content.toLowerCase();
+    let at = -1;
+    for (const t of tokens) {
+        const i = lower.indexOf(t);
+        if (i !== -1 && (at === -1 || i < at)) at = i;
+    }
+    const start = Math.max(0, (at === -1 ? 0 : at) - 40);
+    const text = content.slice(start, start + width).replace(/\s+/g, " ").trim();
+    return `${start > 0 ? "…" : ""}${text}${start + width < content.length ? "…" : ""}`;
+}
+
+export class ConversationRepository {
+    constructor(private db: DatabaseSync) {}
+
+    upsertConversation(c: { id: string; sessionId: string; clientId: string; model?: string | null; systemPrompt?: string | null; createdAt?: number; updatedAt?: number }): void {
+        const now = Date.now();
+        this.db.prepare(`INSERT INTO conversations (id, session_id, client_id, model, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET model = COALESCE(excluded.model, model), updated_at = excluded.updated_at`)
+            .run(c.id, c.sessionId, c.clientId, c.model ?? null, c.systemPrompt ?? null, c.createdAt ?? now, c.updatedAt ?? now);
+    }
+
+    getConversation(id: string): ConversationRecord | null {
+        const r = this.db.prepare("SELECT * FROM conversations WHERE id = ?").get(id) as Row | undefined;
+        return r ? toConversation(r) : null;
+    }
+
+    /** Appends a message, assigning the next sequence number. System prompts are stored on the conversation instead. */
+    appendMessage(conversationId: string, m: NewMessage): MessageRecord | null {
+        if (m.role === "system") return null;
+        return transaction(this.db, () => {
+            const next = (this.db.prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM messages WHERE conversation_id = ?").get(conversationId) as Row).n;
+            const at = m.createdAt ?? Date.now();
+            const res = this.db.prepare(`INSERT INTO messages (conversation_id, seq, role, content, created_at, model, tool_calls, tool_results, tool_name, tool_call_id, prompt_tokens, completion_tokens)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+                conversationId, next, m.role, m.content, at, m.model ?? null,
+                m.toolCalls?.length ? JSON.stringify(m.toolCalls) : null, m.toolResults?.length ? JSON.stringify(m.toolResults) : null,
+                m.toolName ?? null, m.toolCallId ?? null, m.promptTokens ?? null, m.completionTokens ?? null,
+            );
+            this.db.prepare("UPDATE conversations SET message_count = message_count + 1, updated_at = ? WHERE id = ?").run(at, conversationId);
+            return toMessage(this.db.prepare("SELECT * FROM messages WHERE id = ?").get(Number(res.lastInsertRowid)) as Row);
+        });
+    }
+
+    messages(conversationId: string, opts: { limit?: number; beforeSeq?: number } = {}): MessageRecord[] {
+        const rows = this.db.prepare(`SELECT * FROM (SELECT * FROM messages WHERE conversation_id = ? ${opts.beforeSeq ? "AND seq < ?" : ""} ORDER BY seq DESC LIMIT ?) ORDER BY seq ASC`)
+            .all(...(opts.beforeSeq ? [conversationId, opts.beforeSeq, opts.limit ?? 1000] : [conversationId, opts.limit ?? 1000])) as Row[];
+        return rows.map(toMessage);
+    }
+
+    markTainted(conversationId: string): void {
+        this.db.prepare("UPDATE conversations SET tainted = 1 WHERE id = ?").run(conversationId);
+    }
+
+    recordCompaction(conversationId: string, summary: string, messagesSummarized: number, at = Date.now()): void {
+        transaction(this.db, () => {
+            this.db.prepare("INSERT INTO compactions (conversation_id, summary, messages_summarized, created_at) VALUES (?, ?, ?, ?)").run(conversationId, summary, messagesSummarized, at);
+            this.db.prepare("UPDATE conversations SET summary = ?, updated_at = ? WHERE id = ?").run(summary, at, conversationId);
+        });
+    }
+
+    compactions(conversationId: string): Array<{ summary: string; messagesSummarized: number; createdAt: number }> {
+        return (this.db.prepare("SELECT * FROM compactions WHERE conversation_id = ? ORDER BY id").all(conversationId) as Row[])
+            .map(r => ({ summary: r.summary, messagesSummarized: r.messages_summarized, createdAt: r.created_at }));
+    }
+
+    listConversations(opts: { clientId?: string; limit?: number; offset?: number } = {}): ConversationRecord[] {
+        const rows = this.db.prepare(`SELECT * FROM conversations ${opts.clientId ? "WHERE client_id = ?" : ""} ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
+            .all(...(opts.clientId ? [opts.clientId] : []), opts.limit ?? 50, opts.offset ?? 0) as Row[];
+        return rows.map(toConversation);
+    }
+
+    deleteConversation(id: string): boolean {
+        return this.db.prepare("DELETE FROM conversations WHERE id = ?").run(id).changes > 0;
+    }
+
+    deleteAll(): number {
+        return Number(this.db.prepare("DELETE FROM conversations").run().changes);
+    }
+
+    /** Keyword search over past user/assistant messages (FTS5 bm25), optionally per client. */
+    searchMessages(query: string, opts: { limit?: number; clientId?: string; excludeConversationId?: string } = {}): HistoryHit[] {
+        const q = ftsQuery(query);
+        if (!q) return [];
+        const params: Array<string | number> = [q];
+        let extra = "";
+        if (opts.clientId) { extra += " AND c.client_id = ?"; params.push(opts.clientId); }
+        if (opts.excludeConversationId) { extra += " AND c.id != ?"; params.push(opts.excludeConversationId); }
+        params.push(opts.limit ?? 10);
+        const rows = this.db.prepare(`SELECT m.*, c.id AS c_id FROM messages_fts f JOIN messages m ON m.id = f.rowid JOIN conversations c ON c.id = m.conversation_id
+            WHERE messages_fts MATCH ? ${extra} ORDER BY bm25(messages_fts) LIMIT ?`).all(...params) as Row[];
+        const tokens = (q.match(/"([^"]+)"/g) ?? []).map(s => s.slice(1, -1));
+        return rows.map(r => {
+            const message = toMessage(r);
+            return { message, conversation: this.getConversation(r.c_id)!, snippet: snippet(message.content, tokens) };
+        });
+    }
+
+    /** Conversations whose messages match the query, best match first. */
+    searchConversations(query: string, opts: { limit?: number; clientId?: string } = {}): Array<{ conversation: ConversationRecord; snippet: string }> {
+        const seen = new Set<string>();
+        const out: Array<{ conversation: ConversationRecord; snippet: string }> = [];
+        for (const hit of this.searchMessages(query, { limit: (opts.limit ?? 10) * 5, clientId: opts.clientId })) {
+            if (seen.has(hit.conversation.id)) continue;
+            seen.add(hit.conversation.id);
+            out.push({ conversation: hit.conversation, snippet: hit.snippet });
+            if (out.length >= (opts.limit ?? 10)) break;
+        }
+        return out;
+    }
+
+    stats(): { conversations: number; messages: number; compactions: number } {
+        const n = (t: string) => (this.db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as Row).n as number;
+        return { conversations: n("conversations"), messages: n("messages"), compactions: n("compactions") };
+    }
+}
