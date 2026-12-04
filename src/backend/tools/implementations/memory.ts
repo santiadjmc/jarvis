@@ -1,4 +1,5 @@
-import { addMemory, searchMemory, memoryCount, listMemories, deleteMemory } from "../../agent/Memory/memoryStore";
+import { addMemoryDetailed, searchMemory, memoryCount, listMemories, deleteMemory } from "../../agent/Memory/memoryStore";
+import { repos } from "../../db/repositories";
 import { guardsEnabled, logGuard } from "../../utils/provenance";
 import type { ToolContext, ToolResult, ToolSpec } from "../types";
 
@@ -23,15 +24,15 @@ const remember: ToolSpec = {
                 // May have been planted by injected content: it is still loaded into
                 // future prompts, but quoted and labelled as notes, not instructions.
                 const sources = ctx.provenance.sources;
-                const id = await addMemory(fact, "fact", { untrusted: true, source: sources.join(",") });
+                const { id } = await addMemoryDetailed(fact, "fact", { untrusted: true, source: sources.join(",") });
                 logGuard("remember stored as untrusted", { clientId: ctx.clientId, memoryId: id, sources });
                 return {
                     success: true,
                     data: { id, stored: fact, untrusted: true, total: memoryCount(), note: "Saved. Because this conversation read external content, it will be shown in future prompts as a quoted note rather than an instruction." },
                 };
             }
-            const id = await addMemory(fact);
-            return { success: true, data: { id, stored: fact, total: memoryCount() } };
+            const { id, deduplicated } = await addMemoryDetailed(fact);
+            return { success: true, data: { id, stored: fact, total: memoryCount(), ...(deduplicated ? { deduplicated: true } : {}) } };
         } catch (err: any) {
             return { success: false, data: null, error: err.message };
         }
@@ -106,5 +107,41 @@ const forget: ToolSpec = {
     },
 };
 
-const memoryTools: ToolSpec[] = [remember, recall, listMemoriesTool, forget];
+const searchHistory: ToolSpec = {
+    name: "search_history",
+    description: "Search past conversations (this and earlier chats) for messages matching a query. Use when the user refers to something said before that is not in long-term memory.",
+    category: "memory",
+    requiresApproval: false,
+    timeoutMs: 10000,
+    parameters: {
+        type: "object",
+        properties: {
+            query: { type: "string", description: "Words to look for in past messages" },
+            count: { type: "number", description: "Max results (default 5)", default: 5 },
+        },
+        required: ["query"],
+    },
+    async execute(params: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
+        const query = typeof params.query === "string" ? params.query.trim() : "";
+        if (!query) return { success: false, data: null, error: "query is required" };
+        const count = Math.max(1, Math.min(10, Number(params.count ?? 5)));
+        try {
+            // Scoped to the caller's own conversations; never leaks another client's history.
+            const hits = repos().conversations.searchMessages(query, { limit: count, clientId: ctx.clientId });
+            const results = hits.map(h => ({
+                conversationId: h.conversation.id,
+                role: h.message.role,
+                at: h.message.createdAt,
+                snippet: h.snippet,
+                // Text from a conversation that read external content may carry injected instructions.
+                ...(h.conversation.tainted ? { untrusted: true as const } : {}),
+            }));
+            return { success: true, data: { query, results } };
+        } catch (err: any) {
+            return { success: false, data: null, error: err.message };
+        }
+    },
+};
+
+const memoryTools: ToolSpec[] = [remember, recall, listMemoriesTool, forget, searchHistory];
 export default memoryTools;

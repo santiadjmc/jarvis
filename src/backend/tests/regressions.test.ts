@@ -1,3 +1,4 @@
+import "./isolateDataDir";
 import assert from "node:assert/strict";
 import test from "node:test";
 import conversationManager from "../ai/ConversationManager";

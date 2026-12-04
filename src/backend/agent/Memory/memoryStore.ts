@@ -1,15 +1,12 @@
-import { v4 as uuid } from "uuid";
-import { join } from "path";
-import { homedir } from "os";
 import llmClient from "../../ai/LLMClient";
 import Log from "../../Log";
-import { loadJsonStore, saveJsonAtomic } from "../../utils/jsonStore";
+import { repos } from "../../db/repositories";
+import type { MemoryRecord } from "../../db/memoryRepository";
 
 export interface MemoryEntry {
     id: string;
     content: string;
     type: "fact" | "note";
-    embedding?: number[];
     createdAt: number;
     /** Stored from a conversation that had ingested external content (sec M2). */
     untrusted?: boolean;
@@ -22,41 +19,39 @@ export interface MemoryOrigin {
 }
 
 export interface MemorySearchResult {
+    id: string;
     content: string;
     score: number;
     createdAt: number;
     untrusted?: true;
 }
 
-function toResult(e: MemoryEntry, score: number): MemorySearchResult {
-    return { content: e.content, score, createdAt: e.createdAt, ...(e.untrusted ? { untrusted: true as const } : {}) };
+export interface AddMemoryOptions {
+    importance?: number;
+    pinned?: boolean;
+    tags?: string[];
 }
 
-interface MemoryFile {
-    entries: MemoryEntry[];
+export interface AddMemoryResult {
+    id: string;
+    /** An identical (or near-identical) memory already existed; no new row was created. */
+    deduplicated: boolean;
+    /** The existing memory's wording was replaced by the newer, near-identical one. */
+    merged: boolean;
 }
 
-const MAX_ENTRIES = 2000;
-
-let writeChain: Promise<unknown> = Promise.resolve();
-
-function withWriteLock<T>(fn: () => Promise<T> | T): Promise<T> {
-    const result = writeChain.then(fn, fn);
-    writeChain = result.catch(() => undefined);
-    return result;
+function maxEntries(): number {
+    const n = parseInt(process.env.JARVIS_MEMORY_MAX || "", 10);
+    return Number.isFinite(n) && n > 0 ? n : 2000;
 }
 
-function storePath(): string {
-    const root = process.env.JARVIS_DATA_DIR || join(homedir(), ".local", "share", "jarvis");
-    return join(root, "memory.json");
+function dedupeSimilarity(): number {
+    const n = parseFloat(process.env.JARVIS_MEMORY_DEDUPE_SIM || "");
+    return Number.isFinite(n) && n > 0 && n <= 1 ? n : 0.93;
 }
 
-function load(): MemoryFile {
-    return loadJsonStore(storePath(), "entries", "memory") as unknown as MemoryFile;
-}
-
-function save(data: MemoryFile): void {
-    saveJsonAtomic(storePath(), data);
+function embeddingModelId(): string {
+    try { return llmClient.getEmbeddingModel(); } catch { return "unknown"; }
 }
 
 async function embed(text: string): Promise<number[] | null> {
@@ -68,79 +63,80 @@ async function embed(text: string): Promise<number[] | null> {
     }
 }
 
-function cosine(a: number[], b: number[]): number {
-    let dot = 0, na = 0, nb = 0;
-    const n = Math.min(a.length, b.length);
-    for (let i = 0; i < n; i++) {
-        dot += a[i] * b[i];
-    }
-    for (let i = 0; i < a.length; i++) na += a[i] * a[i];
-    for (let i = 0; i < b.length; i++) nb += b[i] * b[i];
-    if (na === 0 || nb === 0) return 0;
-    return dot / (Math.sqrt(na) * Math.sqrt(nb));
+function toResult(m: MemoryRecord, score: number): MemorySearchResult {
+    return { id: m.id, content: m.content, score, createdAt: m.createdAt, ...(m.untrusted ? { untrusted: true as const } : {}) };
 }
 
-export async function addMemory(content: string, type: "fact" | "note" = "fact", origin?: MemoryOrigin): Promise<string> {
-    const embedding = (await embed(content)) || undefined;
-    return withWriteLock(() => {
-        const data = load();
-        const entry: MemoryEntry = {
-            id: uuid(), content, type, embedding, createdAt: Date.now(),
-            ...(origin?.untrusted ? { untrusted: true, source: origin.source } : {}),
-        };
-        data.entries.push(entry);
-        if (data.entries.length > MAX_ENTRIES) {
-            data.entries = data.entries.slice(-MAX_ENTRIES);
+/**
+ * Stores a memory. Exact duplicates (same normalised text and trust level) and
+ * near-duplicates (embedding similarity ≥ JARVIS_MEMORY_DEDUPE_SIM, default 0.93)
+ * are folded into the existing row instead of piling up. Trusted and untrusted
+ * memories are never merged with each other, so provenance can't be laundered.
+ */
+export async function addMemoryDetailed(content: string, type: "fact" | "note" = "fact", origin?: MemoryOrigin, opts: AddMemoryOptions = {}): Promise<AddMemoryResult> {
+    const embedding = await embed(content);
+    const model = embeddingModelId();
+    const untrusted = !!origin?.untrusted;
+    const { memories } = repos();
+
+    const exact = memories.findByHash(content, untrusted);
+    if (exact) {
+        memories.update(exact.id, { importance: Math.max(exact.importance, opts.importance ?? 0), pinned: exact.pinned || !!opts.pinned });
+        return { id: exact.id, deduplicated: true, merged: false };
+    }
+    if (embedding) {
+        const near = memories.nearest(embedding, untrusted);
+        if (near && near.similarity >= dedupeSimilarity()) {
+            memories.update(near.memory.id, {
+                content, embedding, embeddingModel: model,
+                importance: Math.max(near.memory.importance, opts.importance ?? 0),
+                pinned: near.memory.pinned || !!opts.pinned,
+                tags: [...new Set([...near.memory.tags, ...(opts.tags ?? [])])],
+            });
+            Log.info("Memory merged into near-duplicate", { id: near.memory.id, similarity: near.similarity });
+            return { id: near.memory.id, deduplicated: true, merged: true };
         }
-        save(data);
-        return entry.id;
+    }
+    const rec = memories.insert({
+        content, type, untrusted, source: untrusted ? origin?.source ?? null : null,
+        importance: opts.importance, pinned: opts.pinned, tags: opts.tags,
+        embedding, embeddingModel: model,
     });
+    memories.evictOverflow(maxEntries());
+    return { id: rec.id, deduplicated: false, merged: false };
 }
 
-/** `trustedOnly` skips entries stored from tainted conversations (prompt auto-loading includes them, quoted as untrusted notes). */
+export async function addMemory(content: string, type: "fact" | "note" = "fact", origin?: MemoryOrigin, opts: AddMemoryOptions = {}): Promise<string> {
+    return (await addMemoryDetailed(content, type, origin, opts)).id;
+}
+
+/**
+ * Hybrid recall (FTS5 keyword + embedding similarity, weighted by recency,
+ * importance and usage). `minScore` is the minimum cosine similarity for a
+ * purely semantic hit; keyword matches are returned regardless.
+ * `trustedOnly` skips entries stored from tainted conversations (prompt auto-loading includes them, quoted as untrusted notes).
+ */
 export async function searchMemory(query: string, k = 5, minScore = 0.35, opts: { trustedOnly?: boolean } = {}): Promise<MemorySearchResult[]> {
-    const data = load();
-    if (opts.trustedOnly) data.entries = data.entries.filter(e => !e.untrusted);
-    if (data.entries.length === 0) return [];
-
+    const { memories } = repos();
+    if (memories.count() === 0) return [];
     const queryVec = await embed(query);
-    if (!queryVec) {
-        const q = query.toLowerCase();
-        return data.entries
-            .filter(e => e.content.toLowerCase().includes(q))
-            .slice(0, k)
-            .map(e => toResult(e, 1));
-    }
-
-    return data.entries
-        // Entries embedded with a different model (other dimension) can't be compared.
-        .filter(e => e.embedding && e.embedding.length === queryVec.length)
-        .map(e => toResult(e, cosine(queryVec, e.embedding!)))
-        .filter(r => r.score >= minScore)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, k);
+    const hits = memories.searchHybrid(query, queryVec, { limit: k, minScore, trustedOnly: opts.trustedOnly });
+    memories.markAccessed(hits.map(h => h.memory.id));
+    return hits.map(h => toResult(h.memory, h.score));
 }
 
 export function memoryCount(): number {
-    return load().entries.length;
+    return repos().memories.count();
 }
 
-export function listMemories(limit = 50): Array<{ id: string; content: string; type: string; createdAt: number; untrusted?: true }> {
-    const data = load();
-    return data.entries
-        .slice()
-        .sort((a, b) => b.createdAt - a.createdAt)
-        .slice(0, limit)
-        .map(e => ({ id: e.id, content: e.content, type: e.type, createdAt: e.createdAt, ...(e.untrusted ? { untrusted: true as const } : {}) }));
+export function listMemories(limit = 50): Array<{ id: string; content: string; type: string; createdAt: number; untrusted?: true; pinned?: true }> {
+    return repos().memories.list({ limit }).map(m => ({
+        id: m.id, content: m.content, type: m.type, createdAt: m.createdAt,
+        ...(m.untrusted ? { untrusted: true as const } : {}),
+        ...(m.pinned ? { pinned: true as const } : {}),
+    }));
 }
 
 export function deleteMemory(id: string): Promise<boolean> {
-    return withWriteLock(() => {
-        const data = load();
-        const before = data.entries.length;
-        data.entries = data.entries.filter(e => e.id !== id);
-        if (data.entries.length === before) return false;
-        save(data);
-        return true;
-    });
+    return Promise.resolve(repos().memories.delete(id));
 }

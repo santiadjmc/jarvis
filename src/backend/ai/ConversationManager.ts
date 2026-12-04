@@ -2,6 +2,7 @@ import { v4 as uuid } from "uuid";
 import type { Conversation, ConversationMessage } from "../types/ai";
 import { estimateMessageTokens, estimateTokens } from "../utils/tokens";
 import Log from "../Log";
+import { persistCompaction, persistConversationCreated, persistMessage } from "../db/historyPersistence";
 
 interface CompactPlan {
     toSummarize: ConversationMessage[];
@@ -60,6 +61,7 @@ class ConversationManager {
         }
         this.sessionIndex.get(sessionId)!.add(id);
 
+        persistConversationCreated(conversation);
         this.enforceLimits();
         return conversation;
     }
@@ -85,6 +87,7 @@ class ConversationManager {
 
         conv.messages.push(message);
         conv.updatedAt = Date.now();
+        persistMessage(conv, message);
 
         if (conv.messages.length > this.MAX_MESSAGES) {
             // Keep the system prompt and the compaction summary pinned, and never
@@ -261,6 +264,7 @@ class ConversationManager {
         conv.messages = [...messages, summaryMessage, ...keepTail, ...appended];
         conv.updatedAt = Date.now();
         this.compactedAt.set(conversationId, conv.messages.length);
+        persistCompaction(conv, summaryContent.trim(), Math.max(0, previousLength - messages.length - keepTail.length - appended.length));
 
         Log.info("Conversation compacted", {
             conversationId,
