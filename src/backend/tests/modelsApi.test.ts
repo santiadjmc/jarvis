@@ -70,7 +70,6 @@ test("provider and key management are not part of the protocol (no secret-accept
     for (const type of ["models_add_provider", "models_set_key", "provider_add", "set_api_key"]) {
         assert.equal(validateMessage({ type, id: uuid(), apiKey: "sk-x", providerId: "p" }).success, false);
     }
-    // Extra fields on a role change are stripped, never persisted.
     const r = validateMessage({ type: "models_set_role", id: uuid(), role: "fast", model: "claude/a", apiKey: "sk-leak" });
     assert.ok(r.success && !("apiKey" in r.data));
 });
@@ -116,7 +115,6 @@ test("models: configured metadata, discovery on refresh, grouped by provider, no
     assert.ok(refreshed.models.some((m: any) => m.ref === "claude/claude-opus-5-5" && m.source === "discovered"));
     assert.ok(refreshed.models.some((m: any) => m.ref === "local/llama3.2"));
     assert.ok(!refreshed.models.some((m: any) => m.provider === "off"));
-    // cached discovery is merged even without refresh
     const again: any = await t.api.models(uuid(), "claude", false);
     assert.ok(again.models.every((m: any) => m.provider === "claude"));
     assert.ok(again.models.some((m: any) => m.ref === "claude/claude-opus-5-5"));
@@ -128,7 +126,7 @@ test("models: discovery failure is reported per provider, redacted", async () =>
     const res: any = await t.api.models(uuid(), undefined, true);
     assert.ok(res.errors.length >= 1);
     assert.ok(!JSON.stringify(res).includes(SECRET));
-    assert.ok(res.models.length >= 2); // configured models still listed
+    assert.ok(res.models.length >= 2);
     const unknown: any = await t.api.models(uuid(), "nope", false);
     assert.equal(unknown.errors[0].error, "unknown provider");
 });
@@ -178,7 +176,6 @@ test("set role: permitted change is saved, reloaded in-process (no restart), and
     assert.equal(t.reloads, 1);
     assert.equal(JSON.parse(readFileSync(t.configPath, "utf-8")).roles.deep, "local/llama3.2");
     assert.equal((t.api.roles(uuid(), "k") as any).roles.deep, "local/llama3.2");
-    // alias works, optional role can be cleared
     assert.equal(t.api.setRole(uuid(), "k", "fast", "sonnet").roles!.fast, "claude/claude-sonnet-5-5");
     assert.equal(t.api.setRole(uuid(), "k", "subagent", "claude/claude-sonnet-5-5").ok, true);
     const cleared = t.api.setRole(uuid(), "k", "subagent", null);

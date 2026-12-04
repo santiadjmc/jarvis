@@ -131,7 +131,6 @@ async function boot(): Promise<void> {
         connectionManager.send(client.id, JSON.stringify({ type: "subagent_list_response", id: uuid(), requestId: message.id, runs }));
     });
 
-    // Models & providers UI (docs/app-models.md). Replies never contain secrets.
     const modelsApi = new ModelsApi({
         getRegistry: () => llmClient.getRegistry(),
         reload: () => { llmClient.reload(); modelManager.loadFromConfig(); },

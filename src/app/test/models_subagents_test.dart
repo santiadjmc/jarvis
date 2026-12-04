@@ -32,7 +32,6 @@ const _models = [
   ModelInfo(ref: 'local/nomic-embed-text', provider: 'local', model: 'nomic-embed-text', kind: 'embedding'),
 ];
 
-/// Connection that records frames and answers requests from [handler]; no sockets.
 class ApiConnection extends ConnectionController {
   ApiConnection({this.features = const {'models', 'subagents'}, this.handler});
   final Set<String> features;
@@ -281,7 +280,7 @@ void main() {
       final chat = c.read(chatControllerProvider.notifier);
       await chat.send('one');
       expect(conn.chats.last['model'], isNull);
-      chat.cancel(); // clears the "still answering" guard
+      chat.cancel();
       chat.setModel('claude/claude-opus-5-5');
       await chat.send('two');
       expect(conn.chats.last['model'], 'claude/claude-opus-5-5');
@@ -320,7 +319,7 @@ void main() {
       expect(c.read(modelsControllerProvider).supported, false);
       await n.refresh();
       expect(c.read(modelsControllerProvider).models.map((m) => m.ref), ['llama3.2', 'mistral:latest']);
-      expect(conn.sentFrames, isEmpty); // never sends a frame an old server would reject
+      expect(conn.sentFrames, isEmpty);
       expect(await n.validateSelection('my-model'), 'my-model');
       expect(await n.validateSelection(null), isNull);
     });
@@ -364,7 +363,7 @@ void main() {
       expect(find.text('LOCAL'), findsOneWidget);
       expect(find.textContaining('200k ctx'), findsOneWidget);
       expect(find.textContaining('vision'), findsOneWidget);
-      expect(find.text('nomic-embed-text'), findsNothing); // embedding models are not chat choices
+      expect(find.text('nomic-embed-text'), findsNothing);
       expect(find.byKey(const ValueKey('model-automatic')), findsOneWidget);
       await tester.enterText(find.byKey(const ValueKey('model-search')), 'llama');
       await tester.pump();
@@ -458,7 +457,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('claude-opus-5-5'), findsOneWidget);
       expect(conn.sentFrames.any((f) => f['type'] == 'model_select' && f['model'] == 'claude/claude-opus-5-5'), true);
-      await tester.pump(const Duration(seconds: 1)); // let the debounced session save fire
+      await tester.pump(const Duration(seconds: 1));
     });
 
     testWidgets('a rejected selection keeps the previous model and explains why', (tester) async {
@@ -557,7 +556,7 @@ void main() {
     testWidgets('Subagents sheet lists runs and filters by status', (tester) async {
       final conn = ApiConnection(handler: defaultHandler);
       await pumpWith(tester, const Scaffold(body: SubagentsSheet()), conn);
-      await tester.pump(const Duration(milliseconds: 200)); // a running card animates forever: no pumpAndSettle
+      await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('researcher'), findsOneWidget);
       expect(find.text('developer'), findsOneWidget);
       expect(find.text('analyst'), findsOneWidget);

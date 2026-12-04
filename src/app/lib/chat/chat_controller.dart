@@ -118,7 +118,6 @@ class ChatMessage {
   final bool proactive;
   final bool subagent;
 
-  /// Set on a live subagent run card (rendered from [SubagentController]); never persisted.
   final String? subagentRunId;
 
   /// When the message was created locally (used for timestamps / grouping).
@@ -208,7 +207,6 @@ class ChatState {
     this.model,
   });
 
-  /// Model chosen for this conversation (null = the default from settings / automatic routing).
   final String? model;
   final List<ChatMessage> messages;
   final String? sessionId;
@@ -473,7 +471,6 @@ class ChatController extends Notifier<ChatState> {
     }
   }
 
-  /// Chooses the model for this conversation (null = default). The choice is saved with the conversation.
   void setModel(String? model) {
     final value = model?.trim();
     _model = (value == null || value.isEmpty) ? null : value;
@@ -481,10 +478,8 @@ class ChatController extends Notifier<ChatState> {
     _schedulePersist();
   }
 
-  /// A run card appears in the chat the first time a run is seen; the card then follows the run live.
   void _onSubagentEvent(SubagentEvent event) {
     final isNew = ref.read(subagentControllerProvider.notifier).onEvent(event);
-    // Nested runs only show up in the Subagents sheet.
     if (!isNew || event.depth > 0) return;
     _messages = [
       ..._messages,
@@ -660,7 +655,6 @@ class ChatController extends Notifier<ChatState> {
   }
 
   void _onToken(TokenMessage token) {
-    // Rendered from subagent_event instead (docs/subagents.md).
     if (token.subagentRunId != null) return;
     final bubble = _ensureBubble(token.requestId, proactive: token.proactive, subagent: token.subagent);
     final updated = token.kind == TokenKind.thinking

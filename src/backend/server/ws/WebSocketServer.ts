@@ -15,7 +15,6 @@ import { originAllowed } from "../origins";
 /** Close reason (max 123 bytes) for clients that still send ?key=. */
 export const LEGACY_QUERY_KEY_MESSAGE = "Outdated client: ?key= is no longer accepted. Update the app so it sends Authorization: Bearer <key>.";
 
-/** Optional capabilities advertised to clients in `connected`; old clients ignore the field (docs/app-models.md). */
 export const SERVER_FEATURES = ["models", "subagents"];
 
 class JarvisWebSocketServer {

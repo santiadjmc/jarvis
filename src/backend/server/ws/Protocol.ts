@@ -75,13 +75,11 @@ export const SubagentListMessageSchema = z.object({
     limit: z.number().int().min(1).max(200).optional(),
 });
 
-/** Models & providers (read-only listing, per-conversation choice, role assignment). See docs/app-models.md. */
 const roleName = z.enum(["fast", "deep", "embedding", "subagent"]);
 
 export const ModelsProvidersMessageSchema = z.object({
     type: z.literal("models_providers"),
     id: z.string().uuid(),
-    /** Run a live connection test (otherwise a cached health result of at most 30 s old is used). */
     refresh: z.boolean().optional(),
 });
 
@@ -89,7 +87,6 @@ export const ModelsListMessageSchema = z.object({
     type: z.literal("models_list"),
     id: z.string().uuid(),
     provider: z.string().min(1).max(64).optional(),
-    /** Ask the provider for its current model list instead of using the cache. */
     refresh: z.boolean().optional(),
 });
 
@@ -102,7 +99,6 @@ export const ModelSelectMessageSchema = z.object({
     type: z.literal("model_select"),
     id: z.string().uuid(),
     sessionId: z.string().max(200).optional(),
-    /** `<provider>/<model>`, a bare model of the default provider, or a configured alias. Empty/absent = server default routing. */
     model: z.string().max(300).optional(),
 });
 
@@ -110,7 +106,6 @@ export const ModelsSetRoleMessageSchema = z.object({
     type: z.literal("models_set_role"),
     id: z.string().uuid(),
     role: roleName,
-    /** `null` clears an optional role (embedding, subagent). */
     model: z.string().min(1).max(300).nullable(),
 });
 

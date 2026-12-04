@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../protocol/jarvis_protocol.dart';
 import '../services/ws/connection_controller.dart';
 
-/// Live view of one subagent run, built from `subagent_event` frames (or a `subagent_list` row).
 class SubagentRun {
   const SubagentRun({
     required this.runId,
@@ -37,7 +36,6 @@ class SubagentRun {
   final String? model;
   final String? task;
 
-  /// Streamed assistant text so far (tail, capped).
   final String progress;
   final String? currentTool;
   final int toolCalls;
@@ -51,7 +49,6 @@ class SubagentRun {
 
   bool get isActive => status.isActive;
 
-  /// Time spent running: the server's duration when finished, else measured against [now].
   Duration elapsed(DateTime now) {
     if (durationMs != null && !isActive) return Duration(milliseconds: durationMs!);
     final start = startedAt ?? createdAt;
@@ -116,7 +113,6 @@ class SubagentState {
 
   final Map<String, SubagentRun> runs;
 
-  /// Run ids, newest first.
   final List<String> order;
 
   int get activeCount => runs.values.where((r) => r.isActive).length;
@@ -124,13 +120,10 @@ class SubagentState {
   SubagentRun? run(String id) => runs[id];
 }
 
-/// Tracks subagent runs seen on the socket. The chat controller forwards `subagent_event` frames here
-/// (single subscription), the Subagents sheet merges in `subagent_list` results.
 class SubagentController extends Notifier<SubagentState> {
   @override
   SubagentState build() => const SubagentState();
 
-  /// Returns true if the run is new.
   bool onEvent(SubagentEvent e) {
     final existing = state.runs[e.runId];
     final isNew = existing == null;
@@ -143,7 +136,6 @@ class SubagentController extends Notifier<SubagentState> {
     return isNew;
   }
 
-  /// Folds server-side history into the store without overriding fresher live state of active runs.
   void merge(List<SubagentRunSummary> summaries) {
     final runs = {...state.runs};
     final order = [...state.order];
@@ -178,7 +170,6 @@ class SubagentController extends Notifier<SubagentState> {
     state = SubagentState(runs: runs, order: order);
   }
 
-  /// Fetches recent runs from the server. Throws a [StateError] if the server can't answer.
   Future<void> refresh({int limit = 100}) async {
     final connection = ref.read(connectionControllerProvider.notifier);
     final reply = await connection.request<SubagentListResponse>(
@@ -195,7 +186,6 @@ class SubagentController extends Notifier<SubagentState> {
 
 final subagentControllerProvider = NotifierProvider<SubagentController, SubagentState>(SubagentController.new);
 
-/// Whether the connected server advertises the subagent protocol.
 final subagentsSupportedProvider = Provider<bool>(
   (ref) => ref.watch(connectionControllerProvider.select((c) => c.features.contains('subagents'))),
 );

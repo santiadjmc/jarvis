@@ -184,7 +184,6 @@ class TokenMessage extends ServerMessage {
   final bool proactive;
   final bool subagent;
 
-  /// Set on legacy subagent frames of a persisted run; new clients render those from `subagent_event` instead.
   final String? subagentRunId;
 
   factory TokenMessage.fromJson(Map<String, dynamic> json) {
@@ -420,7 +419,6 @@ class ConnectedMessage extends ServerMessage {
         },
       );
 
-  /// Optional capabilities the server advertises (`models`, `subagents`). Empty for older servers.
   final Set<String> features;
 
   final String clientId;
@@ -428,7 +426,6 @@ class ConnectedMessage extends ServerMessage {
   final String? deviceId;
 }
 
-// ── Models & providers (docs/app-models.md) ──────────────────────────────
 
 enum ProviderHealthState { ok, down, disabled, unknown }
 
@@ -491,7 +488,6 @@ class ModelInfo {
     this.discovered = false,
   }) : displayName = displayName ?? model;
 
-  /// `<provider>/<model>` (just the model name for models listed by servers that predate the models protocol).
   final String ref;
   final String provider;
   final String model;
@@ -543,7 +539,6 @@ class RoleAssignments {
       );
 }
 
-/// A reply that answers one client request (matched on `requestId`).
 abstract interface class RequestReply {
   String get requestId;
 }
@@ -569,7 +564,6 @@ class ModelsListResponse extends ServerMessage implements RequestReply {
   final List<ModelInfo> models;
   final bool refreshed;
 
-  /// provider id -> redacted error
   final Map<String, String> errors;
 
   factory ModelsListResponse.fromJson(Map<String, dynamic> json) => ModelsListResponse(
@@ -638,7 +632,6 @@ class ModelsSetRoleResponse extends ServerMessage implements RequestReply {
       );
 }
 
-/// Client frames for the models protocol. None of them carries a secret.
 class ModelsRequests {
   static Map<String, dynamic> providers(String id, {bool refresh = false}) =>
       {'type': 'models_providers', 'id': id, 'refresh': ?(refresh ? true : null)};
@@ -655,7 +648,6 @@ class ModelsRequests {
       {'type': 'subagent_cancel', 'id': id, 'runId': runId};
 }
 
-// ── Subagents (docs/subagents.md, protocol v1) ──────────────────────────
 
 enum SubagentStatus {
   queued,
@@ -690,7 +682,6 @@ class SubagentEvent extends ServerMessage {
     this.timestamp,
   });
 
-  /// queued | started | progress | tool_call | tool_result | completed | failed | cancelled | timeout
   final String event;
   final String runId;
   final String? parentRunId;
@@ -834,7 +825,6 @@ sealed class ServerMessage {
       'model_select_response' => ModelSelectResponse.fromJson(json),
       'models_set_role_response' => ModelsSetRoleResponse.fromJson(json),
       'subagent_list_response' => SubagentListResponse.fromJson(json),
-      // Events from a newer protocol version than this client understands are ignored.
       'subagent_event' when (json['v'] as num? ?? 1) > 1 => const UnknownMessage(type: 'subagent_event'),
       'subagent_event' => SubagentEvent.fromJson(json),
       final type => UnknownMessage(type: type is String ? type : null),

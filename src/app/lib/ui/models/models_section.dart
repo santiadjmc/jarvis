@@ -10,8 +10,6 @@ import '../settings_sheet.dart' show SettingsSection;
 import '../theme/jarvis_theme.dart';
 import 'model_picker.dart';
 
-/// Settings → Models: provider health, the default model, and the server's fast/deep roles.
-/// Providers and API keys are managed with the server CLI, not from here.
 class ModelsSettingsSection extends ConsumerStatefulWidget {
   const ModelsSettingsSection({super.key});
 
@@ -205,7 +203,6 @@ class RoleTile extends StatelessWidget {
       );
 }
 
-/// Compact model selector for the composer: shows the conversation's model and opens the picker.
 class ConversationModelChip extends ConsumerWidget {
   const ConversationModelChip({super.key});
 

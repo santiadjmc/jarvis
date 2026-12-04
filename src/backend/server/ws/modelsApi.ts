@@ -11,14 +11,8 @@ import { resolveApiKey } from "../../ai/providers/factory";
 import { setRoleAssignment, type AdminOptions } from "../../config/admin";
 import Log from "../../Log";
 
-/**
- * Server side of the app's Models UI. Read-only listing, a per-conversation model check and (permission
- * gated) role assignment. Providers and secrets are deliberately CLI-only: nothing here accepts an API
- * key, and no response contains one (see `redact`). Docs: docs/app-models.md.
- */
 export interface ModelsApiDeps {
     getRegistry: () => ProviderRegistry;
-    /** Re-read the config and rebuild adapters + model metadata after a role change. */
     reload: () => void;
     hasPermission: (apiKeyId: string, permission: Permission) => boolean;
     admin?: AdminOptions;
@@ -55,7 +49,6 @@ export class ModelsApi {
     private get env() { return this.deps.env ?? process.env; }
     private get registry(): ProviderRegistry { return this.deps.getRegistry(); }
 
-    /** Strip anything that looks like a credential, including the literal values of every configured key. */
     redact(text: string): string {
         let out = text;
         for (const p of this.registry.config.providers) {
@@ -70,7 +63,6 @@ export class ModelsApi {
             .slice(0, 300);
     }
 
-    /** Returns the reply for a models message, or null if `message` isn't one of ours. */
     async handle(message: ValidatedClientMessage, apiKeyId: string): Promise<Reply | null> {
         switch (message.type) {
             case "models_providers":
@@ -96,7 +88,6 @@ export class ModelsApi {
         return { type: "error", id: crypto.randomUUID(), code: "PERMISSION_DENIED", message: "This API key is not allowed to use models.", requestId };
     }
 
-    // ── providers ──────────────────────────────────────────────────────────────
 
     private async probe(id: string, force: boolean): Promise<ProviderInfo["health"]> {
         const cfg = this.registry.config.providers.find(p => p.id === id)!;
@@ -137,7 +128,6 @@ export class ModelsApi {
         return { type: "models_providers_response", id: crypto.randomUUID(), requestId, providers };
     }
 
-    // ── models ─────────────────────────────────────────────────────────────────
 
     private async discover(providerId: string, force: boolean): Promise<DiscoveredModel[]> {
         const ttl = this.deps.discoveryTtlMs ?? 60_000;
@@ -192,7 +182,6 @@ export class ModelsApi {
             return { type: "models_list_response", id: crypto.randomUUID(), requestId, models: [], refreshed: false, errors: [{ provider, error: "unknown provider" }] };
         }
         const targets = reg.config.providers.filter(p => p.enabled && (!provider || p.id === provider));
-        // Cached discovery results are always merged in; a live call only happens on refresh (or first use).
         const wanted = refresh ? targets : targets.filter(p => this.discovered.has(p.id));
         await Promise.all(wanted.map(async p => {
             try { await this.discover(p.id, refresh); } catch (err: any) {
@@ -204,7 +193,6 @@ export class ModelsApi {
         return { type: "models_list_response", id: crypto.randomUUID(), requestId, models, refreshed: refresh, ...(errors.length ? { errors } : {}) };
     }
 
-    // ── roles ──────────────────────────────────────────────────────────────────
 
     private currentRoles(): RoleAssignments {
         const r = this.registry.config.roles;
@@ -219,7 +207,6 @@ export class ModelsApi {
         return { type: "models_roles_response", id: crypto.randomUUID(), requestId, roles: this.currentRoles(), canEdit: this.canEdit(apiKeyId) };
     }
 
-    /** Resolves a ref/alias/bare name to `<provider>/<model>` if it names an enabled provider's known model. */
     private resolveKnown(input: string, strict: boolean): { ref?: string; error?: string } {
         const reg = this.registry;
         const cfg = reg.config;
@@ -254,7 +241,6 @@ export class ModelsApi {
         if (model === null) {
             if (role === "fast" || role === "deep") return { ...base, ok: false, code: "INVALID", error: `The "${role}" role is required.` };
         } else {
-            // Admin-level change: any model of an enabled provider is acceptable (discovery may be unavailable).
             const r = this.resolveKnown(model, false);
             if (!r.ref) return { ...base, ok: false, code: "INVALID", error: r.error };
             ref = r.ref;

@@ -310,7 +310,6 @@ export interface ActiveStream {
     fullResponse: string;
 }
 
-// ── Models & providers (optional, additive; see docs/app-models.md). Responses never contain secrets. ──
 
 export type ModelRole = "fast" | "deep" | "embedding" | "subagent";
 
@@ -327,15 +326,12 @@ export interface ProviderInfo {
     type: "anthropic" | "openai" | "openai-compatible";
     enabled: boolean;
     isDefault: boolean;
-    /** Whether the API key env var is set (never the key itself). */
     keyConfigured: boolean;
-    /** Scheme + host of the endpoint only (no path, credentials or query). */
     endpoint?: string;
     health: { state: ProviderHealthState; latencyMs?: number; modelCount?: number; error?: string; checkedAt?: number };
 }
 
 export interface ModelInfo {
-    /** Fully qualified `<provider>/<model>`. */
     ref: string;
     provider: string;
     model: string;
@@ -344,7 +340,6 @@ export interface ModelInfo {
     contextWindow?: number;
     capabilities?: string[];
     kind: "chat" | "embedding" | "other";
-    /** `configured` = in the Jarvis config / role, `discovered` = reported by the provider. */
     source: "configured" | "discovered";
 }
 
@@ -354,24 +349,20 @@ export interface ModelsProvidersResponseMessage { type: "models_providers_respon
 export interface ModelsListResponseMessage {
     type: "models_list_response"; id: string; requestId: string;
     models: ModelInfo[]; refreshed: boolean;
-    /** Providers whose discovery failed (message is redacted). */
     errors?: Array<{ provider: string; error: string }>;
 }
 export interface ModelsRolesResponseMessage {
     type: "models_roles_response"; id: string; requestId: string;
     roles: RoleAssignments;
-    /** True when this API key may change roles (config:write + models:switch). */
     canEdit: boolean;
 }
 export interface ModelSelectResponseMessage {
     type: "model_select_response"; id: string; requestId: string;
     ok: boolean; sessionId?: string;
-    /** Canonical ref that will be used (absent = server default routing). */
     model?: string; error?: string;
 }
 export interface ModelsSetRoleResponseMessage {
     type: "models_set_role_response"; id: string; requestId: string;
     ok: boolean; roles?: RoleAssignments;
-    /** False: applied in-process, no restart needed. */
     restartRequired: boolean; error?: string; code?: string;
 }

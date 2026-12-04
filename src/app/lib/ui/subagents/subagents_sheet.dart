@@ -32,7 +32,6 @@ Future<void> showSubagentsSheet(BuildContext context) => showModalBottomSheet<vo
       builder: (_) => const SubagentsSheet(),
     );
 
-/// Recent subagent runs (from `subagent_list`, kept live by `subagent_event`) with status filters.
 class SubagentsSheet extends ConsumerStatefulWidget {
   const SubagentsSheet({super.key});
 
@@ -137,7 +136,6 @@ class _SubagentsSheetState extends ConsumerState<SubagentsSheet> {
   }
 }
 
-/// App-bar button that opens the Subagents sheet; shows a dot while runs are active.
 class SubagentsButton extends ConsumerWidget {
   const SubagentsButton({super.key});
 

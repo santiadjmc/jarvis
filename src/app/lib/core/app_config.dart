@@ -152,7 +152,6 @@ class SettingsController extends Notifier<AppConfig> {
     state = AppConfig(
       host: host ?? cfg.host,
       apiKey: apiKey ?? cfg.apiKey,
-      // An empty string clears the default model.
       model: model == null ? cfg.model : _blankToNull(model),
       deviceId: cfg.deviceId,
       deviceName: deviceName ?? cfg.deviceName,

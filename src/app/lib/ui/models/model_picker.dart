@@ -5,20 +5,17 @@ import '../../models/models_controller.dart';
 import '../../protocol/jarvis_protocol.dart';
 import '../theme/jarvis_theme.dart';
 
-/// What the user picked. [model] null = "Automatic" (server routing / the default).
 class ModelChoice {
   const ModelChoice(this.model);
   final String? model;
 }
 
-/// "128k", "1M" style context window.
 String formatContext(int tokens) {
   if (tokens >= 1000000) return '${(tokens / 1000000).toStringAsFixed(tokens % 1000000 == 0 ? 0 : 1)}M ctx';
   if (tokens >= 1000) return '${(tokens / 1000).round()}k ctx';
   return '$tokens ctx';
 }
 
-/// Pure filter used by the picker's search box: matches name, alias, ref and provider.
 List<ModelInfo> filterModels(List<ModelInfo> models, String query) {
   final q = query.trim().toLowerCase();
   if (q.isEmpty) return models;
@@ -27,7 +24,6 @@ List<ModelInfo> filterModels(List<ModelInfo> models, String query) {
       .toList();
 }
 
-/// Opens the model picker. Resolves to the choice, or null if dismissed.
 Future<ModelChoice?> showModelPicker(
   BuildContext context, {
   required String? current,
@@ -98,7 +94,6 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
       (groups[m.provider] ??= []).add(m);
     }
     final typed = _query.trim();
-    // Older servers can't list or validate models: let the user type a name.
     final offerCustom = typed.isNotEmpty && !state.supported && !filtered.any((m) => m.ref == typed);
 
     return Padding(
@@ -244,7 +239,6 @@ class _ModelTile extends StatelessWidget {
       );
 }
 
-/// Small coloured dot for a provider's health.
 class HealthDot extends StatelessWidget {
   const HealthDot({super.key, required this.health});
   final ProviderHealth health;

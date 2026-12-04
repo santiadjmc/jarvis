@@ -38,7 +38,6 @@ class ConnectionState {
 
   final ConnectionStatus status;
 
-  /// Optional server capabilities from the `connected` frame (`models`, `subagents`); empty on older servers.
   final Set<String> features;
   final String? errorMessage;
   final int? latencyMs;
@@ -462,12 +461,8 @@ class ConnectionController extends Notifier<ConnectionState> with WidgetsBinding
     _send(JsonEncoder().convert(ConfigGetMessage(id: _uuid.v4(), key: key).toJson()));
   }
 
-  /// Replies to [request] calls, by request id.
   final Map<String, Completer<ServerMessage>> _pendingReplies = {};
 
-  /// Sends [frame] (which must carry an `id`) and waits for the reply that has `requestId == id`.
-  /// Throws a [StateError] with the server's message if it answers with an error, or if there is no
-  /// connection or no reply within [timeout]. A [T] mismatch is also a [StateError].
   Future<T> request<T extends ServerMessage>(Map<String, dynamic> frame, {Duration timeout = const Duration(seconds: 10)}) async {
     final id = frame['id'] as String;
     final completer = Completer<ServerMessage>();
@@ -482,10 +477,8 @@ class ConnectionController extends Notifier<ConnectionState> with WidgetsBinding
     }
   }
 
-  /// A fresh request id.
   String newRequestId() => _uuid.v4();
 
-  /// Fire-and-forget frame (e.g. `subagent_cancel`).
   bool sendFrame(Map<String, dynamic> frame) => _send(JsonEncoder().convert(frame));
 
   /// Asks the server for config [key] and waits for the answer. Throws a

@@ -16,7 +16,6 @@ import '../theme/jarvis_theme.dart';
       SubagentStatus.timeout => (icon: Icons.timer_off_outlined, color: JarvisColors.amber, label: 'timeout'),
     };
 
-/// "1m 05s" / "12s" / "0.4s".
 String formatElapsed(Duration d) {
   final ms = d.inMilliseconds;
   if (ms < 1000) return '${(ms / 1000).toStringAsFixed(1)}s';
@@ -27,7 +26,6 @@ String formatElapsed(Duration d) {
   return '${m ~/ 60}h ${(m % 60).toString().padLeft(2, '0')}m';
 }
 
-/// Status chip: icon (spinner while running) + label.
 class SubagentStatusChip extends StatelessWidget {
   const SubagentStatusChip({super.key, required this.status});
   final SubagentStatus status;
@@ -56,12 +54,10 @@ class SubagentStatusChip extends StatelessWidget {
   }
 }
 
-/// Elapsed-time text that ticks once a second while [run] is active.
 class ElapsedText extends StatefulWidget {
   const ElapsedText({super.key, required this.run, this.now});
   final SubagentRun run;
 
-  /// Clock override for tests.
   final DateTime Function()? now;
 
   @override
@@ -105,14 +101,11 @@ class _ElapsedTextState extends State<ElapsedText> {
       );
 }
 
-/// Live card for one subagent run in the chat: agent, status, elapsed time, streaming progress,
-/// collapsible final result and a cancel button while the run is active.
 class SubagentRunCard extends ConsumerStatefulWidget {
   const SubagentRunCard({super.key, required this.runId, this.onCancel, this.now});
 
   final String runId;
 
-  /// Override for tests; defaults to the subagent controller.
   final void Function(String runId)? onCancel;
   final DateTime Function()? now;
 
@@ -137,7 +130,6 @@ class _SubagentRunCardState extends ConsumerState<SubagentRunCard> {
   }
 }
 
-/// Stateless presentation of a run (used by the chat card and the Subagents sheet).
 class SubagentCardBody extends StatelessWidget {
   const SubagentCardBody({
     super.key,
