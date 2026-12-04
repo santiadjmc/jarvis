@@ -1,0 +1,85 @@
+import "./silenceLogs";
+import { UsageError, parseCli } from "./args";
+import { makeCtx, type Ctx } from "./context";
+import { CancelError, createClackPrompter, type Prompter } from "./ui";
+import { defaultEnvPath } from "../backend/config/envFile";
+import { providersCommand } from "./commands/providers";
+import { modelsCommand } from "./commands/models";
+import { configCommand } from "./commands/config";
+import { dataCommand } from "./commands/data";
+import { doctorCommand } from "./commands/doctor";
+import { setupCommand } from "./commands/setup";
+import { mainMenu } from "./commands/menu";
+
+export const HELP = `jarvis: configure and inspect your Jarvis server
+
+Usage: jarvis [command] [options]      (no command in a terminal opens the interactive menu)
+
+Commands:
+  setup                      first-run wizard (data dir, server, key, provider, models, roles, features)
+  providers [list|add|edit|remove|test]
+  models    [list|discover|add|alias|remove|roles]
+  config    [list|get|set|unset|edit|path]   any .env setting, validated; secrets masked
+  data      [stats|memories|conversations|export|clear]
+  doctor                     validate config, env, database and providers
+  subagents                  (coming soon)
+
+Global options:
+  --json            machine-readable output
+  --yes, -y         skip confirmations / run non-interactively
+  --env <path>      .env file (default: repo .env or $JARVIS_ENV_PATH)
+  --config <path>   jarvis.config.json (default: $JARVIS_CONFIG_PATH or <data dir>/jarvis.config.json)
+  --no-backup       don't back up .env/config before writing (data clears always back up)
+  --offline         skip network checks
+
+Secrets are read from a masked prompt, --api-key-stdin or --api-key-from-env NAME.
+Examples:
+  npm run jarvis -- providers add --type anthropic --id claude --api-key-stdin <<< "$KEY"
+  npm run jarvis -- config set PORT 4000
+  npm run jarvis -- data clear memories --yes
+Docs: docs/cli.md
+`;
+
+const COMMANDS: Record<string, (ctx: Ctx) => Promise<number>> = {
+    setup: setupCommand, providers: providersCommand, models: modelsCommand, config: configCommand, data: dataCommand, doctor: doctorCommand,
+};
+
+export interface MainOptions { ui?: Prompter | null; base?: Partial<Ctx>; stdout?: (s: string) => void; stderr?: (s: string) => void }
+
+export async function main(argv: string[], opts: MainOptions = {}): Promise<number> {
+    const out = opts.stdout ?? ((s: string) => process.stdout.write(s));
+    const err = opts.stderr ?? ((s: string) => process.stderr.write(s));
+    let json = argv.includes("--json");
+    try {
+        const args = parseCli(argv);
+        json = args.flags.json === true;
+        const cmd = args.positionals[0];
+        if (args.flags.help || cmd === "help") { out(HELP); return 0; }
+
+        const envPath = (args.flags.env as string | undefined) ?? (process.env.JARVIS_ENV_PATH?.trim() || defaultEnvPath());
+        if (!opts.base?.env) require("dotenv").config({ path: envPath, quiet: true });
+
+        const interactive = opts.ui !== undefined ? opts.ui !== null : !!(process.stdin.isTTY && process.stdout.isTTY) && !json;
+        const ui = opts.ui === undefined ? (interactive ? createClackPrompter() : undefined) : (opts.ui ?? undefined);
+        const ctx = makeCtx(args, { ...opts.base, envPath, ui, stdout: out, stderr: err });
+
+        if (!cmd) {
+            if (!ctx.ui) { out(HELP); return 0; }
+            return await mainMenu(ctx);
+        }
+        if (cmd === "subagents") { out("Subagent configuration is being reworked and will be available here soon.\n"); return 0; }
+        const run = COMMANDS[cmd];
+        if (!run) throw new UsageError(`unknown command "${cmd}". Run \`jarvis --help\`.`);
+        return await run(ctx);
+    } catch (e: any) {
+        if (e instanceof CancelError) { err("Cancelled.\n"); return 130; }
+        const msg = e?.message ?? String(e);
+        if (json) out(JSON.stringify({ error: msg, ...(e instanceof UsageError ? { usage: true } : {}) }) + "\n");
+        else err(`${e instanceof UsageError ? "Usage error: " : "Error: "}${msg}\n`);
+        return e instanceof UsageError ? 2 : 1;
+    }
+}
+
+if (require.main === module) {
+    main(process.argv.slice(2)).then(code => process.exit(code), e => { console.error(e); process.exit(1); });
+}
