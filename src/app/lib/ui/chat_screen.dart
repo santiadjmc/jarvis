@@ -11,6 +11,7 @@ import 'chat/empty_state.dart';
 import 'chat/message_bubbles.dart';
 import 'format.dart';
 import 'settings_sheet.dart';
+import 'subagents/subagents_sheet.dart';
 import 'theme/jarvis_theme.dart';
 
 /// Opens the settings sheet.
@@ -126,6 +127,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             padding: const EdgeInsets.only(right: JarvisSpace.sm),
             child: Center(child: ConnectionBadge(connection: connection)),
           ),
+          const SubagentsButton(),
           IconButton(
             icon: const Icon(Icons.settings_outlined),
             tooltip: 'Settings',
@@ -145,7 +147,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     : MessageList(
                         messages: chat.messages,
                         controller: _scrollController,
-                        onRetry: retryCallback(ref, model: ref.read(settingsControllerProvider).model),
+                        onRetry: retryCallback(ref),
                         onSpeak: ref.read(chatControllerProvider.notifier).speakMessage,
                       ),
                 Positioned(

@@ -23,6 +23,11 @@ export type ClientMessage =
     | CancelMessage
     | SubagentCancelMessage
     | SubagentListMessage
+    | ModelsProvidersMessage
+    | ModelsListMessage
+    | ModelsRolesMessage
+    | ModelSelectMessage
+    | ModelsSetRoleMessage
     | PingMessage
     | ConfigMessage;
 
@@ -130,7 +135,12 @@ export type ServerMessage =
     | GoogleAccountStatusMessage
     | SessionCreatedMessage
     | SubagentEventMessage
-    | SubagentListResponseMessage;
+    | SubagentListResponseMessage
+    | ModelsProvidersResponseMessage
+    | ModelsListResponseMessage
+    | ModelsRolesResponseMessage
+    | ModelSelectResponseMessage
+    | ModelsSetRoleResponseMessage;
 
 /**
  * Subagent progress (protocol v1). Optional and additive: clients that don't know `subagent_event` ignore it.
@@ -298,4 +308,61 @@ export interface ActiveStream {
     lastActivityAt: number;
     abortController: AbortController;
     fullResponse: string;
+}
+
+
+export type ModelRole = "fast" | "deep" | "embedding" | "subagent";
+
+export interface ModelsProvidersMessage { type: "models_providers"; id: string; refresh?: boolean }
+export interface ModelsListMessage { type: "models_list"; id: string; provider?: string; refresh?: boolean }
+export interface ModelsRolesMessage { type: "models_roles"; id: string }
+export interface ModelSelectMessage { type: "model_select"; id: string; sessionId?: string; model?: string }
+export interface ModelsSetRoleMessage { type: "models_set_role"; id: string; role: ModelRole; model: string | null }
+
+export type ProviderHealthState = "ok" | "down" | "disabled" | "unknown";
+
+export interface ProviderInfo {
+    id: string;
+    type: "anthropic" | "openai" | "openai-compatible";
+    enabled: boolean;
+    isDefault: boolean;
+    keyConfigured: boolean;
+    endpoint?: string;
+    health: { state: ProviderHealthState; latencyMs?: number; modelCount?: number; error?: string; checkedAt?: number };
+}
+
+export interface ModelInfo {
+    ref: string;
+    provider: string;
+    model: string;
+    displayName: string;
+    alias?: string;
+    contextWindow?: number;
+    capabilities?: string[];
+    kind: "chat" | "embedding" | "other";
+    source: "configured" | "discovered";
+}
+
+export interface RoleAssignments { fast: string; deep: string; embedding?: string; subagent?: string }
+
+export interface ModelsProvidersResponseMessage { type: "models_providers_response"; id: string; requestId: string; providers: ProviderInfo[] }
+export interface ModelsListResponseMessage {
+    type: "models_list_response"; id: string; requestId: string;
+    models: ModelInfo[]; refreshed: boolean;
+    errors?: Array<{ provider: string; error: string }>;
+}
+export interface ModelsRolesResponseMessage {
+    type: "models_roles_response"; id: string; requestId: string;
+    roles: RoleAssignments;
+    canEdit: boolean;
+}
+export interface ModelSelectResponseMessage {
+    type: "model_select_response"; id: string; requestId: string;
+    ok: boolean; sessionId?: string;
+    model?: string; error?: string;
+}
+export interface ModelsSetRoleResponseMessage {
+    type: "models_set_role_response"; id: string; requestId: string;
+    ok: boolean; roles?: RoleAssignments;
+    restartRequired: boolean; error?: string; code?: string;
 }

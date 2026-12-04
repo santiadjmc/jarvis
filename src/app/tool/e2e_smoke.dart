@@ -80,7 +80,7 @@ Future<void> main(List<String> args) async {
           stdout.writeln('\n[tool_call: ${msg.tool} approval=${msg.approvalRequired}]');
         case ToolResultMessage():
           stdout.writeln('\n[tool_result: ${msg.tool} success=${msg.success}]');
-        case VoiceResponseMessage() || ConfigResponseMessage() || GoogleAccountStatusMessage() || UnknownMessage():
+        case VoiceResponseMessage() || ConfigResponseMessage() || GoogleAccountStatusMessage() || UnknownMessage() || ModelsProvidersResponse() || ModelsListResponse() || ModelsRolesResponse() || ModelSelectResponse() || ModelsSetRoleResponse() || SubagentListResponse() || SubagentEvent():
           stdout.writeln('\n[${msg.runtimeType}]');
       }
     },

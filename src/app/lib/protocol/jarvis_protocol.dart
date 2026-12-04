@@ -174,6 +174,7 @@ class TokenMessage extends ServerMessage {
     required this.kind,
     this.proactive = false,
     this.subagent = false,
+    this.subagentRunId,
   });
 
   final String id;
@@ -182,6 +183,8 @@ class TokenMessage extends ServerMessage {
   final TokenKind kind;
   final bool proactive;
   final bool subagent;
+
+  final String? subagentRunId;
 
   factory TokenMessage.fromJson(Map<String, dynamic> json) {
     final kind = switch (json['kind'] as String?) {
@@ -195,6 +198,7 @@ class TokenMessage extends ServerMessage {
       kind: kind,
       proactive: json['proactive'] as bool? ?? false,
       subagent: json['subagent'] as bool? ?? false,
+      subagentRunId: json['subagentRunId'] as String?,
     );
   }
 }
@@ -207,6 +211,7 @@ class StreamEndMessage extends ServerMessage {
     required this.model,
     this.proactive = false,
     this.subagent = false,
+    this.subagentRunId,
   });
 
   final String id;
@@ -215,6 +220,7 @@ class StreamEndMessage extends ServerMessage {
   final String model;
   final bool proactive;
   final bool subagent;
+  final String? subagentRunId;
 
   factory StreamEndMessage.fromJson(Map<String, dynamic> json) => StreamEndMessage(
         id: json['id'] as String,
@@ -223,6 +229,7 @@ class StreamEndMessage extends ServerMessage {
         model: json['model'] as String,
         proactive: json['proactive'] as bool? ?? false,
         subagent: json['subagent'] as bool? ?? false,
+        subagentRunId: json['subagentRunId'] as String?,
       );
 }
 
@@ -400,17 +407,374 @@ class GoogleAccountStatusMessage extends ServerMessage {
 }
 
 class ConnectedMessage extends ServerMessage {
-  const ConnectedMessage({required this.clientId, required this.serverTime, this.deviceId});
+  const ConnectedMessage({required this.clientId, required this.serverTime, this.deviceId, this.features = const {}});
 
   factory ConnectedMessage.fromJson(Map<String, dynamic> json) => ConnectedMessage(
         clientId: json['clientId'] as String,
         serverTime: json['serverTime'] as int,
         deviceId: json['deviceId'] as String?,
+        features: {
+          for (final f in json['features'] as List<dynamic>? ?? const [])
+            if (f is String) f,
+        },
       );
+
+  final Set<String> features;
 
   final String clientId;
   final int serverTime;
   final String? deviceId;
+}
+
+
+enum ProviderHealthState { ok, down, disabled, unknown }
+
+class ProviderHealth {
+  const ProviderHealth({this.state = ProviderHealthState.unknown, this.latencyMs, this.modelCount, this.error});
+
+  final ProviderHealthState state;
+  final int? latencyMs;
+  final int? modelCount;
+  final String? error;
+
+  factory ProviderHealth.fromJson(Map<String, dynamic> json) => ProviderHealth(
+        state: ProviderHealthState.values.asNameMap()[json['state']] ?? ProviderHealthState.unknown,
+        latencyMs: (json['latencyMs'] as num?)?.toInt(),
+        modelCount: (json['modelCount'] as num?)?.toInt(),
+        error: json['error'] as String?,
+      );
+}
+
+class ProviderInfo {
+  const ProviderInfo({
+    required this.id,
+    required this.type,
+    required this.enabled,
+    this.isDefault = false,
+    this.keyConfigured = false,
+    this.endpoint,
+    this.health = const ProviderHealth(),
+  });
+
+  final String id;
+  final String type;
+  final bool enabled;
+  final bool isDefault;
+  final bool keyConfigured;
+  final String? endpoint;
+  final ProviderHealth health;
+
+  factory ProviderInfo.fromJson(Map<String, dynamic> json) => ProviderInfo(
+        id: json['id'] as String,
+        type: json['type'] as String? ?? 'unknown',
+        enabled: json['enabled'] as bool? ?? true,
+        isDefault: json['isDefault'] as bool? ?? false,
+        keyConfigured: json['keyConfigured'] as bool? ?? false,
+        endpoint: json['endpoint'] as String?,
+        health: json['health'] is Map<String, dynamic> ? ProviderHealth.fromJson(json['health'] as Map<String, dynamic>) : const ProviderHealth(),
+      );
+}
+
+class ModelInfo {
+  const ModelInfo({
+    required this.ref,
+    required this.provider,
+    required this.model,
+    String? displayName,
+    this.alias,
+    this.contextWindow,
+    this.capabilities = const [],
+    this.kind = 'chat',
+    this.discovered = false,
+  }) : displayName = displayName ?? model;
+
+  final String ref;
+  final String provider;
+  final String model;
+  final String displayName;
+  final String? alias;
+  final int? contextWindow;
+  final List<String> capabilities;
+  final String kind;
+  final bool discovered;
+
+  bool get isEmbedding => kind == 'embedding';
+
+  factory ModelInfo.fromJson(Map<String, dynamic> json) => ModelInfo(
+        ref: json['ref'] as String,
+        provider: json['provider'] as String? ?? '',
+        model: json['model'] as String,
+        displayName: json['displayName'] as String?,
+        alias: json['alias'] as String?,
+        contextWindow: (json['contextWindow'] as num?)?.toInt(),
+        capabilities: [for (final c in json['capabilities'] as List<dynamic>? ?? const []) c.toString()],
+        kind: json['kind'] as String? ?? 'chat',
+        discovered: json['source'] == 'discovered',
+      );
+}
+
+class RoleAssignments {
+  const RoleAssignments({required this.fast, required this.deep, this.embedding, this.subagent});
+
+  final String fast;
+  final String deep;
+  final String? embedding;
+  final String? subagent;
+
+  static const roleNames = ['fast', 'deep', 'embedding', 'subagent'];
+
+  String? operator [](String role) => switch (role) {
+        'fast' => fast,
+        'deep' => deep,
+        'embedding' => embedding,
+        'subagent' => subagent,
+        _ => null,
+      };
+
+  factory RoleAssignments.fromJson(Map<String, dynamic> json) => RoleAssignments(
+        fast: json['fast'] as String,
+        deep: json['deep'] as String,
+        embedding: json['embedding'] as String?,
+        subagent: json['subagent'] as String?,
+      );
+}
+
+abstract interface class RequestReply {
+  String get requestId;
+}
+
+class ModelsProvidersResponse extends ServerMessage implements RequestReply {
+  const ModelsProvidersResponse({required this.requestId, required this.providers});
+
+  @override
+  final String requestId;
+  final List<ProviderInfo> providers;
+
+  factory ModelsProvidersResponse.fromJson(Map<String, dynamic> json) => ModelsProvidersResponse(
+        requestId: json['requestId'] as String,
+        providers: [for (final p in json['providers'] as List<dynamic>? ?? const []) ProviderInfo.fromJson(p as Map<String, dynamic>)],
+      );
+}
+
+class ModelsListResponse extends ServerMessage implements RequestReply {
+  const ModelsListResponse({required this.requestId, required this.models, this.refreshed = false, this.errors = const {}});
+
+  @override
+  final String requestId;
+  final List<ModelInfo> models;
+  final bool refreshed;
+
+  final Map<String, String> errors;
+
+  factory ModelsListResponse.fromJson(Map<String, dynamic> json) => ModelsListResponse(
+        requestId: json['requestId'] as String,
+        models: [for (final m in json['models'] as List<dynamic>? ?? const []) ModelInfo.fromJson(m as Map<String, dynamic>)],
+        refreshed: json['refreshed'] as bool? ?? false,
+        errors: {
+          for (final e in json['errors'] as List<dynamic>? ?? const [])
+            if (e is Map<String, dynamic>) e['provider'].toString(): e['error'].toString(),
+        },
+      );
+}
+
+class ModelsRolesResponse extends ServerMessage implements RequestReply {
+  const ModelsRolesResponse({required this.requestId, required this.roles, this.canEdit = false});
+
+  @override
+  final String requestId;
+  final RoleAssignments roles;
+  final bool canEdit;
+
+  factory ModelsRolesResponse.fromJson(Map<String, dynamic> json) => ModelsRolesResponse(
+        requestId: json['requestId'] as String,
+        roles: RoleAssignments.fromJson(json['roles'] as Map<String, dynamic>),
+        canEdit: json['canEdit'] as bool? ?? false,
+      );
+}
+
+class ModelSelectResponse extends ServerMessage implements RequestReply {
+  const ModelSelectResponse({required this.requestId, required this.ok, this.sessionId, this.model, this.error});
+
+  @override
+  final String requestId;
+  final bool ok;
+  final String? sessionId;
+  final String? model;
+  final String? error;
+
+  factory ModelSelectResponse.fromJson(Map<String, dynamic> json) => ModelSelectResponse(
+        requestId: json['requestId'] as String,
+        ok: json['ok'] as bool? ?? false,
+        sessionId: json['sessionId'] as String?,
+        model: json['model'] as String?,
+        error: json['error'] as String?,
+      );
+}
+
+class ModelsSetRoleResponse extends ServerMessage implements RequestReply {
+  const ModelsSetRoleResponse({required this.requestId, required this.ok, this.roles, this.restartRequired = false, this.error, this.code});
+
+  @override
+  final String requestId;
+  final bool ok;
+  final RoleAssignments? roles;
+  final bool restartRequired;
+  final String? error;
+  final String? code;
+
+  factory ModelsSetRoleResponse.fromJson(Map<String, dynamic> json) => ModelsSetRoleResponse(
+        requestId: json['requestId'] as String,
+        ok: json['ok'] as bool? ?? false,
+        roles: json['roles'] is Map<String, dynamic> ? RoleAssignments.fromJson(json['roles'] as Map<String, dynamic>) : null,
+        restartRequired: json['restartRequired'] as bool? ?? false,
+        error: json['error'] as String?,
+        code: json['code'] as String?,
+      );
+}
+
+class ModelsRequests {
+  static Map<String, dynamic> providers(String id, {bool refresh = false}) =>
+      {'type': 'models_providers', 'id': id, 'refresh': ?(refresh ? true : null)};
+  static Map<String, dynamic> list(String id, {String? provider, bool refresh = false}) =>
+      {'type': 'models_list', 'id': id, 'provider': ?provider, 'refresh': ?(refresh ? true : null)};
+  static Map<String, dynamic> roles(String id) => {'type': 'models_roles', 'id': id};
+  static Map<String, dynamic> select(String id, {String? sessionId, String? model}) =>
+      {'type': 'model_select', 'id': id, 'sessionId': ?sessionId, 'model': ?model};
+  static Map<String, dynamic> setRole(String id, String role, String? model) =>
+      {'type': 'models_set_role', 'id': id, 'role': role, 'model': model};
+  static Map<String, dynamic> subagentList(String id, {String? status, int? limit}) =>
+      {'type': 'subagent_list', 'id': id, 'status': ?status, 'limit': ?limit};
+  static Map<String, dynamic> subagentCancel(String id, String runId) =>
+      {'type': 'subagent_cancel', 'id': id, 'runId': runId};
+}
+
+
+enum SubagentStatus {
+  queued,
+  running,
+  succeeded,
+  failed,
+  cancelled,
+  timeout;
+
+  bool get isActive => this == queued || this == running;
+
+  static SubagentStatus parse(Object? v) => SubagentStatus.values.asNameMap()[v] ?? SubagentStatus.running;
+}
+
+class SubagentEvent extends ServerMessage {
+  const SubagentEvent({
+    required this.event,
+    required this.runId,
+    required this.agent,
+    required this.status,
+    this.parentRunId,
+    this.mode = 'background',
+    this.depth = 0,
+    this.model,
+    this.delta,
+    this.tool,
+    this.success,
+    this.step,
+    this.error,
+    this.result,
+    this.durationMs,
+    this.timestamp,
+  });
+
+  final String event;
+  final String runId;
+  final String? parentRunId;
+  final String agent;
+  final String mode;
+  final int depth;
+  final SubagentStatus status;
+  final String? model;
+  final String? delta;
+  final String? tool;
+  final bool? success;
+  final int? step;
+  final String? error;
+  final String? result;
+  final int? durationMs;
+  final int? timestamp;
+
+  factory SubagentEvent.fromJson(Map<String, dynamic> json) => SubagentEvent(
+        event: json['event'] as String? ?? 'progress',
+        runId: json['runId'] as String,
+        parentRunId: json['parentRunId'] as String?,
+        agent: json['agent'] as String? ?? 'default',
+        mode: json['mode'] as String? ?? 'background',
+        depth: (json['depth'] as num?)?.toInt() ?? 0,
+        status: SubagentStatus.parse(json['status']),
+        model: json['model'] as String?,
+        delta: json['delta'] as String?,
+        tool: json['tool'] as String?,
+        success: json['success'] as bool?,
+        step: (json['step'] as num?)?.toInt(),
+        error: json['error'] as String?,
+        result: json['result'] as String?,
+        durationMs: (json['durationMs'] as num?)?.toInt(),
+        timestamp: (json['timestamp'] as num?)?.toInt(),
+      );
+}
+
+class SubagentRunSummary {
+  const SubagentRunSummary({
+    required this.runId,
+    required this.agent,
+    required this.status,
+    required this.task,
+    required this.createdAt,
+    this.parentRunId,
+    this.mode = 'background',
+    this.model,
+    this.result,
+    this.error,
+    this.startedAt,
+    this.finishedAt,
+  });
+
+  final String runId;
+  final String? parentRunId;
+  final String agent;
+  final SubagentStatus status;
+  final String mode;
+  final String? model;
+  final String task;
+  final String? result;
+  final String? error;
+  final int createdAt;
+  final int? startedAt;
+  final int? finishedAt;
+
+  factory SubagentRunSummary.fromJson(Map<String, dynamic> json) => SubagentRunSummary(
+        runId: json['runId'] as String,
+        parentRunId: json['parentRunId'] as String?,
+        agent: json['agent'] as String? ?? 'default',
+        status: SubagentStatus.parse(json['status']),
+        mode: json['mode'] as String? ?? 'background',
+        model: json['model'] as String?,
+        task: json['task'] as String? ?? '',
+        result: json['result'] as String?,
+        error: json['error'] as String?,
+        createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
+        startedAt: (json['startedAt'] as num?)?.toInt(),
+        finishedAt: (json['finishedAt'] as num?)?.toInt(),
+      );
+}
+
+class SubagentListResponse extends ServerMessage implements RequestReply {
+  const SubagentListResponse({required this.requestId, required this.runs});
+
+  @override
+  final String requestId;
+  final List<SubagentRunSummary> runs;
+
+  factory SubagentListResponse.fromJson(Map<String, dynamic> json) => SubagentListResponse(
+        requestId: json['requestId'] as String,
+        runs: [for (final r in json['runs'] as List<dynamic>? ?? const []) SubagentRunSummary.fromJson(r as Map<String, dynamic>)],
+      );
 }
 
 /// A frame with a `type` this client does not know (e.g. from a newer server).
@@ -455,6 +819,14 @@ sealed class ServerMessage {
       'config_response' => ConfigResponseMessage.fromJson(json),
       'google_account_status' => GoogleAccountStatusMessage.fromJson(json),
       'connected' => ConnectedMessage.fromJson(json),
+      'models_providers_response' => ModelsProvidersResponse.fromJson(json),
+      'models_list_response' => ModelsListResponse.fromJson(json),
+      'models_roles_response' => ModelsRolesResponse.fromJson(json),
+      'model_select_response' => ModelSelectResponse.fromJson(json),
+      'models_set_role_response' => ModelsSetRoleResponse.fromJson(json),
+      'subagent_list_response' => SubagentListResponse.fromJson(json),
+      'subagent_event' when (json['v'] as num? ?? 1) > 1 => const UnknownMessage(type: 'subagent_event'),
+      'subagent_event' => SubagentEvent.fromJson(json),
       final type => UnknownMessage(type: type is String ? type : null),
     };
   }

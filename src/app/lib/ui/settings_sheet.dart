@@ -6,10 +6,10 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../chat/chat_controller.dart';
 import '../core/app_config.dart';
-import '../protocol/jarvis_protocol.dart';
 import '../services/automation/system_assistant_service.dart';
 import '../services/ws/connection_controller.dart';
 import 'chat/connection_badge.dart';
+import 'models/models_section.dart';
 import 'server_address.dart';
 import 'setup_screen.dart' show InsecureLanSwitch;
 import 'theme/jarvis_theme.dart';
@@ -24,10 +24,7 @@ class SettingsSheet extends ConsumerStatefulWidget {
 class _SettingsSheetState extends ConsumerState<SettingsSheet> {
   late final TextEditingController _hostController;
   late final TextEditingController _keyController;
-  late final TextEditingController _modelController;
   late final TextEditingController _nameController;
-  StreamSubscription<ServerMessage>? _configSub;
-  List<String> _availableModels = [];
   bool _assistantSupported = false;
   bool _isDefaultAssistant = false;
   bool _allowInsecure = false;
@@ -41,34 +38,15 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
     final cfg = ref.read(settingsControllerProvider);
     _hostController = TextEditingController(text: cfg.host);
     _keyController = TextEditingController(text: cfg.apiKey ?? '');
-    _modelController = TextEditingController(text: cfg.model ?? '');
     _nameController = TextEditingController(text: cfg.deviceName ?? '');
     _allowInsecure = cfg.allowInsecureWs;
     unawaited(_loadAssistantStatus());
-
-    final connection = ref.read(connectionControllerProvider.notifier);
-    if (ref.read(connectionControllerProvider).status == ConnectionStatus.connected) {
-      _configSub = connection.messages.listen((msg) {
-        if (msg is! ConfigResponseMessage) return;
-        if (msg.key != 'models') return;
-        final value = msg.value;
-        if (value is! List) return;
-        final names = value
-            .map((e) => e is Map ? e['name']?.toString() : e.toString())
-            .whereType<String>()
-            .toList();
-        if (mounted) setState(() => _availableModels = names);
-      }, onError: (Object _) {});
-      connection.sendConfigGet('models');
-    }
   }
 
   @override
   void dispose() {
-    _configSub?.cancel();
     _hostController.dispose();
     _keyController.dispose();
-    _modelController.dispose();
     _nameController.dispose();
     super.dispose();
   }
@@ -76,7 +54,6 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
   Future<void> _saveAndMaybeReconnect() async {
     final host = _hostController.text.trim();
     final key = _keyController.text.trim();
-    final model = _modelController.text.trim();
     final name = _nameController.text.trim();
 
     final check = checkServerAddress(host, allowInsecure: _allowInsecure);
@@ -90,7 +67,6 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
     await notifier.save(
       host: host.isEmpty ? null : host,
       apiKey: key.isEmpty ? null : key,
-      model: model.isEmpty ? null : model,
       deviceName: name.isEmpty ? null : name,
       allowInsecureWs: _allowInsecure,
     );
@@ -273,41 +249,7 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                     ),
                   ],
                 ),
-                // Placeholder section: the model/provider pickers land here in
-                // a later change. Today it only holds the existing override.
-                SettingsSection(
-                  key: const ValueKey('settings-models'),
-                  title: 'Models',
-                  icon: Icons.auto_awesome_outlined,
-                  children: [
-                    TextField(
-                      controller: _modelController,
-                      style: const TextStyle(color: JarvisColors.ink),
-                      decoration: const InputDecoration(
-                        labelText: 'Model override (blank = auto)',
-                        hintText: 'e.g. llama3.2',
-                        prefixIcon: Icon(Icons.auto_awesome_outlined),
-                      ),
-                    ),
-                    if (_availableModels.isNotEmpty) ...[
-                      const SizedBox(height: JarvisSpace.sm),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          for (final name in _availableModels)
-                            ActionChip(
-                              label: Text(name, style: const TextStyle(fontFamily: JarvisType.mono, fontSize: 12, color: JarvisColors.ink)),
-                              backgroundColor: JarvisColors.panel,
-                              side: const BorderSide(color: JarvisColors.hairline),
-                              shape: const BeveledRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(JarvisRadius.sm))),
-                              onPressed: () => setState(() => _modelController.text = name),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
+                const ModelsSettingsSection(),
                 SettingsSection(
                   title: 'Voice',
                   icon: Icons.mic_none,

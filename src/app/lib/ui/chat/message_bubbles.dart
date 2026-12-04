@@ -7,6 +7,7 @@ import '../../protocol/jarvis_protocol.dart' show ChatStatus;
 import '../format.dart';
 import '../theme/jarvis_theme.dart';
 import 'markdown_view.dart';
+import '../subagents/subagent_card.dart';
 import 'tool_card.dart';
 
 /// Vertical gap between messages: tight inside a run from one sender.
@@ -22,11 +23,15 @@ class MessageBubble extends StatelessWidget {
   final void Function(String id, String text)? onSpeak;
 
   @override
-  Widget build(BuildContext context) => switch (message.role) {
+  Widget build(BuildContext context) {
+    final runId = message.subagentRunId;
+    if (runId != null) return SubagentRunCard(runId: runId);
+    return switch (message.role) {
         MessageRole.user => UserBubble(message: message),
         MessageRole.assistant => AssistantBubble(message: message, onRetry: onRetry, onSpeak: onSpeak),
         MessageRole.error => ErrorBubble(message: message, onRetry: onRetry),
       };
+  }
 }
 
 /// "Today" / "14:03" style divider between runs of messages.

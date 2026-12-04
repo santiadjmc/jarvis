@@ -24,6 +24,7 @@ import type { AuthenticatedClient } from "./types/ws";
 import Log from "./Log";
 import { v4 as uuid } from "uuid";
 import { subagentManager } from "./agent/Subagent/subagentRunner";
+import { ModelsApi } from "./server/ws/modelsApi";
 import { installCrashHandlers } from "./utils/crashHandlers";
 
 const PORT = parseInt(process.env.PORT || "3000", 10);
@@ -129,6 +130,18 @@ async function boot(): Promise<void> {
         }));
         connectionManager.send(client.id, JSON.stringify({ type: "subagent_list_response", id: uuid(), requestId: message.id, runs }));
     });
+
+    const modelsApi = new ModelsApi({
+        getRegistry: () => llmClient.getRegistry(),
+        reload: () => { llmClient.reload(); modelManager.loadFromConfig(); },
+        hasPermission: (id, p) => authService.hasPermission(id, p),
+    });
+    for (const type of ["models_providers", "models_list", "models_roles", "model_select", "models_set_role"]) {
+        messageRouter.register(type, async (client, message) => {
+            const reply = await modelsApi.handle(message, client.apiKeyId);
+            if (reply) connectionManager.send(client.id, JSON.stringify(reply));
+        });
+    }
 
     messageRouter.register("tool_response", (client, message) => {
         if (message.type === "tool_response") {
