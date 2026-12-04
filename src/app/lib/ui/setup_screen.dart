@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/app_config.dart';
 import '../services/ws/connection_controller.dart';
+import 'server_address.dart';
 import 'theme/jarvis_theme.dart';
 
 class SetupScreen extends ConsumerStatefulWidget {
@@ -17,7 +18,10 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   late final TextEditingController _keyController;
   late final TextEditingController _nameController;
   String? _validationError;
+  String? _hostError;
   bool _allowInsecure = false;
+  bool _showKey = false;
+  bool _submitted = false;
 
   @override
   void initState() {
@@ -41,18 +45,23 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     final host = _hostController.text.trim();
     final key = _keyController.text.trim();
     final name = _nameController.text.trim();
+    _submitted = true;
+    final check = checkServerAddress(host, allowInsecure: _allowInsecure);
+    if (!check.isValid || key.isEmpty) {
+      setState(() {
+        _hostError = check.error;
+        _validationError = check.isValid ? 'Enter the API key' : null;
+      });
+      return;
+    }
     await ref
         .read(settingsControllerProvider.notifier)
         .save(deviceName: name.isEmpty ? null : name, allowInsecureWs: _allowInsecure);
     if (!mounted) return;
     setState(() {
-      _validationError = host.isEmpty
-          ? 'Enter the server address, e.g. jarvis.example.com:3000'
-          : key.isEmpty
-              ? 'Enter the API key'
-              : null;
+      _hostError = null;
+      _validationError = null;
     });
-    if (_validationError != null) return;
 
     final ok = await ref.read(connectionControllerProvider.notifier).connect(host, key);
     if (mounted && !ok && ref.read(connectionControllerProvider).status != ConnectionStatus.retrying) {
@@ -70,7 +79,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     return Scaffold(
       body: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(32),
+          padding: const EdgeInsets.all(JarvisSpace.xxl),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 440),
             child: Column(
@@ -104,31 +113,58 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                 const SizedBox(height: 36),
                 TextField(
                   controller: _hostController,
+                  keyboardType: TextInputType.url,
+                  textInputAction: TextInputAction.next,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  autofillHints: const [AutofillHints.url],
+                  onChanged: (_) {
+                    if (_submitted) {
+                      setState(() => _hostError = checkServerAddress(_hostController.text, allowInsecure: _allowInsecure).error);
+                    }
+                  },
                   style: const TextStyle(color: JarvisColors.ink, fontFamily: JarvisType.mono, fontSize: 14),
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Server',
-                    prefixIcon: Icon(Icons.dns_outlined),
-                    hintText: 'jarvis.example.com:3000 (wss://)',
+                    prefixIcon: const Icon(Icons.dns_outlined),
+                    hintText: 'jarvis.example.com:3000',
+                    helperText: 'Encrypted wss:// is used unless you include ws:// and allow insecure LAN.',
+                    helperMaxLines: 2,
+                    errorText: _hostError,
+                    errorMaxLines: 3,
                   ),
                 ),
                 const SizedBox(height: 6),
                 InsecureLanSwitch(
                   value: _allowInsecure,
-                  onChanged: (value) => setState(() => _allowInsecure = value),
+                  onChanged: (value) => setState(() {
+                    _allowInsecure = value;
+                    if (_submitted) _hostError = checkServerAddress(_hostController.text, allowInsecure: value).error;
+                  }),
                 ),
                 const SizedBox(height: 14),
                 TextField(
                   controller: _keyController,
-                  obscureText: true,
+                  obscureText: !_showKey,
+                  textInputAction: TextInputAction.next,
+                  autocorrect: false,
+                  enableSuggestions: false,
                   style: const TextStyle(color: JarvisColors.ink, fontFamily: JarvisType.mono, fontSize: 14),
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'API key',
-                    prefixIcon: Icon(Icons.key_outlined),
+                    prefixIcon: const Icon(Icons.key_outlined),
+                    suffixIcon: IconButton(
+                      tooltip: _showKey ? 'Hide API key' : 'Show API key',
+                      icon: Icon(_showKey ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+                      onPressed: () => setState(() => _showKey = !_showKey),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 14),
                 TextField(
                   controller: _nameController,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => busy ? null : _connect(),
                   style: const TextStyle(color: JarvisColors.ink),
                   decoration: const InputDecoration(
                     labelText: 'Device name',
@@ -160,10 +196,13 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                 ),
                 if (_validationError != null) ...[
                   const SizedBox(height: 14),
-                  Text(
-                    _validationError!,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: JarvisColors.danger, fontSize: 13),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _validationError!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: JarvisColors.danger, fontSize: 13),
+                    ),
                   ),
                 ],
                 if (status == ConnectionStatus.retrying) ...[
