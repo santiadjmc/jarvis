@@ -28,9 +28,17 @@ class InsecureTransportException implements Exception {
 }
 
 class ConnectionState {
-  const ConnectionState({required this.status, this.errorMessage, this.latencyMs, this.hasConnectedOnce = false});
+  const ConnectionState({
+    required this.status,
+    this.errorMessage,
+    this.latencyMs,
+    this.hasConnectedOnce = false,
+    this.features = const {},
+  });
 
   final ConnectionStatus status;
+
+  final Set<String> features;
   final String? errorMessage;
   final int? latencyMs;
   final bool hasConnectedOnce;
@@ -40,9 +48,11 @@ class ConnectionState {
     String? errorMessage,
     int? latencyMs,
     bool? hasConnectedOnce,
+    Set<String>? features,
     bool clearError = false,
   }) {
     return ConnectionState(
+      features: features ?? this.features,
       status: status ?? this.status,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       latencyMs: latencyMs ?? this.latencyMs,
@@ -306,6 +316,7 @@ class ConnectionController extends Notifier<ConnectionState> with WidgetsBinding
               state = state.copyWith(latencyMs: DateTime.now().difference(sentAt).inMilliseconds);
             }
           }
+          if (parsed is ConnectedMessage) state = state.copyWith(features: parsed.features);
           if (_settleConfigRequest(parsed)) return;
           _messages.add(parsed);
         } on FormatException catch (e) {
@@ -450,6 +461,26 @@ class ConnectionController extends Notifier<ConnectionState> with WidgetsBinding
     _send(JsonEncoder().convert(ConfigGetMessage(id: _uuid.v4(), key: key).toJson()));
   }
 
+  final Map<String, Completer<ServerMessage>> _pendingReplies = {};
+
+  Future<T> request<T extends ServerMessage>(Map<String, dynamic> frame, {Duration timeout = const Duration(seconds: 10)}) async {
+    final id = frame['id'] as String;
+    final completer = Completer<ServerMessage>();
+    _pendingReplies[id] = completer;
+    try {
+      if (!_send(JsonEncoder().convert(frame))) throw StateError('Not connected to the server.');
+      final reply = await completer.future.timeout(timeout, onTimeout: () => throw StateError('The server did not answer.'));
+      if (reply is! T) throw StateError('Unexpected reply from the server.');
+      return reply;
+    } finally {
+      _pendingReplies.remove(id);
+    }
+  }
+
+  String newRequestId() => _uuid.v4();
+
+  bool sendFrame(Map<String, dynamic> frame) => _send(JsonEncoder().convert(frame));
+
   /// Asks the server for config [key] and waits for the answer. Throws a
   /// [StateError] with the server's message if it refuses, or if there's no
   /// connection or no reply within [timeout].
@@ -470,11 +501,23 @@ class ConnectionController extends Notifier<ConnectionState> with WidgetsBinding
   /// Hands replies to [requestConfig] calls back to their caller. Returns true
   /// if [msg] was consumed (errors are, so they don't show up in the chat).
   bool _settleConfigRequest(ServerMessage msg) {
+    if (msg is RequestReply) {
+      final done = _pendingReplies.remove((msg as RequestReply).requestId);
+      if (done != null) {
+        done.complete(msg);
+        return true;
+      }
+    }
     switch (msg) {
       case ConfigResponseMessage(:final id, :final value):
         _pendingConfig.remove(id)?.complete(value);
         return false;
       case JarvisError(:final requestId?, :final message):
+        final reply = _pendingReplies.remove(requestId);
+        if (reply != null) {
+          reply.completeError(StateError(message));
+          return true;
+        }
         final completer = _pendingConfig.remove(requestId);
         if (completer == null) return false;
         completer.completeError(StateError(message));

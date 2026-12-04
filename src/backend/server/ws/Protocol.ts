@@ -75,6 +75,40 @@ export const SubagentListMessageSchema = z.object({
     limit: z.number().int().min(1).max(200).optional(),
 });
 
+const roleName = z.enum(["fast", "deep", "embedding", "subagent"]);
+
+export const ModelsProvidersMessageSchema = z.object({
+    type: z.literal("models_providers"),
+    id: z.string().uuid(),
+    refresh: z.boolean().optional(),
+});
+
+export const ModelsListMessageSchema = z.object({
+    type: z.literal("models_list"),
+    id: z.string().uuid(),
+    provider: z.string().min(1).max(64).optional(),
+    refresh: z.boolean().optional(),
+});
+
+export const ModelsRolesMessageSchema = z.object({
+    type: z.literal("models_roles"),
+    id: z.string().uuid(),
+});
+
+export const ModelSelectMessageSchema = z.object({
+    type: z.literal("model_select"),
+    id: z.string().uuid(),
+    sessionId: z.string().max(200).optional(),
+    model: z.string().max(300).optional(),
+});
+
+export const ModelsSetRoleMessageSchema = z.object({
+    type: z.literal("models_set_role"),
+    id: z.string().uuid(),
+    role: roleName,
+    model: z.string().min(1).max(300).nullable(),
+});
+
 export const PingMessageSchema = z.object({
     type: z.literal("ping"),
     id: z.string().uuid(),
@@ -99,6 +133,11 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     CancelMessageSchema,
     SubagentCancelMessageSchema,
     SubagentListMessageSchema,
+    ModelsProvidersMessageSchema,
+    ModelsListMessageSchema,
+    ModelsRolesMessageSchema,
+    ModelSelectMessageSchema,
+    ModelsSetRoleMessageSchema,
     PingMessageSchema,
     ConfigMessageSchema,
 ]);

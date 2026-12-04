@@ -3,9 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../chat/chat_controller.dart';
-import '../../core/app_config.dart';
 import '../../services/voice/tts_controller.dart';
 import '../../services/voice/voice_controller.dart';
+import '../models/models_section.dart' show ConversationModelChip;
 import '../theme/jarvis_theme.dart';
 
 /// Message input with voice controls. Enter sends, Shift+Enter inserts a
@@ -44,8 +44,7 @@ class _ComposerState extends ConsumerState<Composer> {
   Future<void> _send() async {
     final text = _controller.text;
     if (text.trim().isEmpty) return;
-    final model = ref.read(settingsControllerProvider).model;
-    final sent = await ref.read(chatControllerProvider.notifier).send(text, model: model);
+    final sent = await ref.read(chatControllerProvider.notifier).send(text);
     // Keep the text if the send was rejected (offline / still answering).
     if (!sent || !mounted) return;
     _controller.clear();
@@ -65,6 +64,7 @@ class _ComposerState extends ConsumerState<Composer> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            const Align(alignment: Alignment.centerLeft, child: ConversationModelChip()),
             const VoiceStatusLine(),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,

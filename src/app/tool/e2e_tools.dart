@@ -62,7 +62,7 @@ Future<void> main(List<String> args) async {
           if (!completer.isCompleted) completer.completeError(Exception(msg.message));
         case StatusMessage() || ConnectedMessage() || PongMessage():
           break;
-        case VoiceResponseMessage() || ConfigResponseMessage() || GoogleAccountStatusMessage() || UnknownMessage():
+        case VoiceResponseMessage() || ConfigResponseMessage() || GoogleAccountStatusMessage() || UnknownMessage() || ModelsProvidersResponse() || ModelsListResponse() || ModelsRolesResponse() || ModelSelectResponse() || ModelsSetRoleResponse() || SubagentListResponse() || SubagentEvent():
           break;
       }
     },
