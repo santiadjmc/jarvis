@@ -54,7 +54,6 @@ export const ENV_SPECS: EnvSpec[] = [
     { key: "JARVIS_DEVICE_TOOLS", group: G.routing, type: "csv", description: "Device tools: '*', names, or 'none'", default: "*" },
     i("JARVIS_MAX_TOOL_TURNS", G.routing, "Max LLM<->tool round-trips per response (blank/0 = unlimited)", undefined, 0, undefined, true),
     b("JARVIS_AUTO_APPROVE", G.routing, "1 auto-approves risky tools (shell, file writes) without asking", "0"),
-    // Subagents
     i("JARVIS_MAX_SUBAGENTS", G.subagents, "Max subagent runs executing at once (extra runs queue)", "3", 1),
     i("JARVIS_SUBAGENT_QUEUE_MAX", G.subagents, "Max subagent runs waiting for a slot before delegation is refused", "10", 0),
     i("JARVIS_SUBAGENT_TIMEOUT_MS", G.subagents, "Default wall-clock limit per subagent run in ms (an agent's timeoutMs overrides it)", "600000", 1000),

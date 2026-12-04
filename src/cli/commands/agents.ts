@@ -21,7 +21,6 @@ import { setConfigValue } from "./config";
 const RUN_STATUSES: SubagentStatus[] = ["queued", "running", "succeeded", "failed", "cancelled", "timeout"];
 const OPTIONAL_FIELDS = ["model", "role", "fallbackModel", "systemPrompt", "tools", "maxSteps", "timeoutMs", "temperature"];
 
-/** name -> env key (and the flag that sets it), for `jarvis agents settings`. */
 export const SUBAGENT_SETTINGS: Record<string, { key: string; flag: string }> = {
     "max-concurrent": { key: "JARVIS_MAX_SUBAGENTS", flag: "max-concurrent" },
     "queue-max": { key: "JARVIS_SUBAGENT_QUEUE_MAX", flag: "queue-max" },
@@ -29,15 +28,11 @@ export const SUBAGENT_SETTINGS: Record<string, { key: string; flag: string }> = 
     "max-depth": { key: "JARVIS_SUBAGENT_MAX_DEPTH", flag: "max-depth" },
 };
 
-// ---- helpers ----
-
-/** Every tool name an agent may allow/deny (the real registry, lazily loaded). */
 export function toolNames(): string[] {
     const reg = require("../../backend/tools/registry").default as { list(): string[] };
     return reg.list();
 }
 
-/** Model specs an agent can use: role shortcuts and the configured models. */
 export function modelChoices(ctx: Ctx): { value: string; label: string; hint?: string }[] {
     const cfg = getConfig(adminOpts(ctx));
     const out: { value: string; label: string; hint?: string }[] = AGENT_ROLES.map(r => ({ value: `role:${r}`, label: `role:${r}`, hint: `the "${r}" role${cfg.roles[r] ? ` (${cfg.roles[r]})` : ""}` }));
@@ -52,7 +47,6 @@ function adminErr(e: unknown): never {
 
 function userFile(id: string): string { return join(userAgentsDir(), `${id.toLowerCase()}.json`); }
 
-/** Copies an existing user agent file to <data dir>/backups/agents before it is overwritten or deleted. */
 function backupAgentFile(ctx: Ctx, id: string): void {
     const src = userFile(id);
     if (ctx.args.flags["no-backup"] === true || !existsSync(src)) return;
@@ -108,7 +102,6 @@ async function promptFromFlags(ctx: Ctx): Promise<string | undefined> {
     return flagStr(a, "prompt");
 }
 
-/** Builds a definition (or a patch for `edit`) from flags. Only flags that were given appear. */
 async function inputFromFlags(ctx: Ctx): Promise<Record<string, unknown>> {
     const a = ctx.args;
     const d: Record<string, unknown> = {};
@@ -127,7 +120,6 @@ async function inputFromFlags(ctx: Ctx): Promise<Record<string, unknown>> {
     return d;
 }
 
-/** undefined: no tools flags; null: tools cleared; otherwise the merged tools object. */
 function toolsFromFlags(ctx: Ctx, current?: { allow?: string[]; deny?: string[] }): { allow?: string[]; deny?: string[] } | undefined | null {
     const allow = flagStr(ctx.args, "allow"), deny = flagStr(ctx.args, "deny");
     if (allow === undefined && deny === undefined) return undefined;
@@ -145,8 +137,6 @@ function afterWrite(ctx: Ctx, extra: Record<string, unknown>, human: string): vo
     ctx.restartNeeded = true;
     emit(ctx, { ...extra, backups: ctx.backups, restartNeeded: true }, () => `${human}\n${restartNotice(ctx)}`);
 }
-
-// ---- interactive pieces ----
 
 function editInEditor(ctx: Ctx, initial: string): string {
     const editor = ctx.env.VISUAL || ctx.env.EDITOR;
@@ -198,7 +188,6 @@ async function optionalNumber(ctx: Ctx, message: string, current: number | undef
     return v === "" ? undefined : Number(v);
 }
 
-/** The shared wizard behind `create` (base undefined) and `edit` (base = current definition). */
 async function wizard(ctx: Ctx, base?: ResolvedAgent, presetId?: string): Promise<SubagentDefinitionInput> {
     const ui = needUi(ctx, "the wizard needs a terminal; pass flags instead (see `jarvis agents --help`)");
     const taken = new Set(listAgents().map(a => a.id.toLowerCase()));
@@ -230,8 +219,6 @@ async function wizard(ctx: Ctx, base?: ResolvedAgent, presetId?: string): Promis
         ...(maxSteps !== undefined ? { maxSteps } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(temperature !== undefined ? { temperature } : {}), canSpawn,
     };
 }
-
-// ---- subcommands ----
 
 function need(ctx: Ctx, usage: string): string {
     const id = ctx.args.positionals[2] ?? flagStr(ctx.args, "id");
@@ -296,7 +283,6 @@ async function editCmd(ctx: Ctx): Promise<number> {
         if (!OPTIONAL_FIELDS.includes(field)) throw new UsageError(`--clear: can't clear "${f}" (one of: model, role, fallback, prompt, tools, maxSteps, timeoutMs, temperature)`);
         patch[field] = null;
     }
-    // --model replaces a role shortcut and vice versa.
     if (typeof patch.model === "string" && patch.role === undefined && current.role) patch.role = null;
     if (typeof patch.role === "string" && patch.model === undefined && current.model) patch.model = null;
     if (!Object.keys(patch).length) {
@@ -365,8 +351,6 @@ function validateCmd(ctx: Ctx): number {
     return ok ? 0 : 1;
 }
 
-// ---- runs ----
-
 function duration(r: SubagentRunRecord): string {
     if (!r.startedAt) return "";
     const s = Math.round(((r.finishedAt ?? Date.now()) - r.startedAt) / 1000);
@@ -405,8 +389,6 @@ function runsCmd(ctx: Ctx): number {
     return 0;
 }
 
-// ---- settings ----
-
 function settingsRows(ctx: Ctx) {
     return Object.entries(SUBAGENT_SETTINGS).map(([name, { key }]) => {
         const spec = ENV_BY_KEY.get(key)!;
@@ -438,8 +420,6 @@ async function settingsCmd(ctx: Ctx): Promise<number> {
     emit(ctx, { settings: rows, restartNeeded: ctx.restartNeeded }, () => table(["SETTING", "ENV KEY", "VALUE", "SOURCE"], rows.map(r => [r.name, r.key, r.value, r.source])) + (ctx.restartNeeded ? `\n${restartNotice(ctx)}` : ""));
     return 0;
 }
-
-// ---- command + menu ----
 
 export async function agentsCommand(ctx: Ctx): Promise<number> {
     const cmd = sub(ctx) ?? (ctx.ui ? "menu" : "list");

@@ -87,12 +87,10 @@ test("agents create/show/edit/duplicate/delete via flags, with backups and resta
         assert.equal(after.temperature, undefined);
         assert.equal(after.canSpawn, true);
         assert.equal(after.maxSteps, 7);
-        // backup of the previous version was taken before the write
         const bk = readdirSync(join(s.backups, "agents"));
         assert.equal(bk.length, 1);
         assert.equal(JSON.parse(readFileSync(join(s.backups, "agents", bk[0]), "utf-8")).name, "Scout");
 
-        // switching from a model to a role (and back) drops the stale field
         assert.equal((await s.run(["agents", "edit", "scout", "--role", "deep"])).code, 0);
         const roleSwitch = JSON.parse(readFileSync(file, "utf-8"));
         assert.equal(roleSwitch.role, "deep");
@@ -236,18 +234,17 @@ test("env catalog knows the subagent settings", () => {
 
 test("interactive wizard creates an agent (model picker, tool picker, typed prompt) and the menu entry works", async () => {
     await sandbox(async s => {
-        // models come from the config file
         assert.equal((await s.run(["providers", "add", "--type", "openai-compatible", "--id", "ollama", "--base-url", "http://127.0.0.1:11434/v1", "--no-key", "--no-models", "--offline", "--yes"])).code, 0);
         assert.equal((await s.run(["models", "add", "ollama/llama3.2"])).code, 0);
         const ui = createScriptedPrompter([
-            "wiz", "Wizard", "Does wizard things",   // id, name, description
-            "ollama/llama3.2",                         // model
-            "role:deep",                               // fallback
-            "lines", "You are a wizard.", "Cast spells.", "", // system prompt
-            "allow", ["get_time", "calculate"],        // tools: allow list
-            [],                                        // deny
-            "9", "", "0.5",                            // maxSteps, timeout (blank), temperature
-            false,                                     // canSpawn
+            "wiz", "Wizard", "Does wizard things",
+            "ollama/llama3.2",
+            "role:deep",
+            "lines", "You are a wizard.", "Cast spells.", "",
+            "allow", ["get_time", "calculate"],
+            [],
+            "9", "", "0.5",
+            false,
         ]);
         const r = await s.run(["agents", "create"], { ui });
         assert.equal(r.code, 0, r.err);
@@ -258,14 +255,12 @@ test("interactive wizard creates an agent (model picker, tool picker, typed prom
             systemPrompt: "You are a wizard.\nCast spells.", tools: { allow: ["get_time", "calculate"] }, maxSteps: 9, temperature: 0.5, canSpawn: false,
         });
 
-        // delete through the menu warns that an override restores the bundled agent
         const del = createScriptedPrompter(["delete", "wiz", true, "back"]);
         const m = await s.run(["agents"], { ui: del });
         assert.equal(m.code, 0, m.err);
         assert.ok(!existsSync(join(s.agents, "wiz.json")));
         assert.ok(del.log.some(l => l.startsWith("confirm: Delete user agent \"wiz\"")));
 
-        // declining the confirmation keeps the file
         await s.run(["agents", "create", "keep", "--name", "K", "--description", "D"]);
         const decline = createScriptedPrompter(["delete", "keep", false, "back"]);
         await s.run(["agents"], { ui: decline });
