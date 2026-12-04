@@ -38,10 +38,8 @@ test("validation: clear messages for common mistakes", () => {
     assert.match(issues({ ...b, providers: [b.providers[0], b.providers[0]] }), /duplicate provider id/);
     assert.match(issues({ ...b, roles: { ...b.roles, embedding: "claude/x" } }), /no embeddings API/);
     assert.match(issues({ ...b, providers: [{ id: "o", type: "openai", authMode: "none" }, b.providers[0]] }), /openai providers require authMode "api-key"/);
-    assert.match(issues({ ...b, providers: [b.providers[0], { id: "c", type: "anthropic", authMode: "none" }] }), /anthropic providers need authMode/);
-    assert.equal(validateConfig({ ...b, providers: [{ ...b.providers[1], authMode: "setup-token" }, b.providers[0]] }).providers[0].authMode, "setup-token");
-    assert.match(issues({ ...b, providers: [{ ...b.providers[0], authMode: "setup-token" }, b.providers[1]] }), /only valid for anthropic/);
-    assert.match(issues({ ...b, providers: [{ ...b.providers[1], authMode: "oauth-token" }, b.providers[0]] }), /authMode/);
+    assert.match(issues({ ...b, providers: [b.providers[0], { id: "c", type: "anthropic", authMode: "none" }] }), /anthropic providers require authMode/);
+    assert.match(issues({ ...b, providers: [{ ...b.providers[1], authMode: "bogus" }, b.providers[0]] }), /authMode/);
     assert.match(issues({ ...b, providers: [{ ...b.providers[0], id: "Bad/Id" }] }), /provider id must be lowercase/);
 });
 

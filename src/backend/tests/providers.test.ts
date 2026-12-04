@@ -149,34 +149,24 @@ test("anthropic: stream error event and HTTP errors surface; embeddings unsuppor
     assert.deepEqual([normalizeStopReason("end_turn"), normalizeStopReason("max_tokens"), normalizeStopReason("tool_use"), normalizeStopReason("refusal")], ["stop", "length", "tool_calls", "other"]);
 });
 
-test("anthropic: setup-token mode sends Bearer + oauth beta header, honest identity, no system-prompt spoofing", async () => {
+test("anthropic: api key is sent as x-api-key with honest identity, no system-prompt spoofing", async () => {
     const { fetchImpl, calls } = stubFetch([{ content: [{ type: "text", text: "ok" }] }]);
-    const a = new AnthropicAdapter({ id: "c", authMode: "setup-token" }, { apiKey: "sk-ant-oat01-secrettoken", fetchImpl });
+    const a = new AnthropicAdapter({ id: "c" }, { apiKey: "sk-ant-api03-k", fetchImpl });
     await a.chat({ model: "m", messages: [{ role: "system", content: "S" }, { role: "user", content: "U" }] });
     const h = calls[0].headers;
-    assert.equal(h.Authorization, "Bearer sk-ant-oat01-secrettoken");
-    assert.equal(h["anthropic-beta"], "oauth-2025-04-20");
-    assert.equal(h["x-api-key"], undefined);
+    assert.equal(h["x-api-key"], "sk-ant-api03-k");
+    assert.equal(h.Authorization, undefined);
     assert.equal(h["User-Agent"], "Jarvis");
     assert.deepEqual(Object.keys(h).filter(k => /claude|client/i.test(k)), []);
     assert.equal(calls[0].body.system, "S", "system prompt is passed through untouched");
-    // api-key mode (default) never sends the beta header
-    const k = new AnthropicAdapter({ id: "c", authMode: "api-key" }, { apiKey: "sk-ant-api03-k" });
+    const k = new AnthropicAdapter({ id: "c" }, { apiKey: "sk-ant-api03-k" });
     assert.deepEqual(Object.keys(k.headers()).sort(), ["User-Agent", "anthropic-version", "x-api-key"]);
 });
 
-test("anthropic: rejected setup token gives a clear error; secrets are redacted from errors", async () => {
-    const secret = "sk-ant-oat01-supersecretvalue";
-    const echo = () => new Response(JSON.stringify({ error: { message: `invalid bearer ${secret}` } }), { status: 401 });
-    const a = new AnthropicAdapter({ id: "c", authMode: "setup-token" }, { apiKey: secret, fetchImpl: stubFetch([echo]).fetchImpl });
-    await assert.rejects(a.chat({ model: "m", messages: [] }), (e: Error) => {
-        assert.match(e.message, /rejected the setup token for third-party use; use an API key/);
-        assert.ok(!e.message.includes("supersecretvalue"), e.message);
-        return true;
-    });
-    const k = new AnthropicAdapter({ id: "c", authMode: "api-key" }, { apiKey: "sk-ant-api03-abcdefghij", fetchImpl: stubFetch([() => new Response("bad key sk-ant-api03-abcdefghij", { status: 401 })]).fetchImpl });
-    await assert.rejects(k.chat({ model: "m", messages: [] }), (e: Error) => !e.message.includes("abcdefghij") && /401/.test(e.message) && !/setup token/.test(e.message));
-    assert.equal(redactSecrets("x sk-ant-oat01-abc_DEF-1 y"), "x sk-ant-*** y");
+test("anthropic: secrets are redacted from errors", async () => {
+    const k = new AnthropicAdapter({ id: "c" }, { apiKey: "sk-ant-api03-abcdefghij", fetchImpl: stubFetch([() => new Response("bad key sk-ant-api03-abcdefghij", { status: 401 })]).fetchImpl });
+    await assert.rejects(k.chat({ model: "m", messages: [] }), (e: Error) => !e.message.includes("abcdefghij") && /401/.test(e.message));
+    assert.equal(redactSecrets("x sk-ant-api03-abc_DEF-1 y"), "x sk-ant-*** y");
 });
 
 test("anthropic: model discovery paginates via /v1/models and honours custom baseUrl", async () => {
