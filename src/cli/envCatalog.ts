@@ -1,0 +1,171 @@
+/**
+ * Catalog of every setting in .env.example: type, default, grouping, secrecy and validation.
+ * A test (cli.test.ts) asserts that every uncommented key in .env.example appears here, so
+ * new settings can't silently go missing from `jarvis config` / `jarvis setup`.
+ */
+export type EnvType = "string" | "int" | "float" | "bool" | "enum" | "url" | "path" | "csv" | "secret";
+
+export interface EnvSpec {
+    key: string;
+    group: string;
+    type: EnvType;
+    description: string;
+    default?: string;
+    options?: readonly string[];
+    min?: number;
+    max?: number;
+    /** Never printed in full, input masked. */
+    secret?: boolean;
+    /** Value may be blank. */
+    optional?: boolean;
+}
+
+const G = {
+    server: "Server", auth: "Auth", ai: "AI backend (legacy single provider)", routing: "Routing & agent", tools: "Tools & safety",
+    ctx: "Context & memory", redis: "Redis", tts: "Text-to-speech", google: "Google", email: "Email", pm: "Process manager", paths: "Paths",
+} as const;
+
+export const PLACEHOLDER_MASTER_KEY = "jvs_change_me_this_is_the_admin_key";
+
+const b = (key: string, group: string, description: string, def: string): EnvSpec => ({ key, group, type: "bool", description, default: def });
+const i = (key: string, group: string, description: string, def: string | undefined, min = 0, max?: number, optional = false): EnvSpec => ({ key, group, type: "int", description, default: def, min, max, optional });
+
+export const ENV_SPECS: EnvSpec[] = [
+    // Server
+    i("PORT", G.server, "HTTP/WebSocket port", "3000", 1, 65535),
+    { key: "HOST", group: G.server, type: "string", description: "Interface to bind (0.0.0.0 = all, 127.0.0.1 = this machine only)", default: "0.0.0.0" },
+    b("TRUST_PROXY", G.server, "1 when behind a reverse proxy (nginx, Caddy...). TLS is terminated by that proxy; Jarvis itself serves plain HTTP", "0"),
+    { key: "CORS_ORIGINS", group: G.server, type: "csv", description: "Extra browser origins allowed (comma-separated URLs)", optional: true },
+    // Auth
+    { key: "API_KEY_PREFIX", group: G.auth, type: "string", description: "Prefix for generated API keys", default: "jvs" },
+    { key: "JARVIS_MASTER_KEY", group: G.auth, type: "secret", secret: true, description: "Admin API key; the key you enter in the app" },
+    // AI legacy
+    { key: "AI_BASE_URL", group: G.ai, type: "url", description: "OpenAI-compatible /v1 root (used only when jarvis.config.json doesn't exist)", default: "http://127.0.0.1:11434/v1" },
+    { key: "AI_API_KEY", group: G.ai, type: "secret", secret: true, description: "Bearer token for AI_BASE_URL", default: "ollama" },
+    { key: "AI_PROVIDER", group: G.ai, type: "enum", options: ["auto", "ollama", "openai"], description: "Provider flavor behind AI_BASE_URL", default: "auto" },
+    { key: "AI_MODEL", group: G.ai, type: "string", description: "Fast model", default: "llama3.2" },
+    { key: "AI_DEEP_MODEL", group: G.ai, type: "string", description: "Deep/reasoning model", default: "llama3.2" },
+    { key: "AI_TIMEOUT", group: G.ai, type: "int", min: 1000, description: "Request timeout in ms", default: "120000" },
+    { key: "OLLAMA_BASE_URL", group: G.ai, type: "url", description: "Ollama native API root (embeddings)", default: "http://127.0.0.1:11434" },
+    { key: "OLLAMA_EMBEDDING_MODEL", group: G.ai, type: "string", description: "Embedding model", default: "nomic-embed-text" },
+    // Routing / agent
+    { key: "JARVIS_ROUTING", group: G.routing, type: "enum", options: ["auto", "always_fast", "always_deep"], description: "Fast/deep model routing", default: "auto" },
+    { key: "JARVIS_TOOLS", group: G.routing, type: "csv", description: "'*' (all), names to allow, -name to exclude, or 'none'", default: "*" },
+    { key: "JARVIS_DEVICE_TOOLS", group: G.routing, type: "csv", description: "Device tools: '*', names, or 'none'", default: "*" },
+    i("JARVIS_MAX_TOOL_TURNS", G.routing, "Max LLM<->tool round-trips per response (blank/0 = unlimited)", undefined, 0, undefined, true),
+    b("JARVIS_AUTO_APPROVE", G.routing, "1 auto-approves risky tools (shell, file writes) without asking", "0"),
+    // Tools & safety
+    { key: "JARVIS_SEARXNG_URL", group: G.tools, type: "url", description: "SearXNG instance for web_search (JSON format enabled)", default: "http://127.0.0.1:8080" },
+    b("JARVIS_FETCH_ALLOW_PRIVATE", G.tools, "Let network tools reach private/loopback addresses (SSRF risk)", "0"),
+    b("JARVIS_BROWSER_NO_SANDBOX", G.tools, "Disable Chromium sandbox (only where user namespaces are unavailable)", "0"),
+    { key: "JARVIS_FS_ROOTS", group: G.tools, type: "csv", description: "Roots the approval-free file tools may read (blank = defaults)", optional: true },
+    i("JARVIS_STREAM_IDLE_TIMEOUT_MS", G.tools, "Abort a chat request after this many ms without progress", "180000", 1000),
+    i("JARVIS_CHAT_QUEUE_MAX", G.tools, "Extra chat messages that may queue per conversation", "5", 0),
+    b("JARVIS_PROVENANCE_GUARDS", G.tools, "Prompt-injection guardrails for conversations that read external content", "1"),
+    i("JARVIS_TAINTED_TASK_MAX", G.tools, "Max 'external' scheduled tasks from tainted conversations", "3", 0),
+    i("JARVIS_TAINTED_TASK_MIN_INTERVAL_MIN", G.tools, "Min repeat interval (minutes) for those tasks", "60", 0),
+    i("JARVIS_TAINTED_SUBAGENT_MAX", G.tools, "Max concurrent tainted subagents", "1", 0),
+    { key: "JARVIS_TAINTED_RUN_TOOLS", group: G.tools, type: "csv", description: "Tools available to tainted runs", default: "get_time,calculate,convert_units,generate_uuid,list_events,list_scheduled_tasks,recall" },
+    i("JARVIS_TAINTED_MAX_OUTBOUND_CHARS", G.tools, "Max URL/typed-text length in tainted outbound calls", "4096", 1),
+    // Context & memory
+    i("JARVIS_NUM_CTX", G.ctx, "Effective context window of the LLM backend (blank = unknown)", undefined, 256, undefined, true),
+    { key: "JARVIS_COMPACT_THRESHOLD", group: G.ctx, type: "float", min: 0.05, max: 1, description: "Context fraction that triggers compaction", default: "0.55" },
+    i("JARVIS_COMPACT_BATCH", G.ctx, "Min new messages between compactions", "10", 1),
+    b("JARVIS_MEMORY_AUTOLOAD", G.ctx, "Auto-recall memories at the start of each run", "1"),
+    i("JARVIS_MEMORY_TOP_K", G.ctx, "Memories recalled per run", "3", 0),
+    { key: "JARVIS_MEMORY_MIN_SCORE", group: G.ctx, type: "float", min: 0, max: 1, description: "Minimum recall score", default: "0.4" },
+    // Redis
+    { key: "REDIS_URL", group: G.redis, type: "url", description: "Redis URL (optional cache)", default: "redis://127.0.0.1:6379" },
+    { key: "REDIS_HOST", group: G.redis, type: "string", description: "Redis host", default: "127.0.0.1" },
+    i("REDIS_PORT", G.redis, "Redis port", "6379", 1, 65535),
+    // TTS
+    { key: "TTS_ENABLED", group: G.tts, type: "bool", description: "Enable server-side text-to-speech", default: "false" },
+    { key: "TTS_ENGINE", group: G.tts, type: "enum", options: ["piper"], description: "TTS engine", default: "piper" },
+    { key: "TTS_VOICE", group: G.tts, type: "string", description: "Piper voice name", default: "en_US-ryan-high" },
+    { key: "TTS_SPEED", group: G.tts, type: "float", min: 0.25, max: 4, description: "Speech speed", default: "1.0" },
+    { key: "TTS_PIPER_BIN", group: G.tts, type: "path", description: "Path to the piper binary when not on PATH", optional: true },
+    { key: "TTS_MODEL_DIR", group: G.tts, type: "path", description: "Directory containing <voice>.onnx models", optional: true },
+    // Google
+    i("GOOGLE_REFRESH_TOKEN_DAYS", G.google, "Refresh-token lifetime hint (7 for 'Testing' apps)", undefined, 1, undefined, true),
+    { key: "GOOGLE_CLIENT_ID", group: G.google, type: "string", description: "OAuth client id", optional: true },
+    { key: "GOOGLE_CLIENT_SECRET", group: G.google, type: "secret", secret: true, description: "OAuth client secret", optional: true },
+    { key: "GOOGLE_REDIRECT_URI", group: G.google, type: "url", description: "OAuth redirect URI (must match the console)", default: "http://localhost:3000/oauth/google/callback" },
+    // Email
+    { key: "SMTP_HOST", group: G.email, type: "string", description: "SMTP server host", optional: true },
+    i("SMTP_PORT", G.email, "SMTP port", "587", 1, 65535),
+    b("SMTP_SECURE", G.email, "1 for implicit TLS (port 465)", "0"),
+    { key: "SMTP_USER", group: G.email, type: "string", description: "SMTP username", optional: true },
+    { key: "SMTP_PASS", group: G.email, type: "secret", secret: true, description: "SMTP password", optional: true },
+    { key: "SMTP_FROM", group: G.email, type: "string", description: "From address", optional: true },
+    // Process manager
+    i("PM_MAX_RESTARTS", G.pm, "Max automatic restarts", "5", 0),
+    i("PM_RESTART_DELAY", G.pm, "Delay between restarts (ms)", "3000", 0),
+    i("PM_HANG_TIMEOUT", G.pm, "Restart when the server is unresponsive for this many ms (0 = off)", "0", 0),
+    { key: "PM_WEBHOOK_URL", group: G.pm, type: "url", description: "Webhook notified about restarts", optional: true },
+    // Paths
+    { key: "JARVIS_DATA_DIR", group: G.paths, type: "path", description: "Data directory (default ~/.local/share/jarvis)", optional: true },
+    { key: "JARVIS_DB_PATH", group: G.paths, type: "path", description: "SQLite file (default <data dir>/jarvis.db)", optional: true },
+    { key: "JARVIS_CONFIG_PATH", group: G.paths, type: "path", description: "jarvis.config.json location", optional: true },
+];
+
+export const ENV_BY_KEY = new Map(ENV_SPECS.map(s => [s.key, s]));
+
+/** Specs for dynamic keys (JARVIS_PROVIDER_<ID>_API_KEY). */
+export function specFor(key: string): EnvSpec | undefined {
+    const s = ENV_BY_KEY.get(key);
+    if (s) return s;
+    if (/^JARVIS_PROVIDER_[A-Z0-9_]+_API_KEY$/.test(key)) {
+        return { key, group: "Provider secrets", type: "secret", secret: true, description: "Provider API key" };
+    }
+    return undefined;
+}
+
+export function isSecretKey(key: string): boolean {
+    return !!specFor(key)?.secret || /(SECRET|PASS|TOKEN|API_KEY|MASTER_KEY)/.test(key);
+}
+
+/** Returns an error message, or undefined when `value` is acceptable. Blank is allowed for optional keys and for unset. */
+export function validateEnvValue(spec: EnvSpec, value: string): string | undefined {
+    const v = value.trim();
+    if (v === "") return spec.optional || spec.default !== undefined || spec.type === "csv" ? undefined : "value is required";
+    switch (spec.type) {
+        case "int": {
+            if (!/^-?\d+$/.test(v)) return "must be a whole number";
+            const n = Number(v);
+            if (spec.min !== undefined && n < spec.min) return `must be ≥ ${spec.min}`;
+            if (spec.max !== undefined && n > spec.max) return `must be ≤ ${spec.max}`;
+            return undefined;
+        }
+        case "float": {
+            const n = Number(v);
+            if (!Number.isFinite(n)) return "must be a number";
+            if (spec.min !== undefined && n < spec.min) return `must be ≥ ${spec.min}`;
+            if (spec.max !== undefined && n > spec.max) return `must be ≤ ${spec.max}`;
+            return undefined;
+        }
+        case "bool": return /^(0|1|true|false)$/i.test(v) ? undefined : "must be 0, 1, true or false";
+        case "enum": return spec.options!.includes(v.toLowerCase()) ? undefined : `must be one of: ${spec.options!.join(", ")}`;
+        case "url":
+            try { new URL(v); return undefined; } catch { return "must be an absolute URL"; }
+        case "csv":
+            if (spec.key === "CORS_ORIGINS") {
+                for (const o of v.split(",").map(x => x.trim()).filter(Boolean)) {
+                    try { const u = new URL(o); if (!/^https?:$/.test(u.protocol)) return `origin "${o}" must be http(s)`; } catch { return `origin "${o}" is not a URL`; }
+                }
+            }
+            return undefined;
+        case "secret":
+            if (spec.key === "JARVIS_MASTER_KEY") {
+                if (v === PLACEHOLDER_MASTER_KEY) return "that's the public placeholder; generate a real key";
+                if (v.length < 32) return "must be at least 32 characters (use `jarvis config set JARVIS_MASTER_KEY --generate`)";
+            }
+            return undefined;
+        default: return undefined;
+    }
+}
+
+export function maskSecret(value: string): string {
+    if (!value) return "";
+    if (value.length <= 8) return "••••";
+    return `${value.slice(0, 4)}••••${value.slice(-2)} (${value.length} chars)`;
+}

@@ -102,7 +102,9 @@ export default class LogManager {
             ),
             transports: [
                 new winston.transports.Console({
-                    format: logFormat
+                    format: logFormat,
+                    // The CLI sets JARVIS_LOG_CONSOLE=0 so log lines never mix into its (JSON) output.
+                    silent: process.env.JARVIS_LOG_CONSOLE === '0'
                 }),
                 new DailyRotateFile({
                     dirname: LOG_DIR,
