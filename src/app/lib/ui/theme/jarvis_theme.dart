@@ -19,6 +19,61 @@ class JarvisColors {
   static const inkFaint = Color(0xFF4D5668);
 }
 
+/// Spacing scale (logical px). Use these instead of ad-hoc literals.
+class JarvisSpace {
+  JarvisSpace._();
+
+  static const xs = 4.0;
+  static const sm = 8.0;
+  static const md = 12.0;
+  static const lg = 16.0;
+  static const xl = 24.0;
+  static const xxl = 32.0;
+
+  /// Minimum interactive size (Material / WCAG target size).
+  static const minTap = 48.0;
+
+  /// Max width of the conversation column on wide screens.
+  static const contentMaxWidth = 760.0;
+
+  /// Width from which the UI switches to the desktop layout.
+  static const wideBreakpoint = 720.0;
+}
+
+/// Corner bevels / radii used by [HudPanel] and controls.
+class JarvisRadius {
+  JarvisRadius._();
+
+  static const sm = 4.0;
+  static const md = 6.0;
+  static const lg = 10.0;
+  static const bubble = 12.0;
+}
+
+/// Semantic colours that are not part of the raw palette.
+class JarvisSurface {
+  JarvisSurface._();
+
+  static const dangerPanel = Color(0xFF2A1014);
+  static const warnPanel = Color(0xFF2A2014);
+}
+
+/// Type scale built on the two bundled families. `mono` styles are for
+/// machine-readable text (status readouts, code, tool params).
+class JarvisText {
+  JarvisText._();
+
+  static const title = TextStyle(fontFamily: JarvisType.display, fontSize: 20, fontWeight: FontWeight.w600, color: JarvisColors.ink);
+  static const heading = TextStyle(fontFamily: JarvisType.display, fontSize: 16, fontWeight: FontWeight.w600, color: JarvisColors.ink);
+  static const body = TextStyle(fontFamily: JarvisType.display, fontSize: 15, height: 1.5, color: JarvisColors.ink);
+  static const bodySmall = TextStyle(fontFamily: JarvisType.display, fontSize: 13, height: 1.4, color: JarvisColors.inkMuted);
+  static const caption = TextStyle(fontFamily: JarvisType.display, fontSize: 12, color: JarvisColors.inkMuted);
+  static const label = TextStyle(fontFamily: JarvisType.display, fontSize: 13, fontWeight: FontWeight.w600, color: JarvisColors.ink);
+  static const mono = TextStyle(fontFamily: JarvisType.mono, fontSize: 12, color: JarvisColors.inkMuted);
+  static const monoSmall = TextStyle(fontFamily: JarvisType.mono, fontSize: 11, color: JarvisColors.inkMuted);
+  // Faint text (inkFaint) is only for decorative hints: it is below 4.5:1.
+}
+
 class JarvisType {
   JarvisType._();
 
@@ -68,15 +123,15 @@ ThemeData buildJarvisTheme() {
       labelStyle: const TextStyle(color: JarvisColors.inkMuted),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(JarvisRadius.sm),
         borderSide: const BorderSide(color: JarvisColors.hairline),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(JarvisRadius.sm),
         borderSide: const BorderSide(color: JarvisColors.hairline),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(JarvisRadius.sm),
         borderSide: const BorderSide(color: JarvisColors.cyan, width: 1.4),
       ),
     ),
@@ -111,6 +166,38 @@ ThemeData buildJarvisTheme() {
     ),
     dividerTheme: const DividerThemeData(color: JarvisColors.hairline, space: 1),
     iconTheme: const IconThemeData(color: JarvisColors.inkMuted),
+    visualDensity: VisualDensity.standard,
+    snackBarTheme: const SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: JarvisColors.panelRaised,
+      contentTextStyle: TextStyle(fontFamily: JarvisType.display, color: JarvisColors.ink, fontSize: 13.5),
+      shape: BeveledRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(JarvisRadius.md)),
+        side: BorderSide(color: JarvisColors.hairline),
+      ),
+    ),
+    bottomSheetTheme: const BottomSheetThemeData(
+      backgroundColor: JarvisColors.panel,
+      surfaceTintColor: Colors.transparent,
+      showDragHandle: true,
+      dragHandleColor: JarvisColors.hairline,
+      constraints: BoxConstraints(maxWidth: 640),
+    ),
+    dialogTheme: const DialogThemeData(
+      backgroundColor: JarvisColors.panel,
+      surfaceTintColor: Colors.transparent,
+      shape: BeveledRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(JarvisRadius.lg)),
+        side: BorderSide(color: JarvisColors.hairline),
+      ),
+    ),
+    tooltipTheme: const TooltipThemeData(
+      waitDuration: Duration(milliseconds: 500),
+      textStyle: TextStyle(fontFamily: JarvisType.display, fontSize: 12, color: JarvisColors.ink),
+      decoration: BoxDecoration(color: JarvisColors.panelRaised, border: Border.fromBorderSide(BorderSide(color: JarvisColors.hairline))),
+    ),
+    focusColor: JarvisColors.cyan.withValues(alpha: 0.18),
+    hoverColor: JarvisColors.cyan.withValues(alpha: 0.08),
     progressIndicatorTheme: const ProgressIndicatorThemeData(color: JarvisColors.cyan),
   );
 }

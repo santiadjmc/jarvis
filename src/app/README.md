@@ -26,7 +26,13 @@ flutter test
 - `lib/core` — shared configuration and utilities.
 - `lib/protocol` — WebSocket message types.
 - `lib/services` — WebSocket, voice, device tools, automation, and background services.
-- `lib/ui` — screens and the HUD theme.
+- `lib/ui` — screens and the HUD theme (`theme/` holds colour, spacing, radius and type tokens); `lib/ui/chat` holds the chat widgets.
+
+See [`docs/ux-audit.md`](docs/ux-audit.md) for the UX audit and [`docs/screenshots/`](docs/screenshots) for before/after renders. Regenerate them with:
+
+```bash
+SCREENSHOT_DIR=/tmp/shots SCREENSHOT_TAG=after flutter test test/screenshots_test.dart
+```
 
 ## License
 
