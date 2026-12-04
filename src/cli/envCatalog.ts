@@ -22,7 +22,7 @@ export interface EnvSpec {
 
 const G = {
     server: "Server", auth: "Auth", ai: "AI backend (legacy single provider)", routing: "Routing & agent", tools: "Tools & safety",
-    ctx: "Context & memory", redis: "Redis", tts: "Text-to-speech", google: "Google", email: "Email", pm: "Process manager", paths: "Paths",
+    ctx: "Context & memory", subagents: "Subagents", redis: "Redis", tts: "Text-to-speech", google: "Google", email: "Email", pm: "Process manager", paths: "Paths",
 } as const;
 
 export const PLACEHOLDER_MASTER_KEY = "jvs_change_me_this_is_the_admin_key";
@@ -54,6 +54,10 @@ export const ENV_SPECS: EnvSpec[] = [
     { key: "JARVIS_DEVICE_TOOLS", group: G.routing, type: "csv", description: "Device tools: '*', names, or 'none'", default: "*" },
     i("JARVIS_MAX_TOOL_TURNS", G.routing, "Max LLM<->tool round-trips per response (blank/0 = unlimited)", undefined, 0, undefined, true),
     b("JARVIS_AUTO_APPROVE", G.routing, "1 auto-approves risky tools (shell, file writes) without asking", "0"),
+    i("JARVIS_MAX_SUBAGENTS", G.subagents, "Max subagent runs executing at once (extra runs queue)", "3", 1),
+    i("JARVIS_SUBAGENT_QUEUE_MAX", G.subagents, "Max subagent runs waiting for a slot before delegation is refused", "10", 0),
+    i("JARVIS_SUBAGENT_TIMEOUT_MS", G.subagents, "Default wall-clock limit per subagent run in ms (an agent's timeoutMs overrides it)", "600000", 1000),
+    i("JARVIS_SUBAGENT_MAX_DEPTH", G.subagents, "Max nesting of subagents that start subagents (only agents with canSpawn)", "2", 0),
     // Tools & safety
     { key: "JARVIS_SEARXNG_URL", group: G.tools, type: "url", description: "SearXNG instance for web_search (JSON format enabled)", default: "http://127.0.0.1:8080" },
     b("JARVIS_FETCH_ALLOW_PRIVATE", G.tools, "Let network tools reach private/loopback addresses (SSRF risk)", "0"),

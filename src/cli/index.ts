@@ -8,6 +8,7 @@ import { modelsCommand } from "./commands/models";
 import { configCommand } from "./commands/config";
 import { dataCommand } from "./commands/data";
 import { doctorCommand } from "./commands/doctor";
+import { agentsCommand } from "./commands/agents";
 import { setupCommand } from "./commands/setup";
 import { mainMenu } from "./commands/menu";
 
@@ -22,7 +23,7 @@ Commands:
   config    [list|get|set|unset|edit|path]   any .env setting, validated; secrets masked
   data      [stats|memories|conversations|export|clear]
   doctor                     validate config, env, database and providers
-  subagents                  (coming soon)
+  agents    [list|show|create|edit|duplicate|delete|validate|runs|settings]   subagents ("subagents" is an alias)
 
 Global options:
   --json            machine-readable output
@@ -41,7 +42,7 @@ Docs: docs/cli.md
 `;
 
 const COMMANDS: Record<string, (ctx: Ctx) => Promise<number>> = {
-    setup: setupCommand, providers: providersCommand, models: modelsCommand, config: configCommand, data: dataCommand, doctor: doctorCommand,
+    setup: setupCommand, providers: providersCommand, models: modelsCommand, config: configCommand, data: dataCommand, doctor: doctorCommand, agents: agentsCommand, subagents: agentsCommand,
 };
 
 export interface MainOptions { ui?: Prompter | null; base?: Partial<Ctx>; stdout?: (s: string) => void; stderr?: (s: string) => void }
@@ -67,7 +68,6 @@ export async function main(argv: string[], opts: MainOptions = {}): Promise<numb
             if (!ctx.ui) { out(HELP); return 0; }
             return await mainMenu(ctx);
         }
-        if (cmd === "subagents") { out("Subagent configuration is being reworked and will be available here soon.\n"); return 0; }
         const run = COMMANDS[cmd];
         if (!run) throw new UsageError(`unknown command "${cmd}". Run \`jarvis --help\`.`);
         return await run(ctx);
