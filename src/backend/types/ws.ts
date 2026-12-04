@@ -23,6 +23,11 @@ export type ClientMessage =
     | CancelMessage
     | SubagentCancelMessage
     | SubagentListMessage
+    | ModelsProvidersMessage
+    | ModelsListMessage
+    | ModelsRolesMessage
+    | ModelSelectMessage
+    | ModelsSetRoleMessage
     | PingMessage
     | ConfigMessage;
 
@@ -130,7 +135,12 @@ export type ServerMessage =
     | GoogleAccountStatusMessage
     | SessionCreatedMessage
     | SubagentEventMessage
-    | SubagentListResponseMessage;
+    | SubagentListResponseMessage
+    | ModelsProvidersResponseMessage
+    | ModelsListResponseMessage
+    | ModelsRolesResponseMessage
+    | ModelSelectResponseMessage
+    | ModelsSetRoleResponseMessage;
 
 /**
  * Subagent progress (protocol v1). Optional and additive: clients that don't know `subagent_event` ignore it.
@@ -298,4 +308,70 @@ export interface ActiveStream {
     lastActivityAt: number;
     abortController: AbortController;
     fullResponse: string;
+}
+
+// ── Models & providers (optional, additive; see docs/app-models.md). Responses never contain secrets. ──
+
+export type ModelRole = "fast" | "deep" | "embedding" | "subagent";
+
+export interface ModelsProvidersMessage { type: "models_providers"; id: string; refresh?: boolean }
+export interface ModelsListMessage { type: "models_list"; id: string; provider?: string; refresh?: boolean }
+export interface ModelsRolesMessage { type: "models_roles"; id: string }
+export interface ModelSelectMessage { type: "model_select"; id: string; sessionId?: string; model?: string }
+export interface ModelsSetRoleMessage { type: "models_set_role"; id: string; role: ModelRole; model: string | null }
+
+export type ProviderHealthState = "ok" | "down" | "disabled" | "unknown";
+
+export interface ProviderInfo {
+    id: string;
+    type: "anthropic" | "openai" | "openai-compatible";
+    enabled: boolean;
+    isDefault: boolean;
+    /** Whether the API key env var is set (never the key itself). */
+    keyConfigured: boolean;
+    /** Scheme + host of the endpoint only (no path, credentials or query). */
+    endpoint?: string;
+    health: { state: ProviderHealthState; latencyMs?: number; modelCount?: number; error?: string; checkedAt?: number };
+}
+
+export interface ModelInfo {
+    /** Fully qualified `<provider>/<model>`. */
+    ref: string;
+    provider: string;
+    model: string;
+    displayName: string;
+    alias?: string;
+    contextWindow?: number;
+    capabilities?: string[];
+    kind: "chat" | "embedding" | "other";
+    /** `configured` = in the Jarvis config / role, `discovered` = reported by the provider. */
+    source: "configured" | "discovered";
+}
+
+export interface RoleAssignments { fast: string; deep: string; embedding?: string; subagent?: string }
+
+export interface ModelsProvidersResponseMessage { type: "models_providers_response"; id: string; requestId: string; providers: ProviderInfo[] }
+export interface ModelsListResponseMessage {
+    type: "models_list_response"; id: string; requestId: string;
+    models: ModelInfo[]; refreshed: boolean;
+    /** Providers whose discovery failed (message is redacted). */
+    errors?: Array<{ provider: string; error: string }>;
+}
+export interface ModelsRolesResponseMessage {
+    type: "models_roles_response"; id: string; requestId: string;
+    roles: RoleAssignments;
+    /** True when this API key may change roles (config:write + models:switch). */
+    canEdit: boolean;
+}
+export interface ModelSelectResponseMessage {
+    type: "model_select_response"; id: string; requestId: string;
+    ok: boolean; sessionId?: string;
+    /** Canonical ref that will be used (absent = server default routing). */
+    model?: string; error?: string;
+}
+export interface ModelsSetRoleResponseMessage {
+    type: "models_set_role_response"; id: string; requestId: string;
+    ok: boolean; roles?: RoleAssignments;
+    /** False: applied in-process, no restart needed. */
+    restartRequired: boolean; error?: string; code?: string;
 }

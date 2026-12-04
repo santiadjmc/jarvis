@@ -14,6 +14,7 @@ import '../services/device_tools/device_tool_executor.dart';
 import '../services/voice/tts_controller.dart';
 import '../services/voice/voice_controller.dart';
 import '../core/app_config.dart';
+import '../subagents/subagent_controller.dart';
 
 enum MessageRole { user, assistant, error }
 
@@ -101,6 +102,7 @@ class ChatMessage {
     this.tools = const [],
     this.proactive = false,
     this.subagent = false,
+    this.subagentRunId,
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
@@ -115,6 +117,9 @@ class ChatMessage {
   final List<ToolStep> tools;
   final bool proactive;
   final bool subagent;
+
+  /// Set on a live subagent run card (rendered from [SubagentController]); never persisted.
+  final String? subagentRunId;
 
   /// When the message was created locally (used for timestamps / grouping).
   final DateTime createdAt;
@@ -143,6 +148,7 @@ class ChatMessage {
       tools: tools ?? this.tools,
       proactive: proactive ?? this.proactive,
       subagent: subagent ?? this.subagent,
+      subagentRunId: subagentRunId,
       createdAt: createdAt,
     );
   }
@@ -199,8 +205,11 @@ class ChatState {
     this.pendingError,
     this.continuousVoice = false,
     this.autoApprove = false,
+    this.model,
   });
 
+  /// Model chosen for this conversation (null = the default from settings / automatic routing).
+  final String? model;
   final List<ChatMessage> messages;
   final String? sessionId;
   final bool online;
@@ -215,9 +224,12 @@ class ChatState {
     String? pendingError,
     bool? continuousVoice,
     bool? autoApprove,
+    String? model,
+    bool clearModel = false,
     bool clearError = false,
   }) {
     return ChatState(
+      model: clearModel ? null : (model ?? this.model),
       messages: messages ?? this.messages,
       sessionId: sessionId ?? this.sessionId,
       online: online ?? this.online,
@@ -232,6 +244,7 @@ class ChatController extends Notifier<ChatState> {
   final _uuid = const Uuid();
   String? _activeRequestId;
   String? _sessionId;
+  String? _model;
   bool _subscribed = false;
   StreamSubscription<ServerMessage>? _messagesSub;
   bool _loadStarted = false;
@@ -258,7 +271,7 @@ class ChatController extends Notifier<ChatState> {
       _loadStarted = true;
       unawaited(_loadSession());
     }
-    return ChatState(online: online, sessionId: _sessionId, messages: _messages);
+    return ChatState(online: online, sessionId: _sessionId, messages: _messages, model: _model);
   }
 
   Future<File?> _getStoreFile() async {
@@ -295,6 +308,8 @@ class ChatController extends Notifier<ChatState> {
       final userAlreadySent = _messages.any((m) => m.role == MessageRole.user);
       if (userAlreadySent && loadedId != _sessionId) return;
       if (loadedId != null) _sessionId = loadedId;
+      final loadedModel = decoded['model'];
+      if (loadedModel is String && loadedModel.isNotEmpty && _model == null) _model = loadedModel;
       // Frames may have arrived while the file was read: merge history in
       // front of them instead of replacing them.
       final liveIds = _messages.map((m) => m.id).toSet();
@@ -304,7 +319,7 @@ class ChatController extends Notifier<ChatState> {
           _callToMessage.putIfAbsent(t.callId, () => m.id);
         }
       }
-      state = state.copyWith(messages: _messages, sessionId: _sessionId);
+      state = state.copyWith(messages: _messages, sessionId: _sessionId, model: _model);
     } catch (e) {
       stderr.writeln('Failed to load session: $e');
     }
@@ -323,7 +338,8 @@ class ChatController extends Notifier<ChatState> {
       if (file == null) return;
       final json = {
         'sessionId': state.sessionId,
-        'messages': _messages.where((m) => m.complete).map((m) => m.toJson()).toList(),
+        if (state.model != null) 'model': state.model,
+        'messages': _messages.where((m) => m.complete && m.subagentRunId == null).map((m) => m.toJson()).toList(),
       };
       await file.writeAsString(jsonEncode(json));
     } catch (e) {
@@ -396,7 +412,7 @@ class ChatController extends Notifier<ChatState> {
   /// path (mic button, assistant gesture, continuous mode) so they behave alike.
   Future<bool> sendVoiceTranscript(String text) {
     final cfg = ref.read(settingsControllerProvider);
-    return send(text, model: cfg.model, voice: cfg.voiceReplies, fromVoice: true);
+    return send(text, voice: cfg.voiceReplies, fromVoice: true);
   }
 
   void setContinuousVoice(bool value) {
@@ -441,9 +457,40 @@ class ChatController extends Notifier<ChatState> {
         _onVoice(voice);
       case ConfigResponseMessage config:
         _onConfigResponse(config);
-      case PongMessage() || ConnectedMessage() || GoogleAccountStatusMessage() || UnknownMessage():
+      case SubagentEvent event:
+        _onSubagentEvent(event);
+      case PongMessage() ||
+            ConnectedMessage() ||
+            GoogleAccountStatusMessage() ||
+            UnknownMessage() ||
+            ModelsProvidersResponse() ||
+            ModelsListResponse() ||
+            ModelsRolesResponse() ||
+            ModelSelectResponse() ||
+            ModelsSetRoleResponse() ||
+            SubagentListResponse():
         break;
     }
+  }
+
+  /// Chooses the model for this conversation (null = default). The choice is saved with the conversation.
+  void setModel(String? model) {
+    final value = model?.trim();
+    _model = (value == null || value.isEmpty) ? null : value;
+    state = _model == null ? state.copyWith(clearModel: true) : state.copyWith(model: _model);
+    _schedulePersist();
+  }
+
+  /// A run card appears in the chat the first time a run is seen; the card then follows the run live.
+  void _onSubagentEvent(SubagentEvent event) {
+    final isNew = ref.read(subagentControllerProvider.notifier).onEvent(event);
+    // Nested runs only show up in the Subagents sheet.
+    if (!isNew || event.depth > 0) return;
+    _messages = [
+      ..._messages,
+      ChatMessage(id: 'subagent:${event.runId}', role: MessageRole.assistant, complete: true, subagentRunId: event.runId),
+    ];
+    state = state.copyWith(messages: _messages);
   }
 
   void _onConfigResponse(ConfigResponseMessage msg) {
@@ -613,6 +660,8 @@ class ChatController extends Notifier<ChatState> {
   }
 
   void _onToken(TokenMessage token) {
+    // Rendered from subagent_event instead (docs/subagents.md).
+    if (token.subagentRunId != null) return;
     final bubble = _ensureBubble(token.requestId, proactive: token.proactive, subagent: token.subagent);
     final updated = token.kind == TokenKind.thinking
         ? bubble.copyWith(thinking: _appendStreamChunk(bubble.thinking, token.content))
@@ -625,6 +674,7 @@ class ChatController extends Notifier<ChatState> {
   }
 
   void _onStreamEnd(StreamEndMessage end) {
+    if (end.subagentRunId != null) return;
     final bubble = _ensureBubble(end.requestId, proactive: end.proactive, subagent: end.subagent);
     if (_activeRequestId == end.requestId) _activeRequestId = null;
     final completed =
@@ -695,11 +745,13 @@ class ChatController extends Notifier<ChatState> {
       return false;
     }
     final requestId = _uuid.v4();
+    final defaultModel = ref.read(settingsControllerProvider).model;
+    final effectiveModel = _firstNonBlank([model, state.model, defaultModel]);
     final sent = ref.read(connectionControllerProvider.notifier).sendChat(
           id: requestId,
           content: text,
           sessionId: state.sessionId,
-          model: model,
+          model: effectiveModel,
           voice: voice,
         );
     if (!sent) {
@@ -713,6 +765,13 @@ class ChatController extends Notifier<ChatState> {
     state = state.copyWith(messages: _messages, clearError: true);
     _schedulePersist();
     return true;
+  }
+
+  static String? _firstNonBlank(List<String?> values) {
+    for (final v in values) {
+      if (v != null && v.trim().isNotEmpty) return v.trim();
+    }
+    return null;
   }
 
   /// Re-sends the most recent user message (used by the "Retry" action on
@@ -772,6 +831,7 @@ class ChatController extends Notifier<ChatState> {
     _sessionId = _uuid.v4();
     _persistTimer?.cancel();
     ref.read(ttsControllerProvider.notifier).clear();
+    _model = null;
     state = ChatState(sessionId: _sessionId, online: state.online);
     try {
       final file = await _getStoreFile();

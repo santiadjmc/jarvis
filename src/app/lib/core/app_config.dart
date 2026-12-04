@@ -131,7 +131,7 @@ class SettingsController extends Notifier<AppConfig> {
     state = AppConfig(
       host: host ?? AppConfig.defaultHost,
       apiKey: apiKey,
-      model: prefs.getString(_kModel),
+      model: _blankToNull(prefs.getString(_kModel)),
       deviceId: deviceId,
       deviceName: prefs.getString(_kDeviceName),
       voiceReplies: prefs.getBool(_kVoiceReplies) ?? true,
@@ -152,7 +152,8 @@ class SettingsController extends Notifier<AppConfig> {
     state = AppConfig(
       host: host ?? cfg.host,
       apiKey: apiKey ?? cfg.apiKey,
-      model: model ?? cfg.model,
+      // An empty string clears the default model.
+      model: model == null ? cfg.model : _blankToNull(model),
       deviceId: cfg.deviceId,
       deviceName: deviceName ?? cfg.deviceName,
       voiceReplies: voiceReplies ?? cfg.voiceReplies,
@@ -206,6 +207,8 @@ class SettingsController extends Notifier<AppConfig> {
       return legacy;
     }
   }
+
+  static String? _blankToNull(String? v) => (v == null || v.trim().isEmpty) ? null : v.trim();
 
   static Future<void> _writeApiKey(SharedPreferences prefs, String apiKey) async {
     try {

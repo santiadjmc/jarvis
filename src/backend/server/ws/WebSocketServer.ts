@@ -15,6 +15,9 @@ import { originAllowed } from "../origins";
 /** Close reason (max 123 bytes) for clients that still send ?key=. */
 export const LEGACY_QUERY_KEY_MESSAGE = "Outdated client: ?key= is no longer accepted. Update the app so it sends Authorization: Bearer <key>.";
 
+/** Optional capabilities advertised to clients in `connected`; old clients ignore the field (docs/app-models.md). */
+export const SERVER_FEATURES = ["models", "subagents"];
+
 class JarvisWebSocketServer {
     private wss: WSServer | null = null;
     private readonly MAX_PAYLOAD = 4 * 1024 * 1024;
@@ -127,7 +130,7 @@ class JarvisWebSocketServer {
         };
 
         connectionManager.register(client);
-        this.sendJson(ws, { type: "connected", clientId, deviceId: null, serverTime: Date.now() });
+        this.sendJson(ws, { type: "connected", clientId, deviceId: null, serverTime: Date.now(), features: SERVER_FEATURES });
 
         ws.on("message", (data: Buffer, isBinary: boolean) => {
             if (isBinary) {
