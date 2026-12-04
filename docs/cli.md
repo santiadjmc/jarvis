@@ -52,7 +52,7 @@ jarvis providers edit claude --api-key-stdin          # rotate a key
 jarvis providers test                                  # live test of every enabled provider
 ```
 
-- `anthropic`: API key by default. `--auth-mode setup-token` is **experimental** and requires `--experimental` (or an explicit confirmation in the interactive flow); see the terms note in [providers.md](providers.md).
+- `anthropic`: API key only.
 - `openai`: API key only.
 - `openai-compatible`: base URL plus an optional key; the interactive flow auto-detects a local Ollama.
 - Keys are stored in `.env` as `JARVIS_PROVIDER_<ID>_API_KEY`; the config file only holds that variable's name.

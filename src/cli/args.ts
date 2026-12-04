@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 export const OPTIONS = {
     json: { type: "boolean" }, yes: { type: "boolean", short: "y" }, help: { type: "boolean", short: "h" },
     force: { type: "boolean" }, offline: { type: "boolean" }, generate: { type: "boolean" }, enabled: { type: "boolean" }, disabled: { type: "boolean" },
-    "no-backup": { type: "boolean" }, "show-secrets": { type: "boolean" }, "api-key-stdin": { type: "boolean" }, experimental: { type: "boolean" },
+    "no-backup": { type: "boolean" }, "show-secrets": { type: "boolean" }, "api-key-stdin": { type: "boolean" },
     "no-key": { type: "boolean" }, "no-models": { type: "boolean" }, all: { type: "boolean" }, pinned: { type: "boolean" }, "include-messages": { type: "boolean" },
     "can-spawn": { type: "boolean" }, "no-spawn": { type: "boolean" }, "prompt-stdin": { type: "boolean" },
     name: { type: "string" }, description: { type: "string" }, fallback: { type: "string" }, prompt: { type: "string" }, "prompt-file": { type: "string" },

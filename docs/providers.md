@@ -11,15 +11,6 @@ embeddings, subagents) to a different `<provider>/<model>`.
 | `openai` | `https://api.openai.com/v1` | API key | Discovery filters `/v1/models` to chat-capable and embedding models. |
 | `openai-compatible` | any `baseUrl` (Ollama, LM Studio, vLLM, llama.cpp, NIM, OpenRouter, relays...) | optional API key | Discovery via `/v1/models` (or Ollama's `/api/tags`). Ollama is auto-detected per provider (`flavor: auto`), so `keep_alive` and warm-up only happen for real Ollama servers. |
 
-> **Anthropic auth.** An API key (`authMode: "api-key"`, `x-api-key`) is the default and recommended mode.
-> `authMode: "setup-token"` (a `claude setup-token` token, `sk-ant-oat...`, sent as `Authorization: Bearer` with
-> `anthropic-beta: oauth-2025-04-20`) is **experimental and opt-in**; Jarvis logs a one-time warning when it is used.
-> Anthropic's terms ([legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)) currently say subscription
-> OAuth is intended for Claude Code and native Anthropic apps, so use it only if you have permission from Anthropic.
-> Jarvis always sends honest `User-Agent: Jarvis` headers and never impersonates Claude Code (no fake client headers or
-> system-prompt prefix); if Anthropic rejects the token, you get "Anthropic rejected the setup token for third-party use;
-> use an API key" rather than a workaround. The token is a secret like an API key: `.env` only, redacted from errors.
-
 ## Config file
 
 Non-secret, validated with zod. Location: `$JARVIS_CONFIG_PATH`, default `$JARVIS_DATA_DIR/jarvis.config.json`

@@ -2,11 +2,7 @@ import { z } from "zod";
 
 export const PROVIDER_TYPES = ["anthropic", "openai", "openai-compatible"] as const;
 export type ProviderType = (typeof PROVIDER_TYPES)[number];
-/**
- * "setup-token" (anthropic only, experimental, opt-in): a `claude setup-token` token (sk-ant-oat...)
- * sent as a Bearer token. API keys are the default and recommended mode.
- */
-export const AUTH_MODES = ["api-key", "setup-token", "none"] as const;
+export const AUTH_MODES = ["api-key", "none"] as const;
 export type AuthMode = (typeof AUTH_MODES)[number];
 export const CAPABILITIES = ["chat", "tools", "vision", "reasoning", "embedding"] as const;
 
@@ -35,10 +31,7 @@ export const ProviderSchema = z.object({
         ctx.addIssue({ code: "custom", path: ["authMode"], message: "openai providers require authMode \"api-key\"" });
     }
     if (p.type === "anthropic" && p.authMode === "none") {
-        ctx.addIssue({ code: "custom", path: ["authMode"], message: "anthropic providers need authMode \"api-key\" (recommended) or \"setup-token\" (experimental)" });
-    }
-    if (p.type !== "anthropic" && p.authMode === "setup-token") {
-        ctx.addIssue({ code: "custom", path: ["authMode"], message: "\"setup-token\" is only valid for anthropic providers" });
+        ctx.addIssue({ code: "custom", path: ["authMode"], message: "anthropic providers require authMode \"api-key\"" });
     }
 });
 
