@@ -27,6 +27,8 @@ export interface ToolContext {
     targetDeviceId?: string;
     /** Whether the calling conversation has ingested external content (sec M2). */
     provenance?: Provenance;
+    /** Set when the caller is a subagent run (nested delegation). */
+    subagentRunId?: string;
 }
 
 export interface ToolSpec {

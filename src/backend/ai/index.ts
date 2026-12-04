@@ -1,5 +1,5 @@
 import { v4 as uuid } from "uuid";
-import type { AuthenticatedClient, TokenMessage, StreamEndMessage, StatusMessage } from "../types/ws";
+import type { AuthenticatedClient, TokenMessage, StreamEndMessage, StatusMessage, SubagentEventMessage } from "../types/ws";
 import type { ConversationMessage, OllamaToolCall } from "../types/ai";
 import llmClient from "./LLMClient";
 import conversationManager from "./ConversationManager";
@@ -18,19 +18,16 @@ import { searchMemory } from "../agent/Memory/memoryStore";
 import { markRan, type ScheduledTask } from "../agent/Scheduler/taskStore";
 import { isAutoApproveEnabled } from "../agent/runtimeConfig";
 import authService from "../auth/AuthService";
-import { registerSubagentRunner, type SubagentRequest } from "../agent/Subagent/subagentRunner";
+import { subagentManager, maxDepth, type ExecutionContext, type ExecutionOutcome, type SubagentEvent } from "../agent/Subagent/subagentRunner";
+import { modelCandidates } from "../agent/Subagent/modelResolution";
+import { SPAWN_TOOLS } from "../agent/Subagent/spawnTools";
 import Log from "../Log";
 import { ConversationQueue } from "./ConversationQueue";
 import {
     createProvenance, guardsEnabled, logGuard, noteToolResult, snapshotProvenance,
-    taintedRunTools, taintedSubagentMax, type ProvenanceState,
+    taintedRunTools, type ProvenanceState,
 } from "../utils/provenance";
 import { checkOutbound, isLocalDataSource, recordLocalData, redactSecrets } from "../utils/egressGuard";
-
-function maxSubagents(): number {
-    const parsed = parseInt(process.env.JARVIS_MAX_SUBAGENTS || "3", 10);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 3;
-}
 
 const APPROVAL_TIMEOUT_MS = 60000;
 const DEVICE_TOOL_TIMEOUT_MS = 90000;
@@ -61,19 +58,20 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
 
     private readonly PROACTIVE_SYSTEM_PROMPT = `You are Jarvis, running autonomously on a schedule you set up for yourself earlier, with no user watching right now. Use the tools available to complete the task, then write a short, natural message as if speaking directly to the user — it will be delivered immediately to every device they are connected from (phone, desktop, etc). Never mention that this is a "scheduled task" or "trigger" mechanically; just deliver it the way Jarvis naturally would.`;
 
-    private subagentSystemPrompt(agentName?: string, agentDescription?: string): string {
-        const persona = agentName
-            ? `You are "${agentName}", a specialized Jarvis subagent${agentDescription ? ` (${agentDescription})` : ""}, just delegated a task`
+    private subagentSystemPrompt(agent?: { name: string; description: string; systemPrompt?: string }): string {
+        const persona = agent
+            ? `You are "${agent.name}", a specialized Jarvis subagent (${agent.description}), just delegated a task`
             : `You are a focused subagent Jarvis just delegated a task to`;
-        return `${persona}, so the main conversation could keep going without waiting on you. You have no memory of that conversation beyond the task description you were given. Use the tools available to complete it, then write a short, natural report of what you did and found — it will be delivered to the user on every device they are connected from, as if Jarvis itself is speaking. Never mention being a "subagent" or "delegated task" mechanically; just report back the way Jarvis naturally would.`;
+        const base = `${persona}, so the main conversation could keep going without waiting on you. You have no memory of that conversation beyond the task description you were given. Use the tools available to complete it, then write a short, natural report of what you did and found — it will be delivered to the user on every device they are connected from, as if Jarvis itself is speaking. Never mention being a "subagent" or "delegated task" mechanically; just report back the way Jarvis naturally would.`;
+        return agent?.systemPrompt ? `${base}\n\n${agent.systemPrompt}` : base;
     }
 
     private voiceRequests = new Set<string>();
     private speechBuffer = new Map<string, string>();
     private speechSeq = new Map<string, number>();
     private speechTail = new Map<string, Promise<void>>();
-    private activeSubagents = new Set<string>();
-    private activeExternalSubagents = new Set<string>();
+    /** conversation id -> subagent run id, so tool calls made by a subagent know which run they belong to. */
+    private subagentConvRuns = new Map<string, string>();
     private chatQueue = new ConversationQueue();
 
     async handleChat(client: AuthenticatedClient, message: any): Promise<void> {
@@ -880,40 +878,46 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
         }
     }
 
-    spawnSubagent(req: SubagentRequest): string | null {
-        if (this.activeSubagents.size >= maxSubagents()) return null;
-        const external = req.origin === "external";
-        if (external && this.activeExternalSubagents.size >= taintedSubagentMax()) return null;
-        const taskId = uuid();
-        this.activeSubagents.add(taskId);
-        if (external) this.activeExternalSubagents.add(taskId);
-        this.runSubagentTask(taskId, req).catch(err => {
-            Log.error("Subagent task crashed", err);
-        });
-        return taskId;
-    }
+    /**
+     * Runs one subagent (called by the SubagentManager once a slot is free). Honors the agent definition:
+     * model + fallback (on provider error), tool allow/deny, step budget, temperature, abort signal.
+     * Only approval-free server tools can ever run here; approval-gated tools are refused, never routed
+     * to the ApprovalBroker, and tainted runs keep the restricted offline tool set.
+     */
+    async executeSubagent(ctx: ExecutionContext): Promise<ExecutionOutcome> {
+        const { run, agent, signal } = ctx;
+        const candidates = modelCandidates(agent, modelManager);
+        let modelIdx = 0;
+        let model = candidates[0];
+        const systemPrompt = this.subagentSystemPrompt(agent);
+        const conversation = conversationManager.getOrCreate(`subagent-${run.id}`, "subagent", systemPrompt, model);
+        this.subagentConvRuns.set(conversation.id, run.id);
 
-    private async runSubagentTask(taskId: string, req: SubagentRequest): Promise<void> {
-        const streamId = uuid();
-        const model = req.model ? modelManager.resolveAlias(req.model) : modelManager.getSubagent();
-        const systemPrompt = this.subagentSystemPrompt(req.agentName, req.agentDescription);
-        const conversation = conversationManager.getOrCreate(`subagent-${taskId}`, "subagent", systemPrompt, model);
-
-        const allowed = this.startAutonomousRun(conversation, req.origin === "external", req.originSources, { subagentTaskId: taskId });
+        const taintedAllowed = this.startAutonomousRun(conversation, run.origin === "external", ctx.originSources, { subagentRunId: run.id });
+        const external = run.origin === "external";
 
         conversationManager.addMessage(conversation.id, {
             role: "user",
-            content: `[Delegated task${allowed ? " | origin: external content" : ""}] ${req.instructions}`,
+            content: `[Delegated task${external ? " | origin: external content" : ""}] ${run.task}`,
             timestamp: Date.now(),
             model,
         });
 
-        const toolDefs = this.autonomousToolDefs(allowed);
-        const turns = maxToolTurns();
+        const toolDefs = this.autonomousToolDefs(taintedAllowed).filter(d => this.subagentMayUse(agent, d.function.name, run.depth));
+        const allowedNames = new Set(toolDefs.map(d => d.function.name));
+        const maxSteps = agent?.maxSteps ?? maxToolTurns();
+        const options = agent?.temperature !== undefined ? { temperature: agent.temperature } : undefined;
+        const legacyStream = run.mode === "background";
         let assistantContent = "";
+        let promptTokens = 0;
+        let completionTokens = 0;
+        let steps = 0;
+        let exhausted = false;
 
         try {
-            for (let turn = 0; turn < turns; turn++) {
+            while (true) {
+                if (signal.aborted) throw new Error("aborted");
+                if (steps >= maxSteps) { exhausted = true; break; }
                 const conv = conversationManager.get(conversation.id);
                 if (!conv) break;
 
@@ -921,79 +925,125 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
                 let turnContent = "";
                 let toolCalls: OllamaToolCall[] = [];
                 let sawToolCalls = false;
+                let producedAny = false;
 
-                const tokenStream = llmClient.chatStream({ model, messages, stream: true, tools: toolDefs });
-
-                for await (const chunk of tokenStream) {
-                    if (chunk.content) {
-                        turnContent += chunk.content;
-                        assistantContent += chunk.content;
-                        const tokenMsg: TokenMessage = {
-                            type: "token",
-                            id: uuid(),
-                            content: chunk.content,
-                            requestId: streamId,
-                            kind: "assistant",
-                            proactive: true,
-                            subagent: true,
-                        };
-                        connectionManager.broadcast(JSON.stringify(tokenMsg));
+                try {
+                    const tokenStream = llmClient.chatStream({ model, messages, stream: true, tools: toolDefs, options, signal });
+                    for await (const chunk of tokenStream) {
+                        producedAny = true;
+                        if (signal.aborted) throw new Error("aborted");
+                        if (chunk.usage) {
+                            promptTokens += chunk.usage.promptTokens || 0;
+                            completionTokens += chunk.usage.completionTokens || 0;
+                        }
+                        if (chunk.content) {
+                            turnContent += chunk.content;
+                            assistantContent += chunk.content;
+                            ctx.emit({ event: "progress", delta: chunk.content, step: steps + 1, model });
+                            if (legacyStream) {
+                                const tokenMsg: TokenMessage = {
+                                    type: "token", id: uuid(), content: chunk.content, requestId: run.id,
+                                    kind: "assistant", proactive: true, subagent: true, subagentRunId: run.id,
+                                };
+                                connectionManager.broadcast(JSON.stringify(tokenMsg));
+                            }
+                        }
+                        if (Array.isArray(chunk.toolCalls) && chunk.toolCalls.length > 0) {
+                            sawToolCalls = true;
+                            toolCalls = chunk.toolCalls as OllamaToolCall[];
+                        }
                     }
-                    if (Array.isArray(chunk.toolCalls) && chunk.toolCalls.length > 0) {
-                        sawToolCalls = true;
-                        toolCalls = chunk.toolCalls as OllamaToolCall[];
+                } catch (err: any) {
+                    // Provider error before anything came back: switch to the fallback model and redo this step.
+                    if (!signal.aborted && !producedAny && modelIdx + 1 < candidates.length) {
+                        Log.warn("Subagent model failed, using fallback", { runId: run.id, model, fallback: candidates[modelIdx + 1], error: err?.message });
+                        modelIdx++;
+                        model = candidates[modelIdx];
+                        conversationManager.get(conversation.id)!.model = model;
+                        continue;
                     }
+                    throw err;
                 }
 
+                steps++;
                 if (sawToolCalls && toolCalls.length > 0) {
                     toolCalls = this.dedupeToolCalls(toolCalls);
                     conversationManager.addMessage(conversation.id, {
-                        role: "assistant",
-                        content: turnContent,
-                        timestamp: Date.now(),
-                        model,
-                        toolCalls,
+                        role: "assistant", content: turnContent, timestamp: Date.now(), model, toolCalls,
                     });
-                    await this.executeSafeToolCalls(conversation.id, toolCalls, allowed);
+                    await this.executeSafeToolCalls(conversation.id, toolCalls, taintedAllowed, {
+                        allowedNames,
+                        signal,
+                        onCall: name => ctx.emit({ event: "tool_call", tool: name, step: steps }),
+                        onResult: (name, success) => ctx.emit({ event: "tool_result", tool: name, success, step: steps }),
+                    });
                     continue;
                 }
 
                 conversationManager.addMessage(conversation.id, {
-                    role: "assistant",
-                    content: turnContent,
-                    timestamp: Date.now(),
-                    model,
+                    role: "assistant", content: turnContent, timestamp: Date.now(), model,
                 });
                 break;
             }
+            if (signal.aborted) throw new Error("aborted");
 
-            const endMsg: StreamEndMessage = {
-                type: "stream_end",
-                id: uuid(),
-                requestId: streamId,
-                fullResponse: assistantContent,
-                model,
-                proactive: true,
-                subagent: true,
+            if (exhausted && !assistantContent.trim()) {
+                assistantContent = `(Stopped after ${steps} step(s) without producing a final report.)`;
+            }
+            const state = conversationManager.get(conversation.id)?.provenance;
+            const snap = snapshotProvenance(state);
+            Log.info("Subagent run finished", { runId: run.id, agent: run.agent, steps, responseLength: assistantContent.length, model });
+            return {
+                output: assistantContent, model, promptTokens, completionTokens, steps,
+                tainted: snap.tainted, taintSources: snap.sources,
             };
-            connectionManager.broadcast(JSON.stringify(endMsg));
-            Log.info("Subagent task delivered", { taskId, responseLength: assistantContent.length });
-        } catch (err: any) {
-            Log.error("Subagent task failed", err);
         } finally {
-            this.activeSubagents.delete(taskId);
-            this.activeExternalSubagents.delete(taskId);
+            this.subagentConvRuns.delete(conversation.id);
             conversationManager.delete(conversation.id);
             this.reWarmFastAfterDeep(model);
         }
+    }
+
+    /** Agent allow/deny + spawn-capability filter (applied on top of the approval-free server tool set). */
+    private subagentMayUse(agent: { tools?: { allow?: string[]; deny?: string[] }; canSpawn?: boolean } | undefined, tool: string, depth: number): boolean {
+        if (SPAWN_TOOLS.has(tool) && !(agent?.canSpawn && depth < maxDepth())) return false;
+        if (agent?.tools?.deny?.includes(tool)) return false;
+        if (agent?.tools?.allow && !agent.tools.allow.includes(tool)) return false;
+        return true;
+    }
+
+    /** Fans subagent lifecycle events out to clients (protocol v1, ignored by old clients) and delivers background reports. */
+    private broadcastSubagentEvent(ev: SubagentEvent): void {
+        const { v, event, ...rest } = ev;
+        const msg: SubagentEventMessage = { type: "subagent_event", id: uuid(), v, event, ...rest };
+        connectionManager.broadcast(JSON.stringify(msg));
+        // Legacy delivery: clients that predate subagent_event still get the finished report as a proactive message.
+        if (ev.event === "completed" && ev.mode === "background") {
+            const endMsg: StreamEndMessage = {
+                type: "stream_end", id: uuid(), requestId: ev.runId, fullResponse: ev.result ?? "",
+                model: ev.model ?? "", proactive: true, subagent: true, subagentRunId: ev.runId,
+            };
+            connectionManager.broadcast(JSON.stringify(endMsg));
+        }
+    }
+
+    initSubagents(): void {
+        subagentManager.setExecutor(ctx => this.executeSubagent(ctx));
+        subagentManager.onEvent(ev => this.broadcastSubagentEvent(ev));
     }
 
     /**
      * `allowed` is the restricted tool set for runs created from tainted context;
      * undefined means every approval-free server tool.
      */
-    private async executeSafeToolCalls(conversationId: string, calls: OllamaToolCall[], allowed?: Set<string>): Promise<void> {
+    private async executeSafeToolCalls(
+        conversationId: string,
+        calls: OllamaToolCall[],
+        allowed?: Set<string>,
+        sub?: { allowedNames: Set<string>; signal: AbortSignal; onCall(name: string): void; onResult(name: string, success: boolean): void },
+    ): Promise<void> {
         for (const call of calls) {
+            if (sub?.signal.aborted) throw new Error("aborted");
             const name = call.function?.name;
             const params = (call.function?.arguments as Record<string, unknown>) || {};
             const callId = call.id || `call_${uuid()}`;
@@ -1009,6 +1059,7 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
             }
 
             let result: ToolResult;
+            sub?.onCall(name);
             const egressBlock = this.checkEgress(conversationId, name, params, false);
             if (!toolRegistry.isSafeForAutonomousRun(name)) {
                 result = {
@@ -1027,9 +1078,17 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
                     error: `${name} is not available in a task that was created from external content (mail, web, documents). Only offline, read-only tools are allowed here.`,
                     executionTimeMs: 0,
                 };
+            } else if (sub && !sub.allowedNames.has(name)) {
+                result = {
+                    success: false,
+                    data: null,
+                    error: `${name} is not available to this agent (tool allowlist/denylist or delegation limits).`,
+                    executionTimeMs: 0,
+                };
             } else {
                 result = await toolRegistry.execute(name, params, this.toolContext("proactive-scheduler", conversationId, conversationId));
             }
+            sub?.onResult(name, result.success);
 
             conversationManager.addMessage(conversationId, {
                 role: "tool",
@@ -1049,7 +1108,7 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
     }
 
     private toolContext(clientId: string, requestId: string, conversationId: string) {
-        return { clientId, requestId, provenance: snapshotProvenance(this.provenanceFor(conversationId)) };
+        return { clientId, requestId, provenance: snapshotProvenance(this.provenanceFor(conversationId)), subagentRunId: this.subagentConvRuns.get(conversationId) };
     }
 
     /**
@@ -1268,5 +1327,5 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
 }
 
 const aiOrchestrator = new AIOrchestrator();
-registerSubagentRunner((req) => aiOrchestrator.spawnSubagent(req));
+aiOrchestrator.initSubagents();
 export default aiOrchestrator;
