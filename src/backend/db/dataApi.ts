@@ -84,7 +84,7 @@ export function deleteConversation(id: string): boolean {
     return repos().conversations.deleteConversation(id);
 }
 
-export type ClearScope = "memories" | "history" | "tasks" | "everything";
+export type ClearScope = "memories" | "history" | "tasks" | "calendar" | "everything";
 
 /** Deletes data and returns how many top-level rows were removed per area. */
 export function clearData(scope: ClearScope): Record<string, number> {
@@ -93,8 +93,8 @@ export function clearData(scope: ClearScope): Record<string, number> {
     if (scope === "memories" || scope === "everything") out.memories = r.memories.deleteAll();
     if (scope === "history" || scope === "everything") out.conversations = r.conversations.deleteAll();
     if (scope === "tasks" || scope === "everything") out.tasks = r.tasks.deleteAll();
+    if (scope === "calendar" || scope === "everything") out.events = r.calendar.deleteAll();
     if (scope === "everything") {
-        out.events = r.calendar.deleteAll();
         out.subagentRuns = r.subagentRuns.deleteAll();
         // Keep operational settings in `kv`, except the JSON-import markers' data is already gone anyway.
     }
