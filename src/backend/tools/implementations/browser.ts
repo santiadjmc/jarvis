@@ -3,6 +3,15 @@ import { openPage, getPage, closePage, listPageIds } from "../../agent/Browser/b
 import type { ToolContext, ToolResult, ToolSpec } from "../types";
 
 const ACTION_TIMEOUT_MS = 15000;
+const SCREENSHOT_QUALITIES = [80, 60, 40];
+const SCREENSHOT_MAX_BYTES = 4 * 1024 * 1024;
+const SCREENSHOT_MAX_SIDE = 7500;
+
+async function pageClip(page: { evaluate: (fn: () => unknown) => Promise<unknown> }): Promise<{ x: number; y: number; width: number; height: number } | undefined> {
+    const size = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight })) as { width?: unknown; height?: unknown } | null;
+    if (!size || typeof size.width !== "number" || typeof size.height !== "number") return undefined;
+    return { x: 0, y: 0, width: Math.max(1, Math.min(size.width, SCREENSHOT_MAX_SIDE)), height: Math.max(1, Math.min(size.height, SCREENSHOT_MAX_SIDE)) };
+}
 
 function describeLaunchError(err: any): string {
     const message = String(err?.message || err);
@@ -136,7 +145,7 @@ const browserExtractText: ToolSpec = {
 
 const browserScreenshot: ToolSpec = {
     name: "browser_screenshot",
-    description: "Take a screenshot of an open browser page. The image is stored by the server and shown to the user; returns its ref, and a vision-capable model also receives the image on the next step.",
+    description: "Take a screenshot of an open browser page. The image is stored by the server as a size-limited JPEG and shown to the user; returns its ref, and a vision-capable model also receives the image on the next step.",
     category: "web",
     requiresApproval: false,
     timeoutMs: ACTION_TIMEOUT_MS + 5000,
@@ -153,8 +162,19 @@ const browserScreenshot: ToolSpec = {
         if (!pageId) return { success: false, data: null, error: "pageId is required" };
         try {
             const page = getPage(pageId);
-            const buffer = await page.screenshot({ fullPage: params.fullPage === true, type: "png" });
-            const stored = await saveAttachment(Buffer.from(buffer), { name: `screenshot-${pageId}.png`, mime: "image/png" });
+            const fullPage = params.fullPage === true;
+            const clip = fullPage ? await pageClip(page) : undefined;
+            let buffer: Uint8Array = new Uint8Array();
+            for (const quality of SCREENSHOT_QUALITIES) {
+                buffer = await page.screenshot(clip
+                    ? { type: "jpeg", quality, clip, captureBeyondViewport: true }
+                    : { type: "jpeg", quality, fullPage });
+                if (buffer.length <= SCREENSHOT_MAX_BYTES) break;
+            }
+            if (buffer.length > SCREENSHOT_MAX_BYTES) {
+                return { success: false, data: null, error: "The screenshot is too large to send to a model even at low quality; try without fullPage." };
+            }
+            const stored = await saveAttachment(Buffer.from(buffer), { name: `screenshot-${pageId}.jpg`, mime: "image/jpeg" });
             return { success: true, data: { pageId, ref: stored.ref, name: stored.name, mime: stored.mime, bytes: stored.size } };
         } catch (err: any) {
             return { success: false, data: null, error: err.message };
