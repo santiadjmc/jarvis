@@ -19,6 +19,7 @@ import Log from "./Log";
 import { v4 as uuid } from "uuid";
 import { installCrashHandlers } from "./utils/crashHandlers";
 import { registerMessageHandlers } from "./server/ws/registerHandlers";
+import { memoryReembedder, warnIfNoEmbeddingRole } from "./agent/Memory/reembed";
 import { startAttachmentRetention } from "./attachments/retention";
 
 const PORT = parseInt(process.env.PORT || "3000", 10);
@@ -59,6 +60,8 @@ async function boot(): Promise<void> {
     startProactiveScheduler();
     startAttachmentRetention();
     startGoogleAuthWatchdog();
+
+    if (!warnIfNoEmbeddingRole()) void memoryReembedder.trigger("startup");
 
     const aiConfig = getAIConfig();
     const llmAvailable = await llmClient.isAvailable();

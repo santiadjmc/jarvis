@@ -220,7 +220,7 @@ test("hybrid search merges keyword and semantic candidates", () => {
     const kw = memories.insert({ content: "The cat shelter opens at nine", embedding: [0, 1], embeddingModel: "t" });
     const none = memories.insert({ content: "Unrelated invoice number 42", embedding: [0.2, -1], embeddingModel: "t" });
     // Query vector is close to `sem`; the word "cat" only appears in `kw`.
-    const hits = memories.searchHybrid("what is the cat called", [0.9, 0.1], { limit: 5, minScore: 0.5 });
+    const hits = memories.searchHybrid("what is the cat called", [0.9, 0.1], { limit: 5, minScore: 0.5, embeddingModel: "t" });
     const ids = hits.map(h => h.memory.id);
     assert.ok(ids.includes(sem.id), "semantic neighbour found without a keyword match");
     assert.ok(ids.includes(kw.id), "keyword match found despite low similarity");
@@ -233,8 +233,8 @@ test("hybrid search: trustedOnly filters untrusted rows in both channels; no-emb
     const { memories } = mem();
     memories.insert({ content: "tea preference trusted marker", embedding: [1, 0], embeddingModel: "t" });
     const bad = memories.insert({ content: "tea preference planted marker", untrusted: true, source: "fetch_url", embedding: [1, 0], embeddingModel: "t" });
-    assert.equal(memories.searchHybrid("tea marker", [1, 0], { limit: 5 }).length, 2);
-    const trusted = memories.searchHybrid("tea marker", [1, 0], { limit: 5, trustedOnly: true });
+    assert.equal(memories.searchHybrid("tea marker", [1, 0], { limit: 5, embeddingModel: "t" }).length, 2);
+    const trusted = memories.searchHybrid("tea marker", [1, 0], { limit: 5, trustedOnly: true, embeddingModel: "t" });
     assert.deepEqual(trusted.map(h => h.memory.untrusted), [false]);
     assert.equal(memories.searchHybrid("planted", null, { trustedOnly: true }).length, 0);
     assert.equal(memories.searchHybrid("planted", null, {})[0].memory.id, bad.id);
@@ -246,8 +246,8 @@ test("hybrid search: trustedOnly filters untrusted rows in both channels; no-emb
 test("different embedding dimensions never get compared", () => {
     const { memories } = mem();
     memories.insert({ content: "alpha beta", embedding: [1, 0, 0], embeddingModel: "old" });
-    assert.equal(memories.searchHybrid("zzzz", [1, 0], { minScore: 0.1 }).length, 0);
-    assert.equal(memories.nearest([1, 0], false), null);
+    assert.equal(memories.searchHybrid("zzzz", [1, 0], { minScore: 0.1, embeddingModel: "new" }).length, 0);
+    assert.equal(memories.nearest([1, 0], false, "new"), null);
 });
 
 // ── memory store (embedding + dedupe + provenance) ──────────────────────────

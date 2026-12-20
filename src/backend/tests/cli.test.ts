@@ -276,6 +276,50 @@ test("data: stats, memory pin/search/delete and JSON output", async () => {
     });
 });
 
+function embeddingConfig(path: string, withRole: boolean): void {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({
+        version: 1,
+        providers: [{ id: "oa", type: "openai-compatible", baseUrl: "http://emb.test/v1", authMode: "none", flavor: "generic" }],
+        models: [{ ref: "oa/chat-m", capabilities: ["chat"] }, { ref: "oa/emb-m", capabilities: ["embedding"] }],
+        roles: { fast: "oa/chat-m", deep: "oa/chat-m", ...(withRole ? { embedding: "oa/emb-m" } : {}) },
+    }));
+}
+
+const embedFetch: FetchLike = async (_url, init) => {
+    const input = JSON.parse(String((init as any)?.body ?? "{}")).input as string[];
+    return { ok: true, status: 200, statusText: "OK", body: null, json: async () => ({ data: input.map((_t, index) => ({ index, embedding: [1, index + 1] })) }), text: async () => "" };
+};
+
+test("data reembed: refuses without an embedding role, dry-runs, then re-embeds every memory and resumes cleanly", async () => {
+    await sandbox(async s => {
+        seed();
+        repos().memories.insert({ id: "m3", content: "old vector", embedding: [9, 9], embeddingModel: "stale-model" });
+        embeddingConfig(s.config, false);
+        const none = await s.run(["data", "reembed", "--json"]);
+        assert.equal(none.code, 1);
+        assert.match(JSON.parse(none.out).error, /no embedding role/);
+
+        embeddingConfig(s.config, true);
+        const dryRun = await s.run(["data", "reembed", "--dry-run", "--json"]);
+        const dry = JSON.parse(dryRun.out);
+        assert.equal(dry.model, "oa/emb-m", dryRun.out + dryRun.err);
+        assert.equal(dry.pending, 3);
+        assert.equal(repos().memories.countNeedingEmbedding("oa/emb-m"), 3);
+
+        const run = await s.run(["data", "reembed", "--json", "--batch", "2", "--delay-ms", "0"], { base: { fetchImpl: embedFetch } });
+        assert.equal(run.code, 0, run.err);
+        const j = JSON.parse(run.out);
+        assert.equal(j.embedded, 3);
+        assert.equal(j.remaining, 0);
+        assert.deepEqual(repos().memories.embeddingModels(), [{ model: "oa/emb-m", count: 3 }]);
+
+        const again = JSON.parse((await s.run(["data", "reembed", "--json"], { base: { fetchImpl: embedFetch } })).out);
+        assert.equal(again.total, 0);
+        assert.match((await s.run(["--help"])).out, /reembed/);
+    });
+});
+
 test("data clear refuses without confirmation, then backs up before deleting", async () => {
     await sandbox(async s => {
         seed();
@@ -343,6 +387,24 @@ test("doctor flags the placeholder master key, then passes after setup", async (
         const good = JSON.parse((await s.run(["doctor", "--offline", "--json"])).out);
         assert.equal(good.checks.find((c: any) => c.id === "master-key").status, "ok");
         assert.equal(good.checks.find((c: any) => c.id === "database").status, "ok");
+    });
+});
+
+test("doctor warns when no embedding role is set and flags memories that still need re-embedding", async () => {
+    await sandbox(async s => {
+        embeddingConfig(s.config, false);
+        const warn = JSON.parse((await s.run(["doctor", "--offline", "--json"])).out).checks.find((c: any) => c.id === "embedding");
+        assert.equal(warn.status, "warn");
+        assert.match(warn.message, /No embedding role/);
+        embeddingConfig(s.config, true);
+        repos().memories.insert({ id: "old", content: "stale", embedding: [1], embeddingModel: "other" });
+        const stale = JSON.parse((await s.run(["doctor", "--offline", "--json"])).out).checks.find((c: any) => c.id === "embedding");
+        assert.equal(stale.status, "warn");
+        assert.match(stale.message, /1 memories/);
+        assert.match(stale.fix, /data reembed/);
+        repos().memories.setEmbedding("old", [1], "oa/emb-m");
+        const ok = JSON.parse((await s.run(["doctor", "--offline", "--json"])).out).checks.find((c: any) => c.id === "embedding");
+        assert.equal(ok.status, "ok");
     });
 });
 

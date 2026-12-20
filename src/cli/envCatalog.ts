@@ -92,6 +92,8 @@ export const ENV_SPECS: EnvSpec[] = [
     b("JARVIS_MEMORY_AUTOLOAD", G.ctx, "Auto-recall memories at the start of each run", "1"),
     i("JARVIS_MEMORY_TOP_K", G.ctx, "Memories recalled per run", "3", 0),
     { key: "JARVIS_MEMORY_MIN_SCORE", group: G.ctx, type: "float", min: 0, max: 1, description: "Minimum recall score", default: "0.4" },
+    i("JARVIS_REEMBED_BATCH", G.ctx, "Memories re-embedded per batch when the embedding model changes", "16", 1, 256),
+    i("JARVIS_REEMBED_DELAY_MS", G.ctx, "Pause between re-embed batches (ms)", "500", 0),
     // Redis
     { key: "REDIS_URL", group: G.redis, type: "url", description: "Redis URL (optional cache)", default: "redis://127.0.0.1:6379" },
     { key: "REDIS_HOST", group: G.redis, type: "string", description: "Redis host", default: "127.0.0.1" },

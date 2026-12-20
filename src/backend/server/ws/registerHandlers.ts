@@ -1,3 +1,4 @@
+import { memoryReembedder, warnIfNoEmbeddingRole } from "../../agent/Memory/reembed";
 import { v4 as uuid } from "uuid";
 import aiOrchestrator from "../../ai";
 import conversationManager from "../../ai/ConversationManager";
@@ -101,7 +102,15 @@ export function registerMessageHandlers(): void {
 
     const modelsApi = new ModelsApi({
         getRegistry: () => llmClient.getRegistry(),
-        reload: () => { llmClient.reload(); modelManager.loadFromConfig(); },
+        reload: () => {
+            const before = llmClient.getEmbeddingId();
+            llmClient.reload();
+            modelManager.loadFromConfig();
+            if (llmClient.getEmbeddingId() !== before) {
+                if (!llmClient.getEmbeddingId()) warnIfNoEmbeddingRole();
+                else void memoryReembedder.trigger("embedding-role-changed");
+            }
+        },
         hasPermission: (id, p) => authService.hasPermission(id, p),
         setSessionModel: (apiKeyId, sessionId, model) => conversationManager.setModelOverride(apiKeyId, sessionId, model),
         onDiscovered: (providerId, models) => modelManager.registerDiscovered(providerId, models),

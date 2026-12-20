@@ -2,6 +2,10 @@ import { mkdirSync, writeFileSync, chmodSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import * as api from "../../backend/db/dataApi";
 import { closeDb } from "../../backend/db/connection";
+import { loadConfig } from "../../backend/config/jarvisConfig";
+import { ProviderRegistry } from "../../backend/ai/providers/registry";
+import { adoptLegacyEmbeddings, pendingEmbeddings, registryEmbedder, reembedMemories } from "../../backend/agent/Memory/reembed";
+import { repos } from "../../backend/db/repositories";
 import { backupsDir, emit, type Ctx } from "../context";
 import { UsageError, flagBool, flagInt, flagStr } from "../args";
 import { needUi, sub } from "../common";
@@ -111,6 +115,28 @@ async function run(ctx: Ctx): Promise<number> {
             }
             throw new UsageError("conversations: list, search, show, delete");
         }
+        case "reembed": {
+            const embedder = registryEmbedder(new ProviderRegistry(loadConfig({ path: ctx.configPath, env: ctx.env }).config, ctx.env, ctx.fetchImpl));
+            const model = embedder.modelId();
+            if (!model) {
+                emit(ctx, { ok: false, error: "no embedding role" }, () => "No embedding role is set. Run `jarvis models roles --embedding <provider/model>` first.");
+                return 1;
+            }
+            adoptLegacyEmbeddings(embedder);
+            const pending = pendingEmbeddings(embedder);
+            if (flagBool(a, "dry-run")) {
+                const models = repos().memories.embeddingModels();
+                emit(ctx, { model, pending, models }, () => `Embedding model ${model}: ${pending} memories need (re-)embedding.\n` + models.map(m => `  stored vectors: ${m.model} x${m.count}`).join("\n"));
+                return 0;
+            }
+            const result = await reembedMemories(embedder, {
+                batchSize: flagInt(a, "batch"),
+                delayMs: flagInt(a, "delay-ms"),
+                onProgress: p => { if (!ctx.json) ctx.stderr(`re-embedded ${p.embedded + p.failed}/${p.total}\n`); },
+            });
+            emit(ctx, { ok: !result.error, ...result }, () => `Re-embedded ${result.embedded} memories with ${model}${result.failed ? `, ${result.failed} failed` : ""}${result.error ? `.\nStopped: ${result.error}. Run it again to resume.` : "."}`);
+            return result.error ? 1 : 0;
+        }
         case "export": {
             const out = flagStr(a, "out") ?? a.positionals[2] ?? join(backupsDir(ctx), `jarvis-export-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
             const path = exportToFile(ctx, out);
@@ -126,7 +152,7 @@ async function run(ctx: Ctx): Promise<number> {
             return 0;
         }
         case "menu": return dataMenu(ctx);
-        default: throw new UsageError(`unknown data subcommand "${cmd}" (stats, memories, conversations, export, clear)`);
+        default: throw new UsageError(`unknown data subcommand "${cmd}" (stats, memories, conversations, reembed, export, clear)`);
     }
 }
 

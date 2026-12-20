@@ -21,7 +21,7 @@ Commands:
   providers [list|add|edit|remove|test]
   models    [list|discover|add|alias|remove|roles]
   config    [list|get|set|unset|edit|path]   any .env setting, validated; secrets masked
-  data      [stats|memories|conversations|export|clear]
+  data      [stats|memories|conversations|reembed|export|clear]
   doctor                     validate config, env, database and providers
   agents    [list|show|create|edit|duplicate|delete|validate|runs|settings]   subagents ("subagents" is an alias)
 

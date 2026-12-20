@@ -239,6 +239,13 @@ DELETE FROM conversations WHERE client_id = 'proactive-scheduler' AND session_id
 ALTER TABLE conversations ADD COLUMN model_override TEXT;
 `,
     },
+    {
+        version: 7,
+        name: "index memory embeddings by model",
+        sql: `
+CREATE INDEX IF NOT EXISTS idx_memory_embeddings_model ON memory_embeddings(model, dim);
+`,
+    },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
