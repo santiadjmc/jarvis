@@ -224,7 +224,7 @@ test("migration v2 rebuilds subagent_runs keeping old rows and allowing the time
     const db = new DatabaseSync(":memory:");
     runMigrations(db, MIGRATIONS.filter(m => m.version === 1));
     db.prepare("INSERT INTO subagent_runs (id, agent, task, status, result, created_at) VALUES ('old', 'researcher', 'legacy task', 'succeeded', 'legacy result', 1)").run();
-    assert.deepEqual(runMigrations(db), [2]);
+    assert.deepEqual(runMigrations(db, MIGRATIONS.filter(m => m.version <= 2)), [2]);
     const repo = createRepositories(db).subagentRuns;
     const old = repo.get("old")!;
     assert.equal(old.result, "legacy result");

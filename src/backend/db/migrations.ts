@@ -187,6 +187,16 @@ CREATE INDEX idx_subagent_runs_status ON subagent_runs(status, created_at DESC);
 CREATE INDEX idx_subagent_runs_parent ON subagent_runs(parent_run_id);
 `,
     },
+    {
+        version: 3,
+        name: "session titles, message image references, compaction restore point",
+        sql: `
+ALTER TABLE conversations ADD COLUMN title TEXT;
+ALTER TABLE messages ADD COLUMN image_ref TEXT;
+ALTER TABLE compactions ADD COLUMN kept_from_seq INTEGER;
+CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at DESC, id DESC);
+`,
+    },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
