@@ -10,6 +10,8 @@ import {
     ConnectionClosedError,
     ServerError,
     CLOSE_CODES,
+    WS_SUBPROTOCOL,
+    WS_BEARER_SUBPROTOCOL_PREFIX,
     ServerMessageSchema,
     validateServerMessage,
     type ConnectedMessage,
@@ -299,6 +301,7 @@ test("chat: an invalid request id never reaches a handler and yields VALIDATION_
     const reply = assertValid(await next());
     assert.equal(reply.type, "error");
     assert.equal(reply.type === "error" && reply.code, "VALIDATION_ERROR");
+    assert.equal(reply.type === "error" && reply.requestId, "not-a-uuid");
     ws.close();
 });
 
@@ -404,10 +407,10 @@ test("speak without a TTS engine answers TTS_UNAVAILABLE for the same request", 
 
 test("the voice client message is accepted by the schema but has no handler yet", async () => {
     const s = await open();
-    s.client.send({ type: "voice" });
+    const sent = s.client.send({ type: "voice" });
     const err = await s.waitFor("error");
     assert.equal(err.code, "UNKNOWN_TYPE");
-    assert.equal(err.requestId, undefined);
+    assert.equal(err.requestId, sent.id);
     s.close();
 });
 
@@ -516,7 +519,12 @@ test("malformed input: bad JSON, unknown type and short binary frames get typed 
     ws.send("{not json");
     let reply = assertValid(await next());
     assert.equal(reply.type === "error" && reply.code, "PARSE_ERROR");
-    ws.send(JSON.stringify({ type: "definitely_unknown", id: crypto.randomUUID() }));
+    const unknownId = crypto.randomUUID();
+    ws.send(JSON.stringify({ type: "definitely_unknown", id: unknownId }));
+    reply = assertValid(await next());
+    assert.equal(reply.type === "error" && reply.code, "VALIDATION_ERROR");
+    assert.equal(reply.type === "error" && reply.requestId, unknownId);
+    ws.send(JSON.stringify({ type: "ping" }));
     reply = assertValid(await next());
     assert.equal(reply.type === "error" && reply.code, "VALIDATION_ERROR");
     assert.equal(reply.type === "error" && reply.requestId, undefined);
@@ -557,6 +565,97 @@ test("the typed client reconnects with backoff after the server drops the socket
     const pong = await client.request({ type: "ping" });
     assert.equal(pong.type, "pong");
     client.close();
+});
+
+const TAURI_ORIGINS = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"];
+
+function subprotocolConnect(key: string, origin?: string): Promise<{ frames: unknown[]; code: number; reason: string; protocol: string }> {
+    return new Promise((resolve, reject) => {
+        const ws = new WebSocket(harness.url, [WS_SUBPROTOCOL, `${WS_BEARER_SUBPROTOCOL_PREFIX}${key}`], origin ? { headers: { Origin: origin } } : undefined);
+        const frames: unknown[] = [];
+        let protocol = "";
+        ws.on("open", () => { protocol = ws.protocol; });
+        ws.on("message", d => frames.push(JSON.parse(d.toString())));
+        ws.on("close", (code, reason) => resolve({ frames, code, reason: reason.toString(), protocol }));
+        ws.on("error", reject);
+        setTimeout(() => ws.close(), 600).unref();
+    });
+}
+
+for (const origin of TAURI_ORIGINS) {
+    test(`subprotocol auth: succeeds from ${origin} and the server picks jarvis.v1`, async () => {
+        const r = await subprotocolConnect(MASTER_KEY, origin);
+        assert.equal(r.protocol, WS_SUBPROTOCOL);
+        assert.equal(assertValid(r.frames[0]).type, "connected");
+    });
+}
+
+test("subprotocol auth: a bad key is closed with 4003", async () => {
+    const r = await subprotocolConnect("jvs_wrong_subprotocol_key", TAURI_ORIGINS[0]);
+    assert.equal(r.code, CLOSE_CODES.FORBIDDEN);
+    assert.equal(r.frames.length, 0);
+});
+
+test("subprotocol auth: a key without jarvis.v1 is not accepted", async () => {
+    const r = await new Promise<number>((resolve) => {
+        const ws = new WebSocket(harness.url, [`${WS_BEARER_SUBPROTOCOL_PREFIX}${MASTER_KEY}`]);
+        ws.on("close", code => resolve(code));
+        ws.on("error", () => resolve(-1));
+    });
+    assert.notEqual(r, 1000);
+});
+
+test("subprotocol auth: the key never reaches the logs", async () => {
+    const captured: string[] = [];
+    const out = process.stdout.write.bind(process.stdout);
+    const err = process.stderr.write.bind(process.stderr);
+    const grab = (orig: typeof out) => ((chunk: any, ...rest: any[]) => { captured.push(String(chunk)); return (orig as any)(chunk, ...rest); }) as typeof out;
+    process.stdout.write = grab(out);
+    process.stderr.write = grab(err);
+    const badKey = "jvs_leak_probe_bad_key";
+    try {
+        await subprotocolConnect(MASTER_KEY, TAURI_ORIGINS[0]);
+        await subprotocolConnect(badKey, TAURI_ORIGINS[0]);
+        await subprotocolConnect(MASTER_KEY, "https://evil.example");
+        await new Promise(r => setTimeout(r, 50));
+    } finally {
+        process.stdout.write = out;
+        process.stderr.write = err;
+    }
+    const logs = captured.join("");
+    assert.ok(logs.length > 0, "expected the server to log the rejected attempts");
+    assert.ok(!logs.includes(MASTER_KEY));
+    assert.ok(!logs.includes(badKey));
+});
+
+test("header auth still works from a Tauri origin", async () => {
+    const r = await rawConnect({ Authorization: `Bearer ${MASTER_KEY}`, Origin: TAURI_ORIGINS[1] });
+    assert.equal(assertValid(r.frames[0]).type, "connected");
+});
+
+test("JarvisClient authenticates with the subprotocol auth mode", async () => {
+    const client = new JarvisClient({ url: harness.url, apiKey: MASTER_KEY, authMode: "subprotocol", reconnect: false });
+    const connected = await client.connect();
+    assert.ok(connected.clientId);
+    const pong = await client.request({ type: "ping" });
+    assert.equal(pong.type, "pong");
+    client.close();
+});
+
+test("JarvisClient subprotocol mode with a bad key reports a 4003 close", async () => {
+    const client = new JarvisClient({ url: harness.url, apiKey: "jvs_wrong_client_key", authMode: "subprotocol", reconnect: false });
+    await assert.rejects(client.connect(), (e: unknown) => e instanceof ConnectionClosedError && e.code === CLOSE_CODES.FORBIDDEN);
+});
+
+test("JarvisClient.request() rejects immediately on an error frame for its request", async () => {
+    const s = await open();
+    const started = Date.now();
+    await assert.rejects(
+        s.client.request({ type: "chat", id: "not-a-uuid", content: "hi" } as any, { timeoutMs: 10000 }),
+        (e: unknown) => e instanceof ServerError && e.frame.code === "VALIDATION_ERROR" && e.frame.requestId === "not-a-uuid",
+    );
+    assert.ok(Date.now() - started < 2000);
+    s.close();
 });
 
 test("lockout: repeated bad keys end in close code 4002", async () => {
