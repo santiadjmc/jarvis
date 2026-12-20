@@ -946,7 +946,6 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
                 firedAt,
                 status: "ok",
                 content,
-                delivered: this.ownerSockets(owner).length > 0,
             }, session, now());
             const endMsg: StreamEndMessage = {
                 type: "stream_end",
@@ -977,8 +976,7 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
                         firedAt,
                         status: "failed",
                         content: `I couldn't complete this after ${outcome.attempts} attempt${outcome.attempts === 1 ? "" : "s"}: ${reason}`,
-                        delivered: this.ownerSockets(owner).length > 0,
-                    }, session, now());
+                            }, session, now());
                     this.pushProactiveMessage(owner, entry);
                 } else if (outcome) {
                     Log.warn("Proactive task will retry", { taskId: task.id, attempts: outcome.attempts, retryAt: outcome.nextDueAt });
@@ -989,7 +987,7 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
             return { ok: false, error: reason };
         } finally {
             clearTimeout(timer);
-            conversationManager.delete(conversation.id);
+            conversationManager.discard(conversation.id);
             this.reWarmFastAfterDeep(model);
         }
     }

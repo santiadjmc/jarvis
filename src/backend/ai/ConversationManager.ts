@@ -173,6 +173,15 @@ class ConversationManager {
         return true;
     }
 
+    discard(conversationId: string): void {
+        this.delete(conversationId);
+        try {
+            repos().conversations.deleteConversation(conversationId);
+        } catch (err: any) {
+            Log.warn("Conversation discard failed", { error: err.message });
+        }
+    }
+
     removeSession(owner: string, sessionId: string): { removed: boolean; conversationIds: string[] } {
         const ids = new Set<string>();
         for (const id of this.sessionIndex.get(sessionId) ?? []) {

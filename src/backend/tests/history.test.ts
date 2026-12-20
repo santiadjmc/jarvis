@@ -159,7 +159,7 @@ test("migration v4 upgrades v3 data: tasks keep their rows with retry defaults a
     const db = new DatabaseSync(":memory:");
     runMigrations(db, MIGRATIONS.filter(m => m.version <= 3));
     db.prepare("INSERT INTO scheduled_tasks (id, instructions, due_at, recurring_every_ms, created_at, origin, origin_sources) VALUES ('t1', 'water', 5, 60000, 1, 'external', '[\"web\"]')").run();
-    assert.deepEqual(runMigrations(db), [4]);
+    assert.deepEqual(runMigrations(db, MIGRATIONS.filter(m => m.version <= 4)), [4]);
     const r = createRepositories(db);
     const task = r.tasks.get("t1")!;
     assert.equal(task.instructions, "water");
@@ -177,5 +177,26 @@ test("migration v4 upgrades v3 data: tasks keep their rows with retry defaults a
     assert.equal(r.proactive.markRead("k", [entry.id, "missing"], 9), 1);
     assert.equal(r.proactive.markRead("other", [entry.id], 9), 0);
     assert.equal(r.proactive.listUnread("k", 10).length, 0);
+    assert.deepEqual(runMigrations(db, MIGRATIONS.filter(m => m.version <= 4)), []);
+});
+
+test("migration v5 removes only orphaned scheduler run conversations", () => {
+    const db = new DatabaseSync(":memory:");
+    db.exec("PRAGMA foreign_keys = ON");
+    runMigrations(db, MIGRATIONS.filter(m => m.version <= 4));
+    const add = db.prepare("INSERT INTO conversations (id, session_id, client_id, created_at, updated_at, message_count) VALUES (?, ?, ?, 1, 1, 1)");
+    add.run("tmp1", "proactive-abc", "proactive-scheduler");
+    add.run("tmp2", "proactive-def", "proactive-scheduler");
+    add.run("keep-session", "jarvis-proactive", "key-1");
+    add.run("keep-lookalike", "proactive-mine", "key-1:dev");
+    add.run("keep-other", "s1", "proactive-scheduler");
+    for (const id of ["tmp1", "tmp2", "keep-session", "keep-lookalike", "keep-other"]) {
+        db.prepare("INSERT INTO messages (conversation_id, seq, role, content, created_at) VALUES (?, 1, 'user', 'x', 1)").run(id);
+    }
+    assert.deepEqual(runMigrations(db), [5]);
+    const ids = (db.prepare("SELECT id FROM conversations ORDER BY id").all() as any[]).map(r => r.id);
+    assert.deepEqual(ids, ["keep-lookalike", "keep-other", "keep-session"]);
+    const messages = (db.prepare("SELECT conversation_id FROM messages ORDER BY conversation_id").all() as any[]).map(r => r.conversation_id);
+    assert.deepEqual(messages, ["keep-lookalike", "keep-other", "keep-session"]);
     assert.deepEqual(runMigrations(db), []);
 });

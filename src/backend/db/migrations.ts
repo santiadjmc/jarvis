@@ -223,6 +223,15 @@ CREATE TABLE IF NOT EXISTS proactive_messages (
 CREATE INDEX IF NOT EXISTS idx_proactive_owner_unread ON proactive_messages(owner, read_at, fired_at);
 `,
     },
+    {
+        version: 5,
+        name: "remove orphaned scheduler run conversations",
+        sql: `
+DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE client_id = 'proactive-scheduler' AND session_id LIKE 'proactive-%');
+DELETE FROM compactions WHERE conversation_id IN (SELECT id FROM conversations WHERE client_id = 'proactive-scheduler' AND session_id LIKE 'proactive-%');
+DELETE FROM conversations WHERE client_id = 'proactive-scheduler' AND session_id LIKE 'proactive-%';
+`,
+    },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
