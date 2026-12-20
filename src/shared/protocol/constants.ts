@@ -39,6 +39,10 @@ export const ERROR_CODES = [
     "ATTACHMENT_NOT_FOUND",
     "RATE_LIMITED",
     "TOO_MANY_TURNS",
+    "STT_UNAVAILABLE",
+    "STT_FAILED",
+    "AUDIO_FORMAT_UNSUPPORTED",
+    "AUDIO_TOO_LONG",
 ] as const;
 
 export type ErrorCode = typeof ERROR_CODES[number];

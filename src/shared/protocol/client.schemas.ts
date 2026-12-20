@@ -4,6 +4,17 @@ export const SubagentStatusSchema = z.enum(["queued", "running", "succeeded", "f
 
 export const ModelRoleSchema = z.enum(["fast", "deep", "embedding", "subagent"]);
 
+export const SttEncodingSchema = z.enum(["pcm_s16le", "opus"]);
+
+export const TtsFormatSchema = z.enum(["pcm_s16le", "opus", "mp3"]);
+
+export const SpeechOptionsSchema = z.object({
+    voice: z.string().min(1).max(200).optional(),
+    engine: z.string().min(1).max(40).optional(),
+    format: TtsFormatSchema.optional(),
+    sampleRate: z.number().int().min(8000).max(48000).optional(),
+});
+
 export const MAX_CHAT_ATTACHMENTS = 8;
 
 export const AttachmentSchema = z.object({
@@ -25,15 +36,57 @@ export const ChatMessageSchema = z.object({
     attachments: z.array(AttachmentSchema).max(MAX_CHAT_ATTACHMENTS).optional(),
     stream: z.boolean().optional().default(true),
     voice: z.boolean().optional().default(false),
+    speak: z.boolean().optional(),
+    speech: SpeechOptionsSchema.optional(),
     timestamp: z.number(),
 }).refine(m => m.content.length > 0 || (m.attachments?.length ?? 0) > 0, { message: "content is required unless the message has attachments", path: ["content"] });
 
-export const VoiceMessageSchema = z.object({
-    type: z.literal("voice"),
+export const SttStartMessageSchema = z.object({
+    type: z.literal("stt_start"),
     id: z.string().uuid(),
-    sessionId: z.string().optional(),
-    model: z.string().optional(),
-    timestamp: z.number(),
+    requestId: z.string().uuid(),
+    sampleRate: z.number().int().min(8000).max(48000),
+    encoding: SttEncodingSchema,
+    language: z.string().min(2).max(16).optional(),
+    engine: z.string().min(1).max(40).optional(),
+    autoSend: z.boolean().optional(),
+    sessionId: z.string().min(1).max(200).optional(),
+    speak: z.boolean().optional(),
+    speech: SpeechOptionsSchema.optional(),
+});
+
+export const SttStopMessageSchema = z.object({
+    type: z.literal("stt_stop"),
+    id: z.string().uuid(),
+    requestId: z.string().uuid(),
+});
+
+export const SttCancelMessageSchema = z.object({
+    type: z.literal("stt_cancel"),
+    id: z.string().uuid(),
+    requestId: z.string().uuid(),
+});
+
+export const TtsRequestMessageSchema = z.object({
+    type: z.literal("tts_request"),
+    id: z.string().uuid(),
+    requestId: z.string().uuid(),
+    text: z.string().min(1).max(4000),
+    voice: z.string().min(1).max(200).optional(),
+    engine: z.string().min(1).max(40).optional(),
+    format: TtsFormatSchema,
+    sampleRate: z.number().int().min(8000).max(48000).optional(),
+});
+
+export const TtsCancelMessageSchema = z.object({
+    type: z.literal("tts_cancel"),
+    id: z.string().uuid(),
+    requestId: z.string().uuid(),
+});
+
+export const VoiceCapabilitiesMessageSchema = z.object({
+    type: z.literal("voice_capabilities"),
+    id: z.string().uuid(),
 });
 
 export const ToolResponseMessageSchema = z.object({
@@ -174,7 +227,12 @@ export const ProactiveAckMessageSchema = z.object({
 
 export const ClientMessageSchema = z.discriminatedUnion("type", [
     ChatMessageSchema,
-    VoiceMessageSchema,
+    SttStartMessageSchema,
+    SttStopMessageSchema,
+    SttCancelMessageSchema,
+    TtsRequestMessageSchema,
+    TtsCancelMessageSchema,
+    VoiceCapabilitiesMessageSchema,
     ToolResponseMessageSchema,
     DeviceHelloMessageSchema,
     ToolExecuteResultMessageSchema,

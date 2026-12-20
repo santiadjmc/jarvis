@@ -5,3 +5,5 @@ export * from "./types";
 export * from "./validate";
 export * from "./client";
 export * from "./bearer";
+export * from "./audio";
+export * from "./voice";

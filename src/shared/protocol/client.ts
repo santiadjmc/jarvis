@@ -1,6 +1,7 @@
 import { encodeBearerSubprotocol } from "./bearer";
 import { CLOSE_CODES, WS_PATH, WS_SUBPROTOCOL } from "./constants";
 import { validateServerMessage } from "./validate";
+import { decodeAudioFrame, encodeAudioFrame, type AudioFrame } from "./audio";
 import type {
     ClientMessage,
     ConfigResponseMessage,
@@ -21,12 +22,14 @@ import type {
     ServerMessageType,
     StreamEndMessage,
     SubagentListResponseMessage,
+    VoiceCapabilitiesResponseMessage,
     VoiceResponseMessage,
 } from "./types";
 
 export interface SocketLike {
     readyState: number;
-    send(data: string): void;
+    binaryType?: string;
+    send(data: string | Uint8Array): void;
     close(code?: number, reason?: string): void;
     addEventListener(type: "open" | "message" | "close" | "error", listener: (event: any) => void): void;
 }
@@ -86,6 +89,7 @@ interface LifecycleEvents {
     reconnecting: ReconnectInfo;
     invalid: InvalidMessageInfo;
     message: ServerMessage;
+    audio: AudioFrame;
 }
 
 export type ClientState = "idle" | "connecting" | "open" | "reconnecting" | "closed";
@@ -103,6 +107,7 @@ interface ResponseMap {
     ping: PongMessage;
     config: ConfigResponseMessage;
     speak: VoiceResponseMessage;
+    voice_capabilities: VoiceCapabilitiesResponseMessage;
     subagent_list: SubagentListResponseMessage;
     models_providers: ModelsProvidersResponseMessage;
     models_list: ModelsListResponseMessage;
@@ -123,6 +128,7 @@ const RESPONSE_TYPES: Record<RequestType, ServerMessageType> = {
     ping: "pong",
     config: "config_response",
     speak: "voice",
+    voice_capabilities: "voice_capabilities_response",
     subagent_list: "subagent_list_response",
     models_providers: "models_providers_response",
     models_list: "models_list_response",
@@ -135,7 +141,7 @@ const RESPONSE_TYPES: Record<RequestType, ServerMessageType> = {
     session_delete: "session_delete_result",
 };
 
-const TIMESTAMPED = new Set<string>(["chat", "voice", "ping"]);
+const TIMESTAMPED = new Set<string>(["chat", "ping"]);
 const FATAL_CLOSE_CODES = new Set<number>([CLOSE_CODES.MISSING_KEY, CLOSE_CODES.FORBIDDEN]);
 const OPEN_STATE = 1;
 
@@ -314,6 +320,14 @@ export class JarvisClient {
         return message;
     }
 
+    sendAudio(requestId: string, seq: number, payload: Uint8Array): void {
+        const socket = this.socket;
+        if (!socket || socket.readyState !== OPEN_STATE || this.currentState !== "open") {
+            throw new Error("WebSocket is not open");
+        }
+        socket.send(encodeAudioFrame({ requestId, seq, payload }));
+    }
+
     request<T extends RequestType>(input: RequestInput<T>, options: RequestOptions<T> = {}): Promise<ResponseMap[T]> {
         const message = this.finalize(input as ClientMessageInput);
         const type = message.type as T;
@@ -434,13 +448,17 @@ export class JarvisClient {
             throw error;
         }
         this.socket = socket;
+        if ("binaryType" in socket) socket.binaryType = "arraybuffer";
 
         return new Promise<ConnectedMessage>((resolve, reject) => {
             let settled = false;
 
             socket.addEventListener("message", (event) => {
                 if (socket !== this.socket) return;
-                if (typeof event.data !== "string") return;
+                if (typeof event.data !== "string") {
+                    this.handleBinary(event.data);
+                    return;
+                }
                 const frame = this.parse(event.data);
                 if (!frame) return;
                 if (frame.type === "connected" && !settled) {
@@ -474,6 +492,19 @@ export class JarvisClient {
                 this.handleClose(code, reason);
             });
         });
+    }
+
+    private handleBinary(data: unknown): void {
+        let bytes: Uint8Array | null = null;
+        if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
+        else if (ArrayBuffer.isView(data)) bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        if (!bytes) return;
+        const decoded = decodeAudioFrame(bytes);
+        if (!decoded.ok) {
+            this.emit("invalid", { raw: "<binary>", error: decoded.error } satisfies InvalidMessageInfo);
+            return;
+        }
+        this.emit("audio", decoded.frame);
     }
 
     private parse(raw: string): ServerMessage | null {
