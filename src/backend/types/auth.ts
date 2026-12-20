@@ -1,15 +1,10 @@
 export interface ApiKey {
     id: string;
-    key?: string;
     keyHash: string;
     name: string;
-    clientId?: string;
     role: ClientRole;
     permissions: Permission[];
     createdAt: number;
-    lastUsedAt?: number;
-    expiresAt?: number;
-    revoked: boolean;
 }
 
 export type ClientRole = "user" | "admin" | "service";
@@ -28,7 +23,6 @@ export type Permission =
 
 export interface AuthResult {
     success: boolean;
-    clientId?: string;
     apiKeyId?: string;
     role?: ClientRole;
     permissions?: Permission[];

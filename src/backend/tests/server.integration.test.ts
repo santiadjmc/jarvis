@@ -27,6 +27,7 @@ import modelManager from "../ai/ModelManager";
 import { ProviderRegistry } from "../ai/providers/registry";
 import { loadConfig } from "../config/jarvisConfig";
 import authService from "../auth/AuthService";
+import { testKey } from "./authHelpers";
 import connectionManager from "../server/ws/ConnectionManager";
 import conversationManager from "../ai/ConversationManager";
 import aiOrchestrator from "../ai";
@@ -434,7 +435,7 @@ test("device_hello registers capabilities and tool_execute_result completes a de
 });
 
 test("device_hello with a device id owned by another key is refused with DEVICE_ID_CONFLICT", async () => {
-    const other = authService.generateKey("itest-other", "user", ["chat:send"]);
+    const other = testKey("itest-other", "user", ["chat:send"]);
     const deviceId = `dev-${crypto.randomUUID()}`;
     const a = await open();
     a.client.send({ type: "device_hello", deviceId, capabilities: [] });
@@ -526,7 +527,7 @@ test("config: set autoApprove is broadcast to every connected client", async () 
 });
 
 test("config: a key without config permissions gets PERMISSION_DENIED", async () => {
-    const limited = authService.generateKey("itest-limited", "user", ["chat:send"]);
+    const limited = testKey("itest-limited", "user", ["chat:send"]);
     const s = await open(limited.key!);
     await assert.rejects(s.client.request({ type: "config", action: "get", key: "model" }), (e: unknown) => e instanceof ServerError && e.code === "PERMISSION_DENIED");
     await assert.rejects(s.client.request({ type: "config", action: "set", key: "model", value: "x" }), (e: unknown) => e instanceof ServerError && e.code === "PERMISSION_DENIED");
@@ -582,7 +583,7 @@ test("models: providers, list, roles, select and set_role round-trip", async () 
 });
 
 test("models: a key without models permissions gets PERMISSION_DENIED and cannot edit roles", async () => {
-    const limited = authService.generateKey("itest-models", "user", ["chat:send"]);
+    const limited = testKey("itest-models", "user", ["chat:send"]);
     const s = await open(limited.key!);
     const roles = await s.client.request({ type: "models_roles" });
     assert.equal(roles.canEdit, false);
