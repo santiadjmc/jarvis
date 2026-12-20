@@ -3,6 +3,7 @@ import { promisify } from "util";
 import { Socket, isIP } from "net";
 import { lookup } from "dns/promises";
 import { resolvePublicAddress } from "../../utils/netguard";
+import { parsePing, pingArgs } from "../../utils/platform";
 import type { ToolContext, ToolResult, ToolSpec } from "../types";
 
 const execFileAsync = promisify(execFile);
@@ -51,19 +52,11 @@ const pingHost: ToolSpec = {
             return { success: false, data: null, error: err.message };
         }
         try {
-            const { stdout } = await execFileAsync("ping", ["-c", String(count), "-W", "3", address], { timeout: 12000 });
-            const loss = stdout.match(/([\d.]+)% packet loss/);
-            const timing = stdout.match(/= ([\d.]+)\/([\d.]+)\/([\d.]+)\/([\d.]+) ms/);
+            const { stdout } = await execFileAsync("ping", pingArgs(count, address), { timeout: 12000, windowsHide: true });
+            const stats = parsePing(stdout);
             return {
                 success: true,
-                data: {
-                    host,
-                    reachable: !loss || Number(loss[1]) < 100,
-                    packetLossPercent: loss ? Number(loss[1]) : null,
-                    rttMinMs: timing ? Number(timing[1]) : null,
-                    rttAvgMs: timing ? Number(timing[2]) : null,
-                    rttMaxMs: timing ? Number(timing[3]) : null,
-                },
+                data: { host, reachable: stats.packetLossPercent === null || stats.packetLossPercent < 100, ...stats },
             };
         } catch (err: any) {
             return { success: false, data: { host, reachable: false, packetLossPercent: 100, rttMinMs: null, rttAvgMs: null, rttMaxMs: null }, error: err.message };
