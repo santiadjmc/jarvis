@@ -32,6 +32,9 @@ import conversationManager from "../ai/ConversationManager";
 import aiOrchestrator from "../ai";
 import { closeDb } from "../db/connection";
 import { repos } from "../db/repositories";
+import { ProactiveScheduler } from "../agent/Scheduler/scheduler";
+import { listDueTasks } from "../agent/Scheduler/taskStore";
+import scheduleTools from "../tools/implementations/schedule";
 import { execFileSync } from "node:child_process";
 
 const toolFile = join(dataDir, "approved.txt");
@@ -44,6 +47,8 @@ interface Harness {
 
 let harness: Harness;
 let slowAborted = 0;
+let hangAborted = 0;
+const proactiveCalls: string[] = [];
 const chatRequests: Array<Array<{ role: string; content?: string }>> = [];
 
 function sse(events: unknown[]): Response {
@@ -88,6 +93,22 @@ function slowStream(signal: AbortSignal | undefined): Response {
     return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
 }
 
+function breakingStream(): Response {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "Partial " } }] })}\n\n`));
+            setTimeout(() => controller.error(new Error("socket reset")), 20);
+        },
+    });
+    return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+}
+
+function hangingStream(signal: AbortSignal | undefined): Response {
+    signal?.addEventListener("abort", () => { hangAborted++; }, { once: true });
+    return new Response(new ReadableStream<Uint8Array>({ start() {} }), { status: 200, headers: { "Content-Type": "text/event-stream" } });
+}
+
 function pacedStream(tag: string, signal: AbortSignal | undefined): Response {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
@@ -122,6 +143,13 @@ const fakeFetch = async (url: string, init: { method: string; body?: string; sig
             return new Response(JSON.stringify({ choices: [{ message: { content: user.includes("plain") ? "Plain reply" : "ok" } }] }), { status: 200 });
         }
         chatRequests.push(messages);
+        if (user.includes("proactive-")) {
+            proactiveCalls.push(user);
+            if (user.includes("proactive-boom")) return breakingStream();
+            if (user.includes("proactive-fail")) return new Response("upstream down", { status: 500 });
+            if (user.includes("proactive-hang")) return hangingStream(init.signal);
+            return sse(textChunks(["Reminder: ", "drink water"]));
+        }
         const paced = /paced (\w+)/.exec(user);
         if (paced) return pacedStream(paced[1], init.signal);
         if (user.includes("slow")) return slowStream(init.signal);
@@ -260,7 +288,7 @@ test("handshake: a valid key receives a schema-valid connected message", async (
     assert.equal(s.connected.type, "connected");
     assert.match(s.connected.clientId, /^[0-9a-f-]{36}$/);
     assert.equal(s.connected.deviceId, null);
-    assert.deepEqual(s.connected.features, ["history", "models", "subagents"]);
+    assert.deepEqual(s.connected.features, ["history", "models", "subagents", "proactive"]);
     assert.ok(Math.abs(s.connected.serverTime - Date.now()) < 60000);
     assert.equal(s.client.state, "open");
     s.close();
@@ -1118,6 +1146,229 @@ test("session_delete fails queued and running turns with CONVERSATION_NOT_FOUND 
     assert.equal(fresh.fullResponse, "fresh-0 fresh-1 fresh-2 fresh-3 fresh-4 ");
     owner.close();
     other.close();
+});
+
+const ownerId = () => authService.defaultOwnerId();
+
+function resetProactive(): void {
+    repos().tasks.deleteAll();
+    repos().db.exec("DELETE FROM proactive_messages");
+    proactiveCalls.length = 0;
+}
+
+function schedulerAt(clock: { now: number }, timeoutMs = 5000, concurrency = 2): ProactiveScheduler {
+    return new ProactiveScheduler({
+        listDue: now => listDueTasks(now),
+        run: task => aiOrchestrator.runProactiveTask(task, { timeoutMs, now: () => clock.now }),
+        now: () => clock.now,
+        concurrency: () => concurrency,
+    });
+}
+
+async function noSockets(): Promise<void> {
+    const deadline = Date.now() + 3000;
+    while (connectionManager.getCount() > 0 && Date.now() < deadline) await new Promise(r => setTimeout(r, 20));
+    assert.equal(connectionManager.getCount(), 0);
+}
+
+function addDueTask(instructions: string, extra: Record<string, unknown> = {}) {
+    return repos().tasks.insert({ instructions, dueAt: 0, recurringEveryMs: null, owner: ownerId(), ...extra });
+}
+
+test("proactive: a task that fires with nobody connected is stored and replayed once, then acknowledged", async () => {
+    resetProactive();
+    await noSockets();
+    const clock = { now: 1_000_000 };
+    const task = addDueTask("proactive-ok water reminder");
+    await schedulerAt(clock).tick();
+
+    assert.equal(repos().tasks.get(task.id), null);
+    const unread = repos().proactive.listUnread(ownerId(), 10);
+    assert.equal(unread.length, 1);
+    assert.equal(unread[0].status, "ok");
+    assert.equal(unread[0].content, "Reminder: drink water");
+    assert.equal(unread[0].taskId, task.id);
+    assert.equal(unread[0].firedAt, clock.now);
+    const sessions = repos().conversations.listSessions(ownerId(), { limit: 50 }).sessions;
+    const jarvis = sessions.find(x => x.sessionId === "jarvis-proactive");
+    assert.ok(jarvis);
+    assert.equal(jarvis.title, "Jarvis");
+    assert.equal(jarvis.messageCount, 1);
+
+    const s = await open();
+    s.client.send({ type: "device_hello", deviceId: `dev-${crypto.randomUUID()}`, capabilities: [] });
+    const pending = await s.waitFor("proactive_pending");
+    assert.equal(pending.messages.length, 1);
+    assert.equal(pending.messages[0].id, unread[0].id);
+    assert.equal(pending.messages[0].title, "proactive-ok water reminder");
+    assert.equal(pending.messages[0].status, "ok");
+    assert.equal(pending.messages[0].content, "Reminder: drink water");
+    s.client.send({ type: "proactive_ack", ids: [pending.messages[0].id] });
+    await s.client.request({ type: "ping" });
+    assert.equal(repos().proactive.listUnread(ownerId(), 10).length, 0);
+    s.close();
+
+    const again = await open();
+    again.client.send({ type: "device_hello", deviceId: `dev-${crypto.randomUUID()}`, capabilities: [] });
+    await again.client.request({ type: "ping" });
+    assert.equal(again.frames.filter(f => f.type === "proactive_pending").length, 0);
+    again.close();
+});
+
+test("proactive: a connected client gets the stream, a final message and a session update, and nothing is replayed later", async () => {
+    resetProactive();
+    await noSockets();
+    const s = await open();
+    addDueTask("proactive-ok stretch reminder");
+    await schedulerAt({ now: 2_000_000 }).tick();
+    const end = await s.waitFor("stream_end", m => m.proactive === true);
+    assert.equal(end.fullResponse, "Reminder: drink water");
+    const tokens = s.frames.filter(f => f.type === "token" && f.requestId === end.requestId);
+    assert.ok(tokens.length >= 1);
+    const final = await s.waitFor("proactive_message");
+    assert.equal(final.requestId, end.requestId);
+    assert.equal(final.message.status, "ok");
+    assert.equal(final.message.content, "Reminder: drink water");
+    const updated = await s.waitFor("session_updated", m => m.sessionId === "jarvis-proactive");
+    assert.equal(updated.title, "Jarvis");
+    assert.ok(updated.messageCount >= 1);
+    assert.equal(repos().proactive.listUnread(ownerId(), 10).length, 0);
+    s.close();
+});
+
+test("proactive: a stream that breaks midway ends with PROACTIVE_FAILED under the same request id", async () => {
+    resetProactive();
+    await noSockets();
+    const s = await open();
+    const task = addDueTask("proactive-boom broken stream");
+    const clock = { now: 3_000_000 };
+    await schedulerAt(clock).tick();
+    const err = await s.waitFor("error", m => m.code === "PROACTIVE_FAILED");
+    assert.match(err.message, /socket reset|terminated|aborted/i);
+    const tokens = s.frames.filter(f => f.type === "token" && f.requestId === err.requestId);
+    assert.deepEqual(tokens.map(t => t.type === "token" ? t.content : ""), ["Partial "]);
+    assert.equal(s.frames.filter(f => f.type === "stream_end" && f.requestId === err.requestId).length, 0);
+    const after = repos().tasks.get(task.id)!;
+    assert.equal(after.attempts, 1);
+    assert.equal(after.status, "pending");
+    assert.equal(after.dueAt, clock.now + 60000);
+    assert.ok(after.lastError);
+    assert.equal(repos().proactive.listUnread(ownerId(), 10).length, 0);
+    s.close();
+});
+
+test("proactive: a failing one-shot task is kept, retried with backoff and marked failed with a visible entry", async () => {
+    resetProactive();
+    await noSockets();
+    const clock = { now: 4_000_000 };
+    const scheduler = schedulerAt(clock);
+    const task = addDueTask("proactive-fail flaky reminder");
+
+    await scheduler.tick();
+    assert.equal(proactiveCalls.length, 1);
+    let current = repos().tasks.get(task.id)!;
+    assert.equal(current.attempts, 1);
+    assert.equal(current.dueAt, clock.now + 60000);
+    assert.match(current.lastError ?? "", /500/);
+
+    await scheduler.tick();
+    assert.equal(proactiveCalls.length, 1);
+
+    clock.now += 60000;
+    await scheduler.tick();
+    assert.equal(proactiveCalls.length, 2);
+    current = repos().tasks.get(task.id)!;
+    assert.equal(current.attempts, 2);
+    assert.equal(current.dueAt, clock.now + 300000);
+    assert.equal(repos().proactive.listUnread(ownerId(), 10).length, 0);
+
+    clock.now += 300000;
+    await scheduler.tick();
+    assert.equal(proactiveCalls.length, 3);
+    current = repos().tasks.get(task.id)!;
+    assert.equal(current.status, "failed");
+    assert.equal(current.attempts, 3);
+
+    clock.now += 24 * 3600000;
+    await scheduler.tick();
+    assert.equal(proactiveCalls.length, 3);
+
+    const unread = repos().proactive.listUnread(ownerId(), 10);
+    assert.equal(unread.length, 1);
+    assert.equal(unread[0].status, "failed");
+    assert.match(unread[0].content, /3 attempts/);
+    assert.equal(unread[0].taskId, task.id);
+
+    const listed = await scheduleTools.find(t => t.name === "list_scheduled_tasks")!.execute({}, { clientId: "t", requestId: "r" });
+    const row = (listed.data as any[]).find(x => x.id === task.id);
+    assert.equal(row.status, "failed");
+    assert.equal(row.attempts, 3);
+    assert.match(row.lastError, /500/);
+    assert.equal(row.nextRunAt, null);
+    assert.ok(row.lastRunAt);
+
+    const s = await open();
+    s.client.send({ type: "device_hello", deviceId: `dev-${crypto.randomUUID()}`, capabilities: [] });
+    const pending = await s.waitFor("proactive_pending");
+    assert.equal(pending.messages[0].status, "failed");
+    s.close();
+});
+
+test("proactive: a hung provider times out, its task is retried later and other tasks still run", async () => {
+    resetProactive();
+    await noSockets();
+    const clock = { now: 5_000_000 };
+    const hung = addDueTask("proactive-hang stuck provider");
+    const fine = addDueTask("proactive-ok independent reminder");
+    const scheduler = schedulerAt(clock, 250);
+    const started = Date.now();
+    await scheduler.tick();
+    assert.ok(Date.now() - started < 4000);
+    assert.deepEqual(scheduler.running(), []);
+    assert.equal(repos().tasks.get(fine.id), null);
+    const stuck = repos().tasks.get(hung.id)!;
+    assert.equal(stuck.attempts, 1);
+    assert.match(stuck.lastError ?? "", /Timed out after 250ms/);
+    assert.equal(repos().proactive.listUnread(ownerId(), 10).filter(m => m.status === "ok").length, 1);
+    const deadline = Date.now() + 2000;
+    while (hangAborted === 0 && Date.now() < deadline) await new Promise(r => setTimeout(r, 20));
+    assert.ok(hangAborted >= 1);
+});
+
+test("proactive: a hung task does not block the scheduler even with a single slot", async () => {
+    resetProactive();
+    await noSockets();
+    const clock = { now: 6_000_000 };
+    const hung = addDueTask("proactive-hang first in line");
+    const fine = addDueTask("proactive-ok second in line", { dueAt: 1 });
+    const scheduler = schedulerAt(clock, 200, 1);
+    await scheduler.tick();
+    assert.equal(repos().tasks.get(hung.id)!.attempts, 1);
+    assert.ok(repos().tasks.get(fine.id));
+    await scheduler.tick();
+    assert.equal(repos().tasks.get(fine.id), null);
+    assert.deepEqual(scheduler.running(), []);
+});
+
+test("proactive: success marks the task ran exactly once", async () => {
+    resetProactive();
+    await noSockets();
+    const clock = { now: 7_000_000 };
+    const scheduler = schedulerAt(clock);
+    const recurring = addDueTask("proactive-ok daily water", { recurringEveryMs: 3600000 });
+    await scheduler.tick();
+    await scheduler.tick();
+    assert.equal(proactiveCalls.length, 1);
+    const after = repos().tasks.get(recurring.id)!;
+    assert.equal(after.lastRunAt, clock.now);
+    assert.equal(after.dueAt, clock.now + 3600000);
+    assert.equal(after.attempts, 0);
+    assert.equal(after.lastError, null);
+    assert.equal(repos().proactive.listUnread(ownerId(), 10).length, 1);
+
+    clock.now += 3600000;
+    await scheduler.tick();
+    assert.equal(proactiveCalls.length, 2);
 });
 
 test("lockout: repeated bad keys end in close code 4002", async () => {
