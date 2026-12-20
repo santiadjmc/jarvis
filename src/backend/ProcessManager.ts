@@ -4,7 +4,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { emitKeypressEvents } from "readline";
 import figlet from "figlet";
-import { dataDir, logDir } from "./config/jarvisConfig";
+import { logDir, runDir } from "./config/jarvisConfig";
 import type { ProcessManagerOptions } from "./types/processManager";
 
 const color = (code: number) => (s: string) => `\u001b[${code}m${s}\u001b[0m`;
@@ -20,7 +20,7 @@ const RESTART_WINDOW_MS = 3600000;
 const OUTPUT_BUFFER_LIMIT = 64 * 1024;
 const MAX_LOG_BYTES = 5 * 1024 * 1024;
 export function stateDir(env: NodeJS.ProcessEnv = process.env): string {
-    return path.join(dataDir(env), "run");
+    return runDir(env);
 }
 
 export function statePaths(env: NodeJS.ProcessEnv = process.env): { dir: string; pid: string; status: string; failure: string } {

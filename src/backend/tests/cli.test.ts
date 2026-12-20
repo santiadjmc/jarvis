@@ -482,3 +482,50 @@ test("setup wizard (scripted): server, key, provider, models, roles, features", 
         assert.equal(cfg.defaultProvider, "lm");
     });
 });
+
+test("every setting the server reads is in the catalog, so `jarvis config` and doctor know it", () => {
+    const { readdirSync, statSync } = require("node:fs") as typeof import("node:fs");
+    const files: string[] = [];
+    const walk = (dir: string) => {
+        for (const name of readdirSync(dir)) {
+            const path = join(dir, name);
+            if (name === "tests" || name === "logs") continue;
+            if (statSync(path).isDirectory()) walk(path); else if (name.endsWith(".ts")) files.push(path);
+        }
+    };
+    walk(join(__dirname, ".."));
+    const found = new Set<string>();
+    for (const f of files) {
+        for (const m of readFileSync(f, "utf-8").matchAll(/["'`]((?:JARVIS|TTS|PM|AI|GOOGLE|SMTP|OLLAMA|REDIS)_[A-Z0-9_]+)["'`]/g)) found.add(m[1]);
+        for (const m of readFileSync(f, "utf-8").matchAll(/env\.((?:JARVIS|TTS|PM|AI|GOOGLE|SMTP|OLLAMA|REDIS)_[A-Z0-9_]+)/g)) found.add(m[1]);
+    }
+    const internal = new Set(["AI_ERROR", "TTS_UNAVAILABLE"]);
+    const missing = [...found].filter(k => !specFor(k) && !internal.has(k) && !k.endsWith("_"));
+    assert.deepEqual(missing, [], `add these to src/cli/envCatalog.ts: ${missing.join(", ")}`);
+});
+
+test("status reports a reachable server, an unreachable one and the supervisor state", async () => {
+    await sandbox(async s => {
+        let asked = "";
+        const up: FetchLike = async url => { asked = url; return { ok: true, status: 200, statusText: "OK", body: null, json: async () => ({ status: "ok", uptime: 42.4, connections: 2 }), text: async () => "" }; };
+        const ok = await s.run(["status", "--json"], { base: { fetchImpl: up } });
+        assert.equal(ok.code, 0);
+        assert.equal(asked, "http://127.0.0.1:3000/health");
+        assert.deepEqual({ running: JSON.parse(ok.out).running, up: JSON.parse(ok.out).uptimeSeconds, c: JSON.parse(ok.out).connections }, { running: true, up: 42, c: 2 });
+
+        writeFileSync(s.env, "PORT=4100\nHOST=192.168.1.5\n");
+        await s.run(["status"], { base: { fetchImpl: up } });
+        assert.equal(asked, "http://192.168.1.5:4100/health");
+
+        const down = await s.run(["status"], { base: { fetchImpl: failingFetch } });
+        assert.equal(down.code, 1);
+        assert.match(down.out, /not reachable/);
+        assert.match(down.out, /Process manager: not running/);
+
+        mkdirSync(join(s.dir, "data", "run"), { recursive: true });
+        writeFileSync(join(s.dir, "data", "run", "pm.status.json"), JSON.stringify({ pid: process.pid, state: "running", restartCount: 3 }));
+        const sup = JSON.parse((await s.run(["status", "--json"], { base: { fetchImpl: failingFetch } })).out).supervisor;
+        assert.deepEqual(sup, { pid: process.pid, state: "running", alive: true, restartCount: 3 });
+        assert.match((await s.run(["--help"])).out, /status /);
+    });
+});

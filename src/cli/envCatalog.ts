@@ -46,6 +46,9 @@ export const ENV_SPECS: EnvSpec[] = [
     { key: "AI_MODEL", group: G.ai, type: "string", description: "Fast model", default: "llama3.2" },
     { key: "AI_DEEP_MODEL", group: G.ai, type: "string", description: "Deep/reasoning model", default: "llama3.2" },
     { key: "AI_TIMEOUT", group: G.ai, type: "int", min: 1000, description: "Request timeout in ms", default: "120000" },
+    { key: "OLLAMA_DEFAULT_MODEL", group: G.ai, type: "string", description: "Legacy alias of AI_MODEL", optional: true },
+    { key: "OLLAMA_DEEP_MODEL", group: G.ai, type: "string", description: "Legacy alias of AI_DEEP_MODEL", optional: true },
+    i("OLLAMA_TIMEOUT", G.ai, "Legacy alias of AI_TIMEOUT (ms)", undefined, 1, undefined, true),
     { key: "OLLAMA_BASE_URL", group: G.ai, type: "url", description: "Ollama native API root (embeddings)", default: "http://127.0.0.1:11434" },
     { key: "OLLAMA_EMBEDDING_MODEL", group: G.ai, type: "string", description: "Embedding model", default: "nomic-embed-text" },
     // Routing / agent
@@ -96,6 +99,10 @@ export const ENV_SPECS: EnvSpec[] = [
     b("JARVIS_MEMORY_AUTOLOAD", G.ctx, "Auto-recall memories at the start of each run", "1"),
     i("JARVIS_MEMORY_TOP_K", G.ctx, "Memories recalled per run", "3", 0),
     { key: "JARVIS_MEMORY_MIN_SCORE", group: G.ctx, type: "float", min: 0, max: 1, description: "Minimum recall score", default: "0.4" },
+    i("JARVIS_MEMORY_MAX", G.ctx, "Maximum stored memories; the oldest, least important unpinned ones are evicted", "2000", 1),
+    { key: "JARVIS_MEMORY_DEDUPE_SIM", group: G.ctx, type: "float", min: 0.01, max: 1, description: "Embedding similarity at which a new memory is merged into an existing one", default: "0.93" },
+    b("JARVIS_HISTORY_PERSIST", G.ctx, "Save chat history to the database (0 stops saving)", "1"),
+    b("JARVIS_JSON_MIGRATION", G.ctx, "Import legacy JSON stores once on first start (0 skips it)", "1"),
     i("JARVIS_REEMBED_BATCH", G.ctx, "Memories re-embedded per batch when the embedding model changes", "16", 1, 256),
     i("JARVIS_REEMBED_DELAY_MS", G.ctx, "Pause between re-embed batches (ms)", "500", 0),
     { key: "JARVIS_LOG_DIR", group: G.paths, type: "path", description: "Log directory (blank = <data dir>/logs)", optional: true },
@@ -137,6 +144,7 @@ export const ENV_SPECS: EnvSpec[] = [
     // Paths
     { key: "JARVIS_DATA_DIR", group: G.paths, type: "path", description: "Data directory (default ~/.local/share/jarvis)", optional: true },
     { key: "JARVIS_DB_PATH", group: G.paths, type: "path", description: "SQLite file (default <data dir>/jarvis.db)", optional: true },
+    { key: "JARVIS_ENV_PATH", group: G.paths, type: "path", description: "Location of the .env file the CLI reads and writes", optional: true },
     { key: "JARVIS_CONFIG_PATH", group: G.paths, type: "path", description: "jarvis.config.json location", optional: true },
 ];
 

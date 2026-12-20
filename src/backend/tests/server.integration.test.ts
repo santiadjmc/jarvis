@@ -28,6 +28,7 @@ import { ProviderRegistry } from "../ai/providers/registry";
 import { loadConfig } from "../config/jarvisConfig";
 import authService from "../auth/AuthService";
 import { testKey } from "./authHelpers";
+import ttsService from "../voice/TtsService";
 import connectionManager from "../server/ws/ConnectionManager";
 import conversationManager from "../ai/ConversationManager";
 import aiOrchestrator from "../ai";
@@ -492,7 +493,7 @@ test("speak: a key without voice:receive is refused with PERMISSION_DENIED for t
 });
 
 test("speak: a synthesis failure is reported to the client instead of leaving it waiting", async () => {
-    const tts = (await import("../voice/TtsService")).default;
+    const tts = ttsService;
     const original = tts.synthesize;
     (tts as any).synthesize = async () => { throw new Error("piper crashed"); };
     try {

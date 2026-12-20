@@ -15,6 +15,10 @@ export function dataDir(env: EnvLike = process.env): string {
     return env.JARVIS_DATA_DIR || join(homedir(), ".local", "share", "jarvis");
 }
 
+export function runDir(env: EnvLike = process.env): string {
+    return join(dataDir(env), "run");
+}
+
 export function logDir(env: EnvLike = process.env): string {
     return env.JARVIS_LOG_DIR?.trim() || join(dataDir(env), "logs");
 }
