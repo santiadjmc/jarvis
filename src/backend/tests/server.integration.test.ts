@@ -50,6 +50,7 @@ let slowAborted = 0;
 let hangAborted = 0;
 const proactiveCalls: string[] = [];
 const chatRequests: Array<Array<{ role: string; content?: string }>> = [];
+const requestLog: Array<{ model: string; stream: boolean; tools: boolean; classifier: boolean }> = [];
 
 function sse(events: unknown[]): Response {
     const body = events.map(e => `data: ${typeof e === "string" ? e : JSON.stringify(e)}\n\n`).join("");
@@ -132,17 +133,24 @@ function lastOf(messages: Array<{ role: string; content?: string }>, role: strin
 
 const fakeFetch = async (url: string, init: { method: string; body?: string; signal?: AbortSignal }): Promise<any> => {
     if (url.endsWith("/models")) {
-        return new Response(JSON.stringify({ data: [{ id: "fake-fast" }, { id: "fake-deep" }, { id: "fake-extra" }] }), { status: 200 });
+        return new Response(JSON.stringify({ data: [{ id: "fake-fast" }, { id: "fake-deep" }, { id: "fake-extra" }, { id: "fake-notools" }] }), { status: 200 });
     }
     if (url.endsWith("/chat/completions")) {
         const body = JSON.parse(init.body ?? "{}");
         const messages = body.messages as Array<{ role: string; content?: string }>;
         const user = lastOf(messages, "user");
         const afterTool = messages[messages.length - 1]?.role === "tool";
+        const classifier = lastOf(messages, "system").includes("routing classifier");
+        requestLog.push({ model: body.model, stream: !!body.stream, tools: Array.isArray(body.tools) && body.tools.length > 0, classifier });
         if (!body.stream) {
-            return new Response(JSON.stringify({ choices: [{ message: { content: user.includes("plain") ? "Plain reply" : "ok" } }] }), { status: 200 });
+            const verdict = user.includes("deepthink") ? "YES" : "NO";
+            return new Response(JSON.stringify({ choices: [{ message: { content: classifier ? verdict : "ok" } }] }), { status: 200 });
         }
         chatRequests.push(messages);
+        if (user.includes("plain")) return sse(textChunks(["Plain reply"]));
+        if (user.includes("clock")) {
+            return afterTool ? sse(textChunks(["Clock read."])) : sse(toolChunks("get_time", {}));
+        }
         if (user.includes("proactive-")) {
             proactiveCalls.push(user);
             if (user.includes("proactive-boom")) return breakingStream();
@@ -1414,6 +1422,226 @@ test("proactive: success marks the task ran exactly once", async () => {
     clock.now += 3600000;
     await scheduler.tick();
     assert.equal(proactiveCalls.length, 2);
+});
+
+function lastModel(): string {
+    return requestLog.filter(r => !r.classifier)[requestLog.filter(r => !r.classifier).length - 1].model;
+}
+
+function classifierCalls(): number {
+    return requestLog.filter(r => r.classifier).length;
+}
+
+function withRouting<T>(mode: string, fn: () => Promise<T>): Promise<T> {
+    const previous = process.env.JARVIS_ROUTING;
+    process.env.JARVIS_ROUTING = mode;
+    return fn().finally(() => { process.env.JARVIS_ROUTING = previous; });
+}
+
+function statusFor(s: Session, requestId: string) {
+    return s.frames.find((f): f is Extract<ServerMessage, { type: "status" }> => f.type === "status" && f.requestId === requestId && !!f.tier);
+}
+
+test("model_select: a session override persists across a restart, loses to a per-message model and can be cleared", async () => {
+    const sessionId = `sess-model-${crypto.randomUUID()}`;
+    const s = await open();
+    const select = await s.client.request({ type: "model_select", sessionId, model: "fake/fake-extra" });
+    assert.equal(select.ok, true);
+    assert.equal(select.model, "fake/fake-extra");
+    const first = await s.client.request({ type: "chat", content: "first note", sessionId });
+    assert.equal(first.model, "fake-extra");
+    assert.equal(lastModel(), "fake-extra");
+    s.close();
+
+    await restartServer();
+    const again = await open();
+    const list = await again.client.request({ type: "sessions_list", query: sessionId });
+    assert.equal(list.sessions.find(x => x.sessionId === sessionId)?.model, "fake/fake-extra");
+    const history = await again.client.request({ type: "history_get", sessionId });
+    assert.equal(history.model, "fake/fake-extra");
+
+    const second = await again.client.request({ type: "chat", content: "second note", sessionId });
+    assert.equal(second.model, "fake-extra");
+
+    const explicit = await again.client.request({ type: "chat", content: "third note", sessionId, model: "fake/fake-deep" });
+    assert.equal(explicit.model, "fake-deep");
+    assert.equal(lastModel(), "fake-deep");
+    const stillSession = await again.client.request({ type: "chat", content: "fourth note", sessionId });
+    assert.equal(stillSession.model, "fake-extra");
+
+    const cleared = await again.client.request({ type: "model_select", sessionId, model: null });
+    assert.equal(cleared.ok, true);
+    assert.equal(cleared.model, undefined);
+    const routed = await again.client.request({ type: "chat", content: "fifth note", sessionId });
+    assert.equal(routed.model, "fake-fast");
+    const afterClear = await again.client.request({ type: "history_get", sessionId });
+    assert.equal(afterClear.model, undefined);
+
+    const rejected = await again.client.request({ type: "model_select", sessionId, model: "fake/not-a-model" });
+    assert.equal(rejected.ok, false);
+    again.close();
+});
+
+test("chat: an unknown per-message model fails with UNKNOWN_MODEL and the request id, without calling a provider", async () => {
+    const s = await open();
+    const before = requestLog.length;
+    const id = crypto.randomUUID();
+    await assert.rejects(
+        s.client.request({ type: "chat", id, content: "hello there friend", model: "fake/not-a-model" } as any),
+        (e: unknown) => e instanceof ServerError && e.code === "UNKNOWN_MODEL" && e.requestId === id,
+    );
+    await assert.rejects(
+        s.client.request({ type: "chat", content: "hello there friend", model: "nowhere/anything" }),
+        (e: unknown) => e instanceof ServerError && e.code === "UNKNOWN_MODEL" && !!e.requestId,
+    );
+    assert.equal(requestLog.length, before);
+    s.close();
+});
+
+test("config set model is a validated, persisted alias of the fast role", async () => {
+    const s = await open();
+    const set = await s.client.request({ type: "config", action: "set", key: "model", value: "fake/fake-extra" });
+    assert.equal(set.value, "fake/fake-extra");
+    assert.equal(JSON.parse(readFileSync(configFile, "utf-8")).roles.fast, "fake/fake-extra");
+    const roles = await s.client.request({ type: "models_roles" });
+    assert.equal(roles.roles.fast, "fake/fake-extra");
+    const current = await s.client.request({ type: "config", action: "get", key: "model" });
+    assert.equal(current.value, "fake-extra");
+
+    await assert.rejects(
+        s.client.request({ type: "config", action: "set", key: "model", value: "fake/not-a-model" }),
+        (e: unknown) => e instanceof ServerError && e.code === "INVALID_VALUE" && !!e.requestId,
+    );
+    await assert.rejects(
+        s.client.request({ type: "config", action: "set", key: "model", value: "nowhere/anything" }),
+        (e: unknown) => e instanceof ServerError && e.code === "INVALID_VALUE" && !!e.requestId,
+    );
+    assert.equal(JSON.parse(readFileSync(configFile, "utf-8")).roles.fast, "fake/fake-extra");
+
+    const models = await s.client.request({ type: "config", action: "get", key: "models" });
+    const listed = await s.client.request({ type: "models_list" });
+    assert.deepEqual(models.value, listed.models);
+
+    await s.client.request({ type: "config", action: "set", key: "model", value: "fake/fake-fast" });
+    assert.equal(JSON.parse(readFileSync(configFile, "utf-8")).roles.fast, "fake/fake-fast");
+    s.close();
+});
+
+test("models_list exposes capabilities so the UI can grey out options", async () => {
+    const s = await open();
+    const list = await s.client.request({ type: "models_list" });
+    assert.deepEqual(list.models.find(m => m.ref === "fake/fake-notools")?.capabilities, ["chat"]);
+    assert.ok(list.models.find(m => m.ref === "fake/fake-fast")?.capabilities?.includes("tools"));
+    s.close();
+});
+
+test("chat: a model marked without tools runs a no-tools turn", async () => {
+    const s = await open();
+    await s.client.request({ type: "chat", content: "hello there friend", model: "fake/fake-notools" });
+    const noTools = requestLog.filter(r => !r.classifier).pop()!;
+    assert.equal(noTools.model, "fake-notools");
+    assert.equal(noTools.tools, false);
+    await s.client.request({ type: "chat", content: "hello there friend", model: "fake/fake-fast" });
+    assert.equal(requestLog.filter(r => !r.classifier).pop()!.tools, true);
+    s.close();
+});
+
+test("routing: heuristic mode never calls a classifier and ignores plan, compare and evaluate on their own", () => withRouting("heuristic", async () => {
+    const s = await open();
+    const before = classifierCalls();
+    const calm = ["please plan my weekend a little", "can you compare these two phones for me", "evaluate this sentence for me please"];
+    for (const content of calm) {
+        const end = await s.client.request({ type: "chat", content });
+        assert.equal(statusFor(s, end.requestId)?.tier, "fast", content);
+    }
+    const hard = await s.client.request({ type: "chat", content: "prove that the square root of two is irrational" });
+    assert.equal(statusFor(s, hard.requestId)?.tier, "deep");
+    assert.equal(hard.model, "fake-deep");
+    const combined = await s.client.request({ type: "chat", content: "compare the trade-offs of these two options for me" });
+    assert.equal(statusFor(s, combined.requestId)?.tier, "deep");
+    assert.equal(classifierCalls(), before);
+    s.close();
+}));
+
+test("routing: classifier mode asks the fast model once and caches the answer per session", () => withRouting("classifier", async () => {
+    const s = await open();
+    const sessionId = `sess-classifier-${crypto.randomUUID()}`;
+    const before = classifierCalls();
+    const first = await s.client.request({ type: "chat", content: "deepthink about the meaning of this please", sessionId });
+    assert.equal(statusFor(s, first.requestId)?.tier, "deep");
+    assert.equal(classifierCalls(), before + 1);
+    const second = await s.client.request({ type: "chat", content: "and another reasonably long follow up message", sessionId });
+    assert.equal(statusFor(s, second.requestId)?.tier, "deep");
+    assert.equal(classifierCalls(), before + 1);
+    const other = await s.client.request({ type: "chat", content: "a plain chatty message of some length" });
+    assert.equal(statusFor(s, other.requestId)?.tier, "fast");
+    assert.equal(classifierCalls(), before + 2);
+    s.close();
+}));
+
+test("routing: a per-message tier overrides the routing mode and an explicit model overrides the tier", () => withRouting("heuristic", async () => {
+    const s = await open();
+    const deep = await s.client.request({ type: "chat", content: "hello there friend", tier: "deep" });
+    assert.equal(deep.model, "fake-deep");
+    assert.deepEqual([statusFor(s, deep.requestId)?.tier, statusFor(s, deep.requestId)?.model], ["deep", "fake-deep"]);
+    const fast = await s.client.request({ type: "chat", content: "prove that the square root of two is irrational", tier: "fast" });
+    assert.equal(fast.model, "fake-fast");
+    assert.equal(statusFor(s, fast.requestId)?.tier, "fast");
+    const auto = await s.client.request({ type: "chat", content: "prove that the square root of two is irrational", tier: "auto" });
+    assert.equal(auto.model, "fake-deep");
+    const pinned = await s.client.request({ type: "chat", content: "hello there friend", tier: "deep", model: "fake/fake-extra" });
+    assert.equal(pinned.model, "fake-extra");
+    s.close();
+}));
+
+test("chat (stream:false): runs the same agent loop with tools and sends no tokens", async () => {
+    const s = await open();
+    const end = await s.client.request({ type: "chat", content: "what does the clock say", stream: false });
+    assert.equal(end.fullResponse, "Clock read.");
+    const forRequest = s.frames.filter(f => "requestId" in f && f.requestId === end.requestId);
+    assert.ok(forRequest.some(f => f.type === "tool_result"));
+    assert.equal(forRequest.filter(f => f.type === "token").length, 0);
+    assert.equal(forRequest.filter(f => f.type === "stream_end").length, 1);
+    assert.equal(requestLog.filter(r => !r.classifier).slice(-2).every(r => r.tools && r.stream), true);
+    s.close();
+});
+
+test("chat: a client systemPrompt is appended to the Jarvis prompt and updated when it changes", async () => {
+    const s = await open();
+    const sessionId = `sess-prompt-${crypto.randomUUID()}`;
+    const systemOf = () => String(chatRequests[chatRequests.length - 1].find(m => m.role === "system")?.content);
+    await s.client.request({ type: "chat", content: "first line", sessionId, systemPrompt: "Answer like a pirate." });
+    assert.match(systemOf(), /You are Jarvis/);
+    assert.match(systemOf(), /Answer like a pirate\./);
+    await s.client.request({ type: "chat", content: "second line", sessionId });
+    assert.match(systemOf(), /Answer like a pirate\./);
+    await s.client.request({ type: "chat", content: "third line", sessionId, systemPrompt: "Answer in French." });
+    assert.match(systemOf(), /You are Jarvis/);
+    assert.match(systemOf(), /Answer in French\./);
+    assert.doesNotMatch(systemOf(), /pirate/);
+    s.close();
+
+    await restartServer();
+    const again = await open();
+    await again.client.request({ type: "chat", content: "fourth line", sessionId });
+    assert.match(systemOf(), /Answer in French\./);
+    again.close();
+});
+
+test("chat: the persona name is configurable through the environment", async () => {
+    const previous = process.env.JARVIS_PERSONA_NAME;
+    process.env.JARVIS_PERSONA_NAME = "Friday";
+    try {
+        const s = await open();
+        await s.client.request({ type: "chat", content: "hello", sessionId: `sess-persona-${crypto.randomUUID()}` });
+        const system = String(chatRequests[chatRequests.length - 1].find(m => m.role === "system")?.content);
+        assert.match(system, /You are Friday/);
+        assert.doesNotMatch(system, /You are Jarvis/);
+        s.close();
+    } finally {
+        if (previous === undefined) delete process.env.JARVIS_PERSONA_NAME;
+        else process.env.JARVIS_PERSONA_NAME = previous;
+    }
 });
 
 test("lockout: repeated bad keys end in close code 4002", async () => {

@@ -91,6 +91,7 @@ function handleList(client: AuthenticatedClient, message: Extract<ValidatedClien
             updatedAt: s.updatedAt,
             messageCount: s.messageCount,
             preview: s.preview.replace(/\s+/g, " ").trim().slice(0, 160),
+            ...(s.modelOverride ? { model: s.modelOverride } : {}),
         })),
         ...(page.next ? { nextCursor: encodeSessionCursor(page.next) } : {}),
     });
@@ -119,6 +120,7 @@ function handleHistory(client: AuthenticatedClient, message: Extract<ValidatedCl
         requestId: message.id,
         sessionId: record.sessionId,
         messages: page.messages.map(toHistoryMessage),
+        ...(record.modelOverride ? { model: record.modelOverride } : {}),
         ...(page.nextBeforeSeq !== undefined ? { nextCursor: String(page.nextBeforeSeq) } : {}),
     });
 }

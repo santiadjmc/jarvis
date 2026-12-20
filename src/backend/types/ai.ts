@@ -129,6 +129,7 @@ export interface Conversation {
     messages: ConversationMessage[];
     systemPrompt: string;
     model: string;
+    modelOverride?: string;
     createdAt: number;
     updatedAt: number;
     title?: string;

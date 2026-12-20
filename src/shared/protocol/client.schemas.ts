@@ -11,6 +11,7 @@ export const ChatMessageSchema = z.object({
     sessionId: z.string().optional(),
     model: z.string().optional(),
     systemPrompt: z.string().max(8000).optional(),
+    tier: z.enum(["auto", "fast", "deep"]).optional(),
     stream: z.boolean().optional().default(true),
     voice: z.boolean().optional().default(false),
     timestamp: z.number(),
@@ -101,7 +102,7 @@ export const ModelSelectMessageSchema = z.object({
     type: z.literal("model_select"),
     id: z.string().uuid(),
     sessionId: z.string().max(200).optional(),
-    model: z.string().max(300).optional(),
+    model: z.string().max(300).nullable().optional(),
 });
 
 export const ModelsSetRoleMessageSchema = z.object({

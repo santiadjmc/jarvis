@@ -14,6 +14,7 @@ interface ModelConfig {
 
 class ModelManager {
     private models = new Map<string, ModelConfig>();
+    private discovered = new Map<string, ModelConfig>();
     private activeModel!: string;
     private deepModel!: string;
     private fallbackModels: string[] = [];
@@ -21,7 +22,6 @@ class ModelManager {
     private subagentModel: string | undefined;
 
     constructor() {
-        this.registerDefaults();
         this.loadFromConfig();
     }
 
@@ -38,12 +38,14 @@ class ModelManager {
     loadFromConfig(): void {
         const reg = this.registry;
         const { roles, models } = reg.config;
+        const previous = this.models;
+        this.models = new Map(this.discovered);
         this.activeModel = reg.canonicalId(roles.fast);
         this.deepModel = reg.canonicalId(roles.deep);
         this.subagentModel = roles.subagent ? reg.canonicalId(roles.subagent) : undefined;
         for (const m of models) {
             const id = reg.canonicalId(m.ref);
-            const existing = this.models.get(id);
+            const existing = previous.get(id);
             const isEmbedding = m.capabilities ? m.capabilities.includes("embedding") && !m.capabilities.includes("chat") : (existing?.isEmbedding ?? false);
             this.register({
                 name: id,
@@ -63,6 +65,48 @@ class ModelManager {
         return 32000;
     }
 
+    validate(input: string): { id?: string; error?: string } {
+        const trimmed = input.trim();
+        if (!trimmed) return { error: "empty model name" };
+        const reg = this.registry;
+        const id = this.canonical(trimmed);
+        const { providerId, model } = reg.split(id);
+        const provider = reg.config.providers.find(p => p.id === providerId);
+        if (!provider) return { error: `unknown provider "${providerId}"` };
+        if (!provider.enabled) return { error: `provider "${providerId}" is disabled` };
+        if (!model) return { error: "empty model name" };
+        const ref = `${providerId}/${model}`;
+        const inRoles = Object.values(reg.config.roles).some(r => r && this.canonical(r) === id);
+        if (!this.models.has(id) && !inRoles) return { error: `model "${ref}" is not configured or discovered` };
+        if (this.models.get(id)?.isEmbedding) return { error: `model "${ref}" is an embedding model and cannot chat` };
+        return { id };
+    }
+
+    supports(modelName: string | undefined, capability: "tools" | "vision"): boolean {
+        const reg = this.registry;
+        const id = this.canonical(modelName || this.activeModel);
+        const entry = reg.config.models.find(m => reg.canonicalId(m.ref) === id);
+        if (!entry?.capabilities) return true;
+        return entry.capabilities.includes(capability);
+    }
+
+    registerDiscovered(providerId: string, models: Array<{ id: string; displayName?: string; contextWindow?: number; kind?: string }>): void {
+        for (const m of models) {
+            const id = this.registry.canonicalId(`${providerId}/${m.id}`);
+            if (this.models.has(id)) continue;
+            const config: ModelConfig = {
+                name: id,
+                displayName: m.displayName || id,
+                maxContext: m.contextWindow || this.guessContext(providerId),
+                supportsTools: true,
+                supportsStreaming: true,
+                isEmbedding: m.kind === "embedding",
+            };
+            this.discovered.set(id, config);
+            this.register(config);
+        }
+    }
+
     /** Resolve an alias (from config models) to its canonical id; other input passes through. */
     resolveAlias(name: string): string {
         const hit = this.registry.config.models.find(m => m.alias && m.alias === name);
@@ -73,69 +117,8 @@ class ModelManager {
         return this.subagentModel ?? this.activeModel;
     }
 
-    private registerDefaults(): void {
-        this.register({
-            name: "llama3.2",
-            displayName: "Llama 3.2",
-            maxContext: 128000,
-            supportsTools: true,
-            supportsStreaming: true,
-            isEmbedding: false,
-        });
-        this.register({
-            name: "llama3.1",
-            displayName: "Llama 3.1",
-            maxContext: 128000,
-            supportsTools: true,
-            supportsStreaming: true,
-            isEmbedding: false,
-        });
-        this.register({
-            name: "llama3.1:8b",
-            displayName: "Llama 3.1 8B",
-            maxContext: 128000,
-            supportsTools: true,
-            supportsStreaming: true,
-            isEmbedding: false,
-        });
-        this.register({
-            name: "mistral:latest",
-            displayName: "Mistral",
-            maxContext: 32000,
-            supportsTools: true,
-            supportsStreaming: true,
-            isEmbedding: false,
-        });
-        this.register({
-            name: "nomic-embed-text",
-            displayName: "Nomic Embed Text",
-            maxContext: 8192,
-            supportsTools: false,
-            supportsStreaming: false,
-            isEmbedding: true,
-        });
-    }
-
     register(config: ModelConfig): void {
         this.models.set(config.name, config);
-    }
-
-    set(requested: string): boolean {
-        const modelName = this.registry.canonicalId(this.resolveAlias(requested));
-        if (!this.models.has(modelName)) {
-            const config: ModelConfig = {
-                name: modelName,
-                displayName: modelName,
-                maxContext: this.guessContext(this.registry.split(modelName).providerId),
-                supportsTools: true,
-                supportsStreaming: true,
-                isEmbedding: false,
-            };
-            this.register(config);
-        }
-        this.activeModel = modelName;
-        Log.info("Model switched", { model: modelName });
-        return true;
     }
 
     getActive(): string {
@@ -144,12 +127,6 @@ class ModelManager {
 
     getDeep(): string {
         return this.deepModel;
-    }
-
-    setDeep(requested: string): void {
-        const modelName = this.registry.canonicalId(this.resolveAlias(requested));
-        this.deepModel = modelName;
-        Log.info("Deep model switched", { model: modelName });
     }
 
     getConfig(modelName?: string): ModelConfig | undefined {
@@ -202,18 +179,7 @@ class ModelManager {
         try {
             const adapter = this.registry.getAdapter(providerId);
             const remote = await adapter.listModels();
-            for (const m of remote) {
-                const id = this.registry.canonicalId(`${providerId}/${m.id}`);
-                if (this.models.has(id)) continue;
-                this.register({
-                    name: id,
-                    displayName: m.displayName || id,
-                    maxContext: m.contextWindow || this.guessContext(providerId),
-                    supportsTools: true,
-                    supportsStreaming: true,
-                    isEmbedding: m.kind === "embedding",
-                });
-            }
+            this.registerDiscovered(providerId, remote);
             Log.info("Model registry synced", { provider: providerId, count: remote.length });
         } catch (err: any) {
             Log.warn("Failed to sync models from provider", { provider: providerId, error: err.message });

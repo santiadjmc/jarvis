@@ -44,6 +44,8 @@ export const StatusMessageSchema = z.object({
     status: z.enum(["thinking", "tool_calling", "searching", "generating", "reasoning", "idle"]),
     detail: z.string().optional(),
     requestId: z.string().optional(),
+    tier: z.enum(["fast", "deep"]).optional(),
+    model: z.string().optional(),
 });
 
 export const ToolCallMessageSchema = z.object({
@@ -242,6 +244,7 @@ export const SessionSummarySchema = z.object({
     updatedAt: z.number(),
     messageCount: z.number(),
     preview: z.string(),
+    model: z.string().optional(),
 });
 
 export const HistoryToolCallSchema = z.object({
@@ -277,6 +280,7 @@ export const HistoryResultMessageSchema = z.object({
     sessionId: z.string(),
     messages: z.array(HistoryMessageSchema),
     nextCursor: z.string().optional(),
+    model: z.string().optional(),
 });
 
 export const SessionRenameResultMessageSchema = z.object({

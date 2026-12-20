@@ -7,6 +7,7 @@ export interface ConversationRecord {
     clientId: string;
     model: string | null;
     systemPrompt: string | null;
+    modelOverride: string | null;
     summary: string | null;
     title: string | null;
     tainted: boolean;
@@ -36,6 +37,7 @@ export interface SessionSummary {
     id: string;
     sessionId: string;
     title: string | null;
+    modelOverride: string | null;
     createdAt: number;
     updatedAt: number;
     messageCount: number;
@@ -73,7 +75,7 @@ export interface HistoryHit {
 function toConversation(r: Row): ConversationRecord {
     return {
         id: r.id, sessionId: r.session_id, clientId: r.client_id, model: r.model ?? null,
-        systemPrompt: r.system_prompt ?? null, summary: r.summary ?? null, title: r.title ?? null, tainted: !!r.tainted,
+        systemPrompt: r.system_prompt ?? null, modelOverride: r.model_override ?? null, summary: r.summary ?? null, title: r.title ?? null, tainted: !!r.tainted,
         messageCount: r.message_count, createdAt: r.created_at, updatedAt: r.updated_at,
     };
 }
@@ -174,6 +176,14 @@ export class ConversationRepository {
         return r ? toConversation(r) : null;
     }
 
+    setModelOverride(id: string, model: string | null): boolean {
+        return this.db.prepare("UPDATE conversations SET model_override = ? WHERE id = ?").run(model, id).changes > 0;
+    }
+
+    setSystemPrompt(id: string, prompt: string): boolean {
+        return this.db.prepare("UPDATE conversations SET system_prompt = ? WHERE id = ?").run(prompt, id).changes > 0;
+    }
+
     setTitle(id: string, title: string | null): boolean {
         return this.db.prepare("UPDATE conversations SET title = ? WHERE id = ?").run(title, id).changes > 0;
     }
@@ -217,7 +227,7 @@ export class ConversationRepository {
             FROM conversations c WHERE ${where.join(" AND ")} ORDER BY c.updated_at DESC, c.id DESC LIMIT ?`).all(...params) as Row[];
         const page = rows.slice(0, opts.limit);
         const sessions = page.map(r => ({
-            id: r.id, sessionId: r.session_id, title: r.title ?? null, createdAt: r.created_at, updatedAt: r.updated_at,
+            id: r.id, sessionId: r.session_id, title: r.title ?? null, modelOverride: r.model_override ?? null, createdAt: r.created_at, updatedAt: r.updated_at,
             messageCount: r.message_count, preview: String(r.preview ?? ""),
         }));
         const last = page[page.length - 1];

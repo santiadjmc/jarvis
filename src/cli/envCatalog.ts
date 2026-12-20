@@ -49,7 +49,9 @@ export const ENV_SPECS: EnvSpec[] = [
     { key: "OLLAMA_BASE_URL", group: G.ai, type: "url", description: "Ollama native API root (embeddings)", default: "http://127.0.0.1:11434" },
     { key: "OLLAMA_EMBEDDING_MODEL", group: G.ai, type: "string", description: "Embedding model", default: "nomic-embed-text" },
     // Routing / agent
-    { key: "JARVIS_ROUTING", group: G.routing, type: "enum", options: ["auto", "always_fast", "always_deep"], description: "Fast/deep model routing", default: "auto" },
+    { key: "JARVIS_ROUTING", group: G.routing, type: "enum", options: ["heuristic", "classifier", "fast", "deep", "auto", "always_fast", "always_deep"], description: "Fast/deep routing: heuristic (no extra model call), classifier (fast model decides, cached), fast or deep (always); auto = heuristic", default: "heuristic" },
+    { key: "JARVIS_PERSONA_NAME", group: G.routing, type: "string", description: "Name the assistant uses for itself in its system prompt", default: "Jarvis" },
+    { key: "JARVIS_USER_TITLE", group: G.routing, type: "string", description: "Honorific used in spoken filler lines such as \"Let me think about it, sir.\" (blank = none)", default: "sir", optional: true },
     { key: "JARVIS_TOOLS", group: G.routing, type: "csv", description: "'*' (all), names to allow, -name to exclude, or 'none'", default: "*" },
     { key: "JARVIS_DEVICE_TOOLS", group: G.routing, type: "csv", description: "Device tools: '*', names, or 'none'", default: "*" },
     i("JARVIS_MAX_TOOL_TURNS", G.routing, "Max LLM<->tool round-trips per response (blank/0 = unlimited)", undefined, 0, undefined, true),

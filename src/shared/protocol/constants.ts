@@ -32,6 +32,7 @@ export const ERROR_CODES = [
     "STREAM_TIMEOUT",
     "GENERATE_ERROR",
     "PROACTIVE_FAILED",
+    "UNKNOWN_MODEL",
 ] as const;
 
 export type ErrorCode = typeof ERROR_CODES[number];
