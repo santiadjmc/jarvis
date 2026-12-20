@@ -13,14 +13,22 @@ import authService from "../../auth/AuthService";
 import Log from "../../Log";
 import { originAllowed } from "../origins";
 import { wsMaxPayloadBytes } from "../../attachments/limits";
-import { FloodGuard, floodLimits, peekId, peekType } from "./floodControl";
+import { AudioGuard, FloodGuard, audioLimits, floodLimits, peekId, peekType } from "./floodControl";
+import { peekAudioRequestId } from "../../../shared/protocol";
+import sttManager from "../../voice/SttSessions";
+import speechManager from "../../voice/SpeechStreamer";
+import voiceRegistry from "../../voice/registry";
 
 /** Close reason (max 123 bytes) for clients that still send ?key=. */
 export const LEGACY_QUERY_KEY_MESSAGE = "Outdated client: ?key= is no longer accepted. Update the app so it sends Authorization: Bearer <key>.";
 
 const MALFORMED_SUBPROTOCOL_KEY = "\u0000malformed-subprotocol-key";
 
-export const SERVER_FEATURES = ["history", "models", "subagents", "proactive"];
+const BASE_FEATURES = ["history", "models", "subagents", "proactive"];
+
+export function serverFeatures(): string[] {
+    return voiceRegistry.anyAvailable() ? [...BASE_FEATURES, "voice"] : [...BASE_FEATURES];
+}
 
 class JarvisWebSocketServer {
     private wss: WSServer | null = null;
@@ -139,12 +147,18 @@ class JarvisWebSocketServer {
         };
 
         connectionManager.register(client);
-        this.sendJson(ws, { type: "connected", clientId, deviceId: null, serverTime: Date.now(), features: SERVER_FEATURES });
+        this.sendJson(ws, { type: "connected", clientId, deviceId: null, serverTime: Date.now(), features: serverFeatures() });
+        void voiceRegistry.refresh().catch(() => undefined);
 
         const flood = new FloodGuard(floodLimits());
+        const audio = new AudioGuard(audioLimits());
         ws.on("message", (data: Buffer, isBinary: boolean) => {
-            const raw = isBinary ? undefined : data.toString();
-            const verdict = flood.check(raw === undefined ? undefined : peekType(raw));
+            if (isBinary) {
+                this.handleAudioFrame(client, audio, data);
+                return;
+            }
+            const raw = data.toString();
+            const verdict = flood.check(peekType(raw));
             if (verdict.action === "drop") return;
             if (verdict.action === "close") {
                 Log.warn("WS closed: sustained message flood", { clientId });
@@ -153,12 +167,8 @@ class JarvisWebSocketServer {
             }
             if (verdict.action === "reject") {
                 if (verdict.reply) {
-                    this.sendError(ws, "RATE_LIMITED", "Too many messages; slow down.", raw === undefined ? undefined : peekId(raw), verdict.retryAfterMs);
+                    this.sendError(ws, "RATE_LIMITED", "Too many messages; slow down.", peekId(raw), verdict.retryAfterMs);
                 }
-                return;
-            }
-            if (raw === undefined) {
-                this.handleBinaryMessage(client, data);
                 return;
             }
             this.handleTextMessage(client, raw);
@@ -168,6 +178,8 @@ class JarvisWebSocketServer {
             Log.info("WS closed", { clientId, code, reason: reason?.toString() });
             aiOrchestrator.dropClientTurns(clientId);
             streamManager.cancelByClient(clientId);
+            sttManager.cancelClient(clientId);
+            speechManager.cancelClient(clientId);
             connectionManager.unregister(clientId);
         });
 
@@ -175,6 +187,8 @@ class JarvisWebSocketServer {
             Log.warn("WS error", { clientId, error: err.message });
             aiOrchestrator.dropClientTurns(clientId);
             streamManager.cancelByClient(clientId);
+            sttManager.cancelClient(clientId);
+            speechManager.cancelClient(clientId);
             connectionManager.unregister(clientId);
         });
 
@@ -206,15 +220,24 @@ class JarvisWebSocketServer {
         MessageRouter.route(client, result.data);
     }
 
-    private handleBinaryMessage(client: AuthenticatedClient, data: Buffer): void {
+    private handleAudioFrame(client: AuthenticatedClient, guard: AudioGuard, data: Buffer): void {
         connectionManager.touch(client.id);
-        if (data.length < 16) {
-            this.sendError(client.ws, "INVALID_BINARY", "Binary message too short");
+        const verdict = guard.check(data.length);
+        if (verdict.action === "allow") {
+            MessageRouter.routeBinary(client, data);
             return;
         }
-        const messageId = data.subarray(0, 16).toString("utf-8");
-        const audioData = data.subarray(16);
-        MessageRouter.routeBinary(client, messageId, audioData);
+        if (verdict.action === "drop") return;
+        if (verdict.action === "close") {
+            Log.warn("WS closed: sustained audio flood", { clientId: client.id });
+            client.ws.close(CLOSE_CODES.RATE_LIMITED, "Rate limit exceeded");
+            return;
+        }
+        const requestId = peekAudioRequestId(data);
+        const stopped = requestId !== undefined && sttManager.failRequest(client.id, requestId, "RATE_LIMITED", "Audio is arriving faster than allowed; the request was stopped.");
+        if (!stopped && verdict.reply) {
+            this.sendError(client.ws, "RATE_LIMITED", "Audio is arriving faster than allowed.", requestId, verdict.retryAfterMs);
+        }
     }
 
     private bestEffortRequestId(parsed: unknown): string | undefined {

@@ -12,6 +12,8 @@ import approvalBroker from "../../tools/ApprovalBroker";
 import resultBroker from "../../tools/ResultBroker";
 import authService from "../../auth/AuthService";
 import ttsService from "../../voice/TtsService";
+import sttManager from "../../voice/SttSessions";
+import { handleTtsCancel, handleTtsRequest, handleVoiceCapabilities } from "../../voice/voiceHandlers";
 import { isAutoApproveEnabled, setAutoApprove } from "../../agent/runtimeConfig";
 import { issueConnectToken } from "../../agent/Google/googleAuth";
 import { subagentManager } from "../../agent/Subagent/subagentRunner";
@@ -71,6 +73,32 @@ export function registerMessageHandlers(): void {
                 }));
             }
         })();
+    });
+
+    messageRouter.setBinaryHandler((client, data) => sttManager.onBinary(client, data));
+
+    messageRouter.register("stt_start", (client, message) => {
+        if (message.type === "stt_start") sttManager.start(client, message);
+    });
+
+    messageRouter.register("stt_stop", async (client, message) => {
+        if (message.type === "stt_stop") await sttManager.stop(client, message);
+    });
+
+    messageRouter.register("stt_cancel", (client, message) => {
+        if (message.type === "stt_cancel") sttManager.cancel(client.id, message.requestId);
+    });
+
+    messageRouter.register("tts_request", async (client, message) => {
+        if (message.type === "tts_request") await handleTtsRequest(client, message);
+    });
+
+    messageRouter.register("tts_cancel", (client, message) => {
+        if (message.type === "tts_cancel") handleTtsCancel(client, message);
+    });
+
+    messageRouter.register("voice_capabilities", async (client, message) => {
+        if (message.type === "voice_capabilities") await handleVoiceCapabilities(client, message);
     });
 
     messageRouter.register("ping", (client, message) => {
