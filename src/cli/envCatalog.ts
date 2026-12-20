@@ -102,6 +102,8 @@ export const ENV_SPECS: EnvSpec[] = [
     i("JARVIS_LOG_RETENTION_DAYS", G.paths, "Days of rotated logs to keep", "14", 1),
     i("JARVIS_LOG_MAX_SIZE_MB", G.paths, "Max size of one log file before it rotates (MB)", "20", 1),
     b("JARVIS_LOG_CONSOLE", G.paths, "Print log lines to the console (the CLI turns this off)", "1"),
+    i("JARVIS_HISTORY_RETENTION_DAYS", G.ctx, "Delete chat conversations not touched for this many days (0 = keep forever)", "0", 0),
+    i("JARVIS_SUBAGENT_RETENTION_DAYS", G.subagents, "Delete finished subagent runs older than this many days (0 = keep forever)", "30", 0),
     // Redis
     { key: "REDIS_URL", group: G.redis, type: "url", description: "Redis URL (optional cache)", default: "redis://127.0.0.1:6379" },
     { key: "REDIS_HOST", group: G.redis, type: "string", description: "Redis host", default: "127.0.0.1" },
@@ -112,6 +114,8 @@ export const ENV_SPECS: EnvSpec[] = [
     { key: "TTS_VOICE", group: G.tts, type: "string", description: "Piper voice name", default: "en_US-ryan-high" },
     { key: "TTS_SPEED", group: G.tts, type: "float", min: 0.25, max: 4, description: "Speech speed", default: "1.0" },
     { key: "TTS_PIPER_BIN", group: G.tts, type: "path", description: "Path to the piper binary when not on PATH", optional: true },
+    i("TTS_CACHE_MAX_AGE_DAYS", G.tts, "Delete cached speech older than this many days (0 = no age limit)", "30", 0),
+    i("TTS_CACHE_MAX_MB", G.tts, "Maximum size of the speech cache in MB; oldest files go first (0 = no limit)", "200", 0),
     { key: "TTS_MODEL_DIR", group: G.tts, type: "path", description: "Directory containing <voice>.onnx models", optional: true },
     // Google
     i("GOOGLE_REFRESH_TOKEN_DAYS", G.google, "Refresh-token lifetime hint (7 for 'Testing' apps)", undefined, 1, undefined, true),

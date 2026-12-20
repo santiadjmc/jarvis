@@ -21,6 +21,7 @@ import { installCrashHandlers } from "./utils/crashHandlers";
 import { registerMessageHandlers } from "./server/ws/registerHandlers";
 import { memoryReembedder, warnIfNoEmbeddingRole } from "./agent/Memory/reembed";
 import { startAttachmentRetention } from "./attachments/retention";
+import { startHousekeeping } from "./utils/housekeeping";
 
 const PORT = parseInt(process.env.PORT || "3000", 10);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -59,6 +60,7 @@ async function boot(): Promise<void> {
 
     startProactiveScheduler();
     startAttachmentRetention();
+    startHousekeeping();
     startGoogleAuthWatchdog();
 
     warnAboutBrowserSandbox();
