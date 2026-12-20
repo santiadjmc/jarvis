@@ -16,7 +16,7 @@ export const AttachmentSchema = z.object({
 export const ChatMessageSchema = z.object({
     type: z.literal("chat"),
     id: z.string().uuid(),
-    content: z.string().min(1).max(32000),
+    content: z.string().max(32000).default(""),
     sessionId: z.string().optional(),
     model: z.string().optional(),
     systemPrompt: z.string().max(8000).optional(),
@@ -26,7 +26,7 @@ export const ChatMessageSchema = z.object({
     stream: z.boolean().optional().default(true),
     voice: z.boolean().optional().default(false),
     timestamp: z.number(),
-});
+}).refine(m => m.content.length > 0 || (m.attachments?.length ?? 0) > 0, { message: "content is required unless the message has attachments", path: ["content"] });
 
 export const VoiceMessageSchema = z.object({
     type: z.literal("voice"),
