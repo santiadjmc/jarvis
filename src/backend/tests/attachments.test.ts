@@ -13,7 +13,8 @@ import { loadImageContext } from "../attachments/context";
 import { decodeImageRefs, encodeImageRefs } from "../attachments/refs";
 import { AttachmentError, prepareAttachments, renderTextAttachments } from "../attachments/prepare";
 import { attachmentsDir, getAttachmentMeta, pruneAttachments, saveAttachment } from "../attachments/store";
-import { wsMaxPayloadBytes } from "../attachments/limits";
+import { providerImageLimit, wsMaxPayloadBytes } from "../attachments/limits";
+import { validateMessage } from "../../shared/protocol";
 import type { ConversationMessage, OllamaMessage } from "../types/ai";
 
 process.env.JARVIS_DATA_DIR = mkdtempSync(join(tmpdir(), "jarvis-attach-"));
@@ -123,7 +124,7 @@ test("prepare: oversize, total, unsupported, binary and invalid inputs are rejec
 test("prepare: a stored ref resolves to the stored image without re-sending bytes", async () => {
     const stored = await saveAttachment(PNG, { name: "big.png", mime: "image/png" });
     const prepared = await prepareAttachments([{ name: "ignored.png", mime: "image/png", ref: stored.ref }]);
-    assert.deepEqual(prepared.images, [{ name: "big.png", mime: "image/png", ref: stored.ref }]);
+    assert.deepEqual(prepared.images, [{ name: "big.png", mime: "image/png", ref: stored.ref, size: PNG.length }]);
 });
 
 test("the websocket payload limit fits the total inline cap and follows its configuration", async () => {
@@ -319,4 +320,40 @@ test("anthropic: context windows come from max_input_tokens, then a known-models
     const models = await a.listModels();
     assert.deepEqual(models.map(m => m.contextWindow), [1000000, 200000, 100000, undefined]);
     assert.equal(knownContextWindow("gpt-4o"), undefined);
+});
+
+test("image-only user turns are valid for anthropic and openai without a text part", async () => {
+    const image = [{ role: "user" as const, content: "", images: [{ mime: "image/webp", data: "UklGRg==" }] }];
+    const anthropic = new AnthropicAdapter({ id: "c" }, { apiKey: "k" }).buildBody({ model: "claude-sonnet-5-5", messages: image }, false) as any;
+    assert.deepEqual(anthropic.messages[0].content.map((b: any) => b.type), ["image"]);
+    const { fetchImpl, calls } = stubFetch([{ choices: [{ message: { content: "ok" } }] }]);
+    await new OpenAIAdapter({ id: "o" }, { apiKey: "k", fetchImpl }).chat({ model: "gpt-4o", messages: image });
+    assert.deepEqual(calls[0].body.messages[0].content, [{ type: "image_url", image_url: { url: "data:image/webp;base64,UklGRg==" } }]);
+});
+
+test("chat schema: empty content needs attachments", () => {
+    const base = { type: "chat", id: crypto.randomUUID(), timestamp: 1 };
+    assert.equal(validateMessage({ ...base, content: "" }).success, false);
+    assert.equal(validateMessage(base).success, false);
+    assert.equal(validateMessage({ ...base, attachments: [] }).success, false);
+    assert.equal(validateMessage({ ...base, content: "hi" }).success, true);
+    const withImage = validateMessage({ ...base, attachments: [{ name: "a.png", mime: "image/png", data: "AA==" }] });
+    assert.equal(withImage.success, true);
+});
+
+test("provider image limits: anthropic 5 MB, openai 20 MB, others follow the upload cap", async () => {
+    const MB = 1024 * 1024;
+    assert.equal(providerImageLimit("anthropic"), 5 * MB);
+    assert.equal(providerImageLimit("openai"), 20 * MB);
+    await withEnv({ JARVIS_ATTACHMENT_MAX_UPLOAD_BYTES: String(7 * MB) }, async () => assert.equal(providerImageLimit("openai-compatible"), 7 * MB));
+});
+
+test("prompt: a stored image over the provider limit is replaced by a placeholder", async () => {
+    const stored = await saveAttachment(Buffer.concat([PNG, Buffer.alloc(2000)]), { name: "heavy.png", mime: "image/png" });
+    const history: ConversationMessage[] = [{ role: "user", content: "x", timestamp: 1, images: [{ ref: stored.ref, name: stored.name, mime: stored.mime }] }];
+    const small = promptBuilder.buildChatMessages(history, "S", await loadImageContext(history, true, 1000));
+    assert.equal(small[1].images, undefined);
+    assert.match(small[1].content, /\[image: heavy\.png\]/);
+    const fine = promptBuilder.buildChatMessages(history, "S", await loadImageContext(history, true, 5000));
+    assert.equal(fine[1].images?.length, 1);
 });

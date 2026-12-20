@@ -39,6 +39,9 @@ writeFileSync(configFile, JSON.stringify({
 process.env.TEST_CLAUDE_KEY = "sk-ant-test-key-0000";
 process.env.JARVIS_FETCH_ALLOW_PRIVATE = "1";
 
+const JPG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("integration-jpg")]);
+const shots: Array<Record<string, unknown>> = [];
+let shotSizes: number[] = [];
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("integration-png")]);
 
 interface Harness { url: string; http: string; stop(): Promise<void> }
@@ -131,8 +134,12 @@ before(async () => {
         on: () => {},
         goto: async () => {},
         title: async () => "Fake page",
-        evaluate: async () => "body text",
-        screenshot: async () => PNG,
+        evaluate: async (fn: unknown) => String(fn).includes("scrollWidth") ? { width: 1200, height: 20000 } : "body text",
+        screenshot: async (opts: Record<string, unknown>) => {
+            shots.push(opts);
+            const size = shotSizes.shift();
+            return size ? Buffer.concat([JPG, Buffer.alloc(size)]) : JPG;
+        },
         close: async () => {},
     };
     const fakeBrowser = { newPage: async () => fakePage, on: () => {}, connected: true, close: async () => {} };
@@ -198,6 +205,7 @@ function imageParts(body: any): any[] {
 }
 
 const dataUrl = `data:image/png;base64,${PNG.toString("base64")}`;
+const shotUrl = `data:image/jpeg;base64,${JPG.toString("base64")}`;
 
 test("chat: an inline image reaches a vision model, is stored, and is returned with the history after a restart", async () => {
     const sessionId = `sess-img-${crypto.randomUUID()}`;
@@ -389,18 +397,19 @@ test("browser_screenshot: the ref reaches the client, the history and, with visi
     const result = s.frames.find(f => f.type === "tool_result" && f.tool === "browser_screenshot") as Extract<ServerMessage, { type: "tool_result" }>;
     assert.ok(result, "a tool_result frame was sent");
     const data = result.data as { ref: string; mime: string; name: string; path?: string };
+    assert.deepEqual(shots[shots.length - 1], { type: "jpeg", quality: 80, fullPage: false });
     assert.equal(result.success, true);
     assert.match(data.ref, /^[0-9a-f-]{36}$/);
-    assert.equal(data.mime, "image/png");
+    assert.equal(data.mime, "image/jpeg");
     assert.equal(data.path, undefined, "the server path is not exposed");
 
     const afterTool = lastChat().body;
     assert.equal(afterTool.messages[afterTool.messages.length - 1].role, "user");
     assert.equal(imageParts(afterTool).length, 1);
-    assert.equal(imageParts(afterTool)[0].image_url.url, dataUrl);
+    assert.equal(imageParts(afterTool)[0].image_url.url, shotUrl);
 
     const shown = await fetch(`${harness.http}/api/attachments/${data.ref}`, { headers: { Authorization: `Bearer ${MASTER_KEY}` } });
-    assert.deepEqual(Buffer.from(await shown.arrayBuffer()), PNG);
+    assert.deepEqual(Buffer.from(await shown.arrayBuffer()), JPG);
 
     const history = await s.client.request({ type: "history_get", sessionId });
     const toolMessage = history.messages.find(m => m.role === "tool")!;
@@ -449,5 +458,129 @@ test("models_set_role: the embedding role is rejected for an Anthropic model", a
     assert.match(reply.error ?? "", /embeddings/);
     const roles = await s.client.request({ type: "models_roles" });
     assert.equal(roles.roles.embedding, undefined);
+    s.close();
+});
+
+test("browser_screenshot: full pages are clipped under the provider dimension limit and re-encoded smaller when too heavy", async () => {
+    const tool = browserTools.find(t => t.name === "browser_screenshot")!;
+    const ctx = { clientId: "t", requestId: "t" };
+    const MB = 1024 * 1024;
+    shots.length = 0;
+    shotSizes = [];
+    const full = await tool.execute({ pageId, fullPage: true }, ctx) as any;
+    assert.equal(full.success, true);
+    assert.deepEqual(shots[0], { type: "jpeg", quality: 80, clip: { x: 0, y: 0, width: 1200, height: 7500 }, captureBeyondViewport: true });
+
+    shots.length = 0;
+    shotSizes = [5 * MB, 100];
+    const retried = await tool.execute({ pageId }, ctx) as any;
+    assert.equal(retried.success, true);
+    assert.deepEqual(shots.map(x => x.quality), [80, 60]);
+    assert.ok(retried.data.bytes < 4 * MB);
+
+    shots.length = 0;
+    shotSizes = [5 * MB, 5 * MB, 5 * MB];
+    const heavy = await tool.execute({ pageId }, ctx) as any;
+    assert.equal(heavy.success, false);
+    assert.match(heavy.error, /too large/);
+    assert.deepEqual(shots.map(x => x.quality), [80, 60, 40]);
+    shotSizes = [];
+});
+
+test("retention: a screenshot stays renderable from its session after 48 hours and is pruned once the session is deleted", async () => {
+    const sessionId = `sess-shot-keep-${crypto.randomUUID()}`;
+    const s = await open();
+    await s.client.request({ type: "chat", content: "please snap the page", sessionId, model: "fake/fake-vision" });
+    const result = s.frames.find(f => f.type === "tool_result" && f.tool === "browser_screenshot") as Extract<ServerMessage, { type: "tool_result" }>;
+    const ref = (result.data as { ref: string }).ref;
+    const later = Date.now() + 48 * 3600 * 1000;
+
+    await runAttachmentPrune(later);
+    assert.notEqual(await getAttachmentMeta(ref), null);
+    const history = await s.client.request({ type: "history_get", sessionId });
+    assert.equal(history.messages.find(m => m.role === "tool")!.images![0].ref, ref);
+
+    await restartServer();
+    await runAttachmentPrune(later);
+    assert.notEqual(await getAttachmentMeta(ref), null, "still referenced after a restart");
+    s.close();
+
+    const again = await open();
+    await again.client.request({ type: "session_delete", sessionId });
+    await runAttachmentPrune(later);
+    assert.equal(await getAttachmentMeta(ref), null);
+    again.close();
+});
+
+test("chat: an image over the provider limit is refused up front for anthropic, with no provider call", async () => {
+    const MB = 1024 * 1024;
+    const saved = process.env.JARVIS_ATTACHMENT_MAX_UPLOAD_BYTES;
+    process.env.JARVIS_ATTACHMENT_MAX_UPLOAD_BYTES = String(8 * MB);
+    try {
+        const big = Buffer.concat([PNG, Buffer.alloc(5 * MB + 1024)]);
+        const meta = await (await upload(big, { "Content-Type": "image/png", "X-File-Name": "huge.png" })).json() as { ref: string };
+        const s = await open();
+        const before = requests.length;
+        const id = crypto.randomUUID();
+        await assert.rejects(
+            s.client.request({ type: "chat", id, content: "look", model: "claude/claude-sonnet-5-5", attachments: [{ name: "huge.png", mime: "image/png", ref: meta.ref }] } as any),
+            (e: unknown) => e instanceof ServerError && e.code === "ATTACHMENT_TOO_LARGE" && e.requestId === id && /5 MB/.test(e.message),
+        );
+        assert.equal(requests.length, before);
+        await s.client.request({ type: "chat", content: "look", model: "fake/fake-vision", attachments: [{ name: "huge.png", mime: "image/png", ref: meta.ref }] });
+        assert.equal(imageParts(lastChat().body).length, 1);
+        s.close();
+    } finally {
+        if (saved === undefined) delete process.env.JARVIS_ATTACHMENT_MAX_UPLOAD_BYTES; else process.env.JARVIS_ATTACHMENT_MAX_UPLOAD_BYTES = saved;
+    }
+});
+
+test("chat: an oversize image already in history becomes a placeholder instead of failing the turn", async () => {
+    const MB = 1024 * 1024;
+    const saved = process.env.JARVIS_ATTACHMENT_MAX_UPLOAD_BYTES;
+    process.env.JARVIS_ATTACHMENT_MAX_UPLOAD_BYTES = String(8 * MB);
+    try {
+        const big = Buffer.concat([PNG, Buffer.alloc(5 * MB + 1024)]);
+        const meta = await (await upload(big, { "Content-Type": "image/png", "X-File-Name": "old-huge.png" })).json() as { ref: string };
+        const sessionId = `sess-switch-${crypto.randomUUID()}`;
+        const s = await open();
+        await s.client.request({ type: "chat", content: "look", sessionId, model: "fake/fake-vision", attachments: [{ name: "old-huge.png", mime: "image/png", ref: meta.ref }] });
+        assert.equal(imageParts(lastChat().body).length, 1);
+        const before = requests.length;
+        const end = await s.client.request({ type: "chat", content: "and now?", sessionId, model: "claude/claude-sonnet-5-5" });
+        assert.equal(end.fullResponse, "claude says hi");
+        const call = requests.slice(before).find(r => r.url.endsWith("/v1/messages"))!;
+        const blocks = call.body.messages.flatMap((m: any) => m.content);
+        assert.equal(blocks.filter((b: any) => b.type === "image").length, 0);
+        assert.ok(blocks.some((b: any) => b.type === "text" && /\[image: old-huge\.png\]/.test(b.text)));
+        s.close();
+    } finally {
+        if (saved === undefined) delete process.env.JARVIS_ATTACHMENT_MAX_UPLOAD_BYTES; else process.env.JARVIS_ATTACHMENT_MAX_UPLOAD_BYTES = saved;
+    }
+});
+
+test("chat: an image without text is accepted and reaches each provider as a valid user turn", async () => {
+    const s = await open();
+    const attachments = [{ name: "only.png", mime: "image/png", data: PNG.toString("base64") }];
+    await s.client.request({ type: "chat", attachments, model: "fake/fake-vision" } as any);
+    const user = lastChat().body.messages.filter((m: any) => m.role === "user").pop();
+    assert.deepEqual(user.content, [{ type: "image_url", image_url: { url: dataUrl } }]);
+
+    const before = requests.length;
+    await s.client.request({ type: "chat", attachments, model: "claude/claude-sonnet-5-5" } as any);
+    const call = requests.slice(before).find(r => r.url.endsWith("/v1/messages"))!;
+    const first = call.body.messages[0].content;
+    assert.equal(first.length, 1);
+    assert.equal(first[0].type, "image");
+    assert.equal(first[0].source.media_type, "image/png");
+
+    await assert.rejects(
+        s.client.request({ type: "chat", content: "" } as any),
+        (e: unknown) => e instanceof ServerError && e.code === "VALIDATION_ERROR" && !!e.requestId,
+    );
+    await assert.rejects(
+        s.client.request({ type: "chat", attachments: [] } as any),
+        (e: unknown) => e instanceof ServerError && e.code === "VALIDATION_ERROR",
+    );
     s.close();
 });
