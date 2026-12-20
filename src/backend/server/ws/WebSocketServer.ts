@@ -6,7 +6,7 @@ import type { AuthenticatedClient } from "../../types/ws";
 import connectionManager from "./ConnectionManager";
 import deviceRegistry from "./DeviceRegistry";
 import streamManager from "./StreamManager";
-import { validateMessage } from "../../../shared/protocol";
+import { validateMessage, WS_SUBPROTOCOL, WS_BEARER_SUBPROTOCOL_PREFIX } from "../../../shared/protocol";
 import MessageRouter from "./MessageRouter";
 import authService from "../../auth/AuthService";
 import Log from "../../Log";
@@ -59,6 +59,7 @@ class JarvisWebSocketServer {
             path: "/ws",
             maxPayload: this.MAX_PAYLOAD,
             perMessageDeflate: false,
+            handleProtocols: (protocols) => protocols.has(WS_SUBPROTOCOL) ? WS_SUBPROTOCOL : false,
         });
 
         this.wss.on("connection", (ws, req) => {
@@ -92,7 +93,7 @@ class JarvisWebSocketServer {
                 return;
             }
             Log.warn("WS rejected: missing API key", { remoteAddress });
-            ws.close(4001, "Missing API key: send it as an Authorization: Bearer header");
+            ws.close(4001, "Missing API key: send it as an Authorization: Bearer header or a jarvis.bearer.<key> subprotocol");
             return;
         }
 
@@ -172,7 +173,7 @@ class JarvisWebSocketServer {
 
         const result = validateMessage(parsed);
         if (!result.success) {
-            this.sendError(client.ws, "VALIDATION_ERROR", result.error);
+            this.sendError(client.ws, "VALIDATION_ERROR", result.error, this.bestEffortRequestId(parsed));
             return;
         }
 
@@ -190,6 +191,12 @@ class JarvisWebSocketServer {
         MessageRouter.routeBinary(client, messageId, audioData);
     }
 
+    private bestEffortRequestId(parsed: unknown): string | undefined {
+        if (!parsed || typeof parsed !== "object") return undefined;
+        const id = (parsed as { id?: unknown }).id;
+        return typeof id === "string" && id.length > 0 && id.length <= 128 ? id : undefined;
+    }
+
     private hasQueryKey(req: IncomingMessage): boolean {
         try {
             return new URL(req.url || "/", "http://localhost").searchParams.has("key");
@@ -199,10 +206,20 @@ class JarvisWebSocketServer {
     }
 
     private extractApiKey(req: IncomingMessage): string | null {
-        // Only the Authorization header is accepted: a key in the URL query ends up
-        // in proxy/access logs, history and Referer headers (sec L2).
         const authHeader = req.headers.authorization;
         if (authHeader?.startsWith("Bearer ")) return authHeader.slice(7);
+
+        const offered = req.headers["sec-websocket-protocol"];
+        if (typeof offered === "string") {
+            const tokens = offered.split(",").map(t => t.trim());
+            if (tokens.includes(WS_SUBPROTOCOL)) {
+                const bearer = tokens.find(t => t.startsWith(WS_BEARER_SUBPROTOCOL_PREFIX));
+                if (bearer) {
+                    const key = bearer.slice(WS_BEARER_SUBPROTOCOL_PREFIX.length);
+                    if (key) return key;
+                }
+            }
+        }
 
         return null;
     }
