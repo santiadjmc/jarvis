@@ -80,8 +80,8 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
         // Conversation ownership is bound to the authenticating key, so a client
         // claiming another key's deviceId can never reach that device's history.
         const deviceId = client.metadata?.deviceId as string | undefined;
-        const identity = deviceId ? `${client.apiKeyId}:${deviceId}` : client.id;
-        const sessionKey = (message.sessionId as string | undefined) || `session-${identity}`;
+        const identity = client.apiKeyId;
+        const sessionKey = (message.sessionId as string | undefined) || `session-${deviceId ? `${client.apiKeyId}:${deviceId}` : client.id}`;
 
         if (this.chatQueue.has(requestId) || streamManager.get(requestId)) {
             this.sendError(client.id, "DUPLICATE_REQUEST", `Request ${requestId} is already in progress.`, requestId);

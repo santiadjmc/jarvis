@@ -88,6 +88,10 @@ class StreamManager {
         return this.activeStreams.size;
     }
 
+    getAll(): ActiveStream[] {
+        return Array.from(this.activeStreams.values());
+    }
+
     getClientStreams(clientId: string): ActiveStream[] {
         return Array.from(this.activeStreams.values()).filter(s => s.clientId === clientId);
     }

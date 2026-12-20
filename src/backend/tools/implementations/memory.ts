@@ -1,5 +1,6 @@
 import { addMemoryDetailed, searchMemory, memoryCount, listMemories, deleteMemory } from "../../agent/Memory/memoryStore";
 import { repos } from "../../db/repositories";
+import connectionManager from "../../server/ws/ConnectionManager";
 import { guardsEnabled, logGuard } from "../../utils/provenance";
 import type { ToolContext, ToolResult, ToolSpec } from "../types";
 
@@ -127,7 +128,8 @@ const searchHistory: ToolSpec = {
         const count = Math.max(1, Math.min(10, Number(params.count ?? 5)));
         try {
             // Scoped to the caller's own conversations; never leaks another client's history.
-            const hits = repos().conversations.searchMessages(query, { limit: count, clientId: ctx.clientId });
+            const owner = connectionManager.get(ctx.clientId)?.apiKeyId;
+            const hits = repos().conversations.searchMessages(query, owner ? { limit: count, owner } : { limit: count, clientId: ctx.clientId });
             const results = hits.map(h => ({
                 conversationId: h.conversation.id,
                 role: h.message.role,
