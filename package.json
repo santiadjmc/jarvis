@@ -75,6 +75,6 @@
     "puppeteer@25.19.0": true
   },
   "optionalDependencies": {
-    "sherpa-onnx-node": "~1.12.40"
+    "sherpa-onnx-node": "~1.13.8"
   }
 }
