@@ -484,6 +484,26 @@ test("speak without a TTS engine answers TTS_UNAVAILABLE for the same request", 
     s.close();
 });
 
+test("speak: a key without voice:receive is refused with PERMISSION_DENIED for that request", async () => {
+    const limited = testKey("itest-nospeak", "user", ["chat:send"]);
+    const s = await open(limited.key);
+    await assert.rejects(s.client.request({ type: "speak", text: "Hello." }), (err: unknown) => err instanceof ServerError && err.code === "PERMISSION_DENIED" && !!err.requestId);
+    s.close();
+});
+
+test("speak: a synthesis failure is reported to the client instead of leaving it waiting", async () => {
+    const tts = (await import("../voice/TtsService")).default;
+    const original = tts.synthesize;
+    (tts as any).synthesize = async () => { throw new Error("piper crashed"); };
+    try {
+        const s = await open();
+        await assert.rejects(s.client.request({ type: "speak", text: "Hello." }), (err: unknown) => err instanceof ServerError && err.code === "VOICE_ERROR" && !!err.requestId && !/piper crashed/.test(err.message));
+        s.close();
+    } finally {
+        (tts as any).synthesize = original;
+    }
+});
+
 test("the voice client message is accepted by the schema but has no handler yet", async () => {
     const s = await open();
     const sent = s.client.send({ type: "voice" });

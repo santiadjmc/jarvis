@@ -26,6 +26,17 @@ export function registerMessageHandlers(): void {
 
     messageRouter.register("speak", (client, message) => {
         if (message.type !== "speak") return;
+        if (!authService.hasPermission(client.apiKeyId, "voice:receive")) {
+            Log.warn("Speak rejected: missing voice:receive permission", { clientId: client.id, role: client.role });
+            connectionManager.send(client.id, JSON.stringify({
+                type: "error",
+                id: crypto.randomUUID(),
+                code: "PERMISSION_DENIED",
+                message: "This API key is not allowed to request speech.",
+                requestId: message.id,
+            }));
+            return;
+        }
         void (async () => {
             try {
                 const synth = await ttsService.synthesize(message.text);
@@ -51,6 +62,13 @@ export function registerMessageHandlers(): void {
                 }));
             } catch (err: any) {
                 Log.warn("Speak synthesis failed", { error: err.message });
+                connectionManager.send(client.id, JSON.stringify({
+                    type: "error",
+                    id: crypto.randomUUID(),
+                    code: "VOICE_ERROR",
+                    message: "Speech synthesis failed.",
+                    requestId: message.id,
+                }));
             }
         })();
     });
