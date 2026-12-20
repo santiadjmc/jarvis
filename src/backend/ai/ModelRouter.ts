@@ -3,10 +3,28 @@ import llmClient from "./LLMClient";
 import Log from "../Log";
 
 export type RouteTier = "fast" | "deep";
+export type RouteSource = "message" | "session" | "tier" | "routing";
+export type RoutingMode = "heuristic" | "classifier" | "fast" | "deep";
 
-interface RouteResult {
+export interface RouteResult {
     model: string;
     tier: RouteTier;
+    source: RouteSource;
+}
+
+export interface RouteInput {
+    content: string;
+    model?: string;
+    tier?: "auto" | "fast" | "deep";
+    sessionOverride?: string;
+    sessionKey?: string;
+}
+
+export class UnknownModelError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "UnknownModelError";
+    }
 }
 
 const CLASSIFIER_SYSTEM_PROMPT = `You are the routing classifier for Jarvis. Based ONLY on whether answering the user query requires deep multi-step reasoning, reply with exactly YES or NO.
@@ -20,53 +38,107 @@ Query: "Tell me a joke." -> NO
 Query: "The square root of 2 is irrational, please prove it in simple steps." -> YES
 Now answer only YES or NO for the query below.`;
 
-const DEEP_PATTERNS: RegExp[] = [
+const STRONG_PATTERNS: RegExp[] = [
     /(^|\s)(prove|proof|derive|derivation)\b/i,
-    /(^|\s)(calculate|compute|solve|evaluate)\b/i,
     /(^|\s)(equation|formula|algebra|calculus|integral|differentiat|logarithm)\b/i,
     /[0-9](\s*[+\-*/^×÷]\s*[0-9])+/,
-    /(^|\s)(refactor|debug|optimize|optimise|architect|architecture|code review)\b/i,
+    /(^|\s)(refactor|debug|optimi[sz]e|architect|architecture|code review)\b/i,
     /(^|\s)(algorithm|data structure|function signature|implement a|design a)\b/i,
-    /(^|\s)(compare|contrast|analyze|analyse|synthesize|synthesise|evaluate)\b/i,
-    /(^|\s)(plan|planning|strategy|roadmap|workflow|step-by-step)\b/i,
 ];
 
+const WEAK_PATTERNS: RegExp[] = [
+    /(^|\s)(calculate|compute|solve|evaluate)\b/i,
+    /(^|\s)(compare|contrast|versus)\b/i,
+    /(^|\s)(analy[sz]e|analysis|synthesi[sz]e)\b/i,
+    /(^|\s)(plan|planning|strategy|roadmap|workflow)\b/i,
+    /(^|\s)(step[- ]by[- ]step|trade-?offs|pros and cons)\b/i,
+];
+
+const LONG_REQUEST_WORDS = 30;
+const CLASSIFIER_CACHE_MS = 60_000;
+
+export function parseRoutingMode(raw: string | undefined): RoutingMode {
+    switch ((raw || "").trim().toLowerCase()) {
+        case "classifier": return "classifier";
+        case "fast":
+        case "always_fast": return "fast";
+        case "deep":
+        case "always_deep": return "deep";
+        default: return "heuristic";
+    }
+}
+
+export function heuristicIsDeep(text: string): boolean {
+    if (STRONG_PATTERNS.some(p => p.test(text))) return true;
+    const weak = WEAK_PATTERNS.filter(p => p.test(text)).length;
+    if (weak >= 2) return true;
+    return weak === 1 && text.split(" ").length >= LONG_REQUEST_WORDS;
+}
+
 class ModelRouter {
-    async route(content: string, requestedModel?: string): Promise<RouteResult> {
-        if (requestedModel) {
-            const model = modelManager.resolveAlias(requestedModel);
-            return { model, tier: modelManager.isSameModel(model, modelManager.getDeep()) ? "deep" : "fast" };
+    now: () => number = Date.now;
+    private classified = new Map<string, { at: number; deep: boolean }>();
+
+    async route(input: RouteInput): Promise<RouteResult> {
+        if (input.model) {
+            const checked = modelManager.validate(input.model);
+            if (!checked.id) throw new UnknownModelError(checked.error ?? `Unknown model "${input.model}".`);
+            return { model: checked.id, tier: this.tierOf(checked.id), source: "message" };
         }
 
-        const routingMode = (process.env.JARVIS_ROUTING || "auto").toLowerCase();
-        if (routingMode === "always_fast") return { model: modelManager.getActive(), tier: "fast" };
-        if (routingMode === "always_deep") return { model: modelManager.getDeep(), tier: "deep" };
+        if (input.sessionOverride) {
+            const checked = modelManager.validate(input.sessionOverride);
+            if (checked.id) return { model: checked.id, tier: this.tierOf(checked.id), source: "session" };
+            Log.warn("Ignoring invalid session model override", { model: input.sessionOverride, error: checked.error });
+        }
 
-        const text = content.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-        if (text.split(" ").length < 4) return { model: modelManager.getActive(), tier: "fast" };
+        if (input.tier === "fast") return { model: modelManager.getActive(), tier: "fast", source: "tier" };
+        if (input.tier === "deep") return { model: modelManager.getDeep(), tier: "deep", source: "tier" };
 
+        const mode = parseRoutingMode(process.env.JARVIS_ROUTING);
+        if (mode === "fast") return this.byTier("fast");
+        if (mode === "deep") return this.byTier("deep");
+
+        const text = input.content.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+        if (text.split(" ").length < 4) return this.byTier("fast");
+
+        if (mode === "classifier") {
+            const deep = await this.classify(text, input.sessionKey);
+            if (deep !== null) return this.byTier(deep ? "deep" : "fast");
+        }
+
+        const deep = heuristicIsDeep(text);
+        this.logRoute(text, deep ? "deep" : "fast", "heuristic");
+        return this.byTier(deep ? "deep" : "fast");
+    }
+
+    private byTier(tier: RouteTier): RouteResult {
+        return { model: tier === "deep" ? modelManager.getDeep() : modelManager.getActive(), tier, source: "routing" };
+    }
+
+    private tierOf(model: string): RouteTier {
+        return modelManager.isSameModel(model, modelManager.getDeep()) ? "deep" : "fast";
+    }
+
+    private async classify(text: string, sessionKey: string | undefined): Promise<boolean | null> {
+        const key = sessionKey ?? "";
+        const now = this.now();
+        const hit = sessionKey ? this.classified.get(key) : undefined;
+        if (hit && now - hit.at < CLASSIFIER_CACHE_MS) {
+            this.logRoute(text, hit.deep ? "deep" : "fast", "classifier-cache");
+            return hit.deep;
+        }
         const startedAt = Date.now();
-        const classified = await this.classifyWithFastModel(text);
-        const classifyMs = Date.now() - startedAt;
-
-        if (classified === false) {
-            this.logRoute(text, { model: modelManager.getActive(), tier: "fast" }, classifyMs, "classifier");
-            return { model: modelManager.getActive(), tier: "fast" };
-        }
-        if (classified === true) {
-            this.logRoute(text, { model: modelManager.getDeep(), tier: "deep" }, classifyMs, "classifier");
-            return { model: modelManager.getDeep(), tier: "deep" };
-        }
-
-        for (const pattern of DEEP_PATTERNS) {
-            if (pattern.test(text)) {
-                this.logRoute(text, { model: modelManager.getDeep(), tier: "deep" }, classifyMs, "pattern-fallback");
-                return { model: modelManager.getDeep(), tier: "deep" };
+        const verdict = await this.classifyWithFastModel(text);
+        if (verdict === null) return null;
+        if (sessionKey) {
+            this.classified.set(key, { at: this.now(), deep: verdict });
+            if (this.classified.size > 500) {
+                for (const [k, v] of this.classified) if (this.now() - v.at >= CLASSIFIER_CACHE_MS) this.classified.delete(k);
             }
         }
-
-        this.logRoute(text, { model: modelManager.getActive(), tier: "fast" }, classifyMs, "default");
-        return { model: modelManager.getActive(), tier: "fast" };
+        this.logRoute(text, verdict ? "deep" : "fast", "classifier", Date.now() - startedAt);
+        return verdict;
     }
 
     private async classifyWithFastModel(content: string): Promise<boolean | null> {
@@ -90,14 +162,8 @@ class ModelRouter {
         }
     }
 
-    private logRoute(content: string, result: RouteResult, classifyMs: number, source: string): void {
-        Log.debug("Model routing decision", {
-            tier: result.tier,
-            model: result.model,
-            source,
-            classifyMs,
-            snippet: content.slice(0, 80),
-        });
+    private logRoute(content: string, tier: RouteTier, source: string, classifyMs?: number): void {
+        Log.debug("Model routing decision", { tier, source, classifyMs, snippet: content.slice(0, 80) });
     }
 }
 

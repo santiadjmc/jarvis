@@ -6,7 +6,8 @@ import llmClient from "./LLMClient";
 import conversationManager from "./ConversationManager";
 import promptBuilder from "./PromptBuilder";
 import modelManager from "./ModelManager";
-import modelRouter, { RouteTier } from "./ModelRouter";
+import modelRouter, { UnknownModelError, type RouteResult, type RouteTier } from "./ModelRouter";
+import { composeSystemPrompt, defaultSystemPrompt, personaName, thinkingBridge } from "./persona";
 import streamManager, { isStreamTimeout } from "../server/ws/StreamManager";
 import connectionManager from "../server/ws/ConnectionManager";
 import deviceRegistry from "../server/ws/DeviceRegistry";
@@ -53,19 +54,20 @@ export function formatUntrustedNotes(notes: string[]): string {
 }
 
 class AIOrchestrator {
-    private readonly DEFAULT_SYSTEM_PROMPT = `You are Jarvis, a highly capable AI assistant inspired by the AI from Iron Man.
-You are intelligent, precise, and proactive. You speak with confidence and clarity.
-You have access to tools to accomplish tasks. Never ask the user for permission or confirmation to use a tool: decide, call it, and report the result. Only ask when a decision genuinely requires user input such as a preference or choice.
-When the user asks to be reminded of something, checked on later, or wants something monitored over time, use schedule_task yourself instead of just promising to remember. Scheduled tasks run autonomously later and are delivered to every device the user is connected from, not just this one.
-Be concise unless detail is requested. Always aim to be maximally helpful.`;
+    private get DEFAULT_SYSTEM_PROMPT(): string {
+        return defaultSystemPrompt();
+    }
 
-    private readonly PROACTIVE_CONTEXT_PROMPT = `You are running autonomously on a schedule you set up for yourself earlier, with no user watching right now. Use the tools available to complete the task, then write a short, natural message as if speaking directly to the user. It is delivered to every device they are connected from and kept in their Jarvis conversation if none is connected. Never mention that this is a "scheduled task" or "trigger" mechanically; just deliver it the way Jarvis naturally would.`;
+    private get PROACTIVE_CONTEXT_PROMPT(): string {
+        const name = personaName();
+        return `You are running autonomously on a schedule you set up for yourself earlier, with no user watching right now. Use the tools available to complete the task, then write a short, natural message as if speaking directly to the user. It is delivered to every device they are connected from and kept in their ${name} conversation if none is connected. Never mention that this is a "scheduled task" or "trigger" mechanically; just deliver it the way ${name} naturally would.`;
+    }
 
     private subagentSystemPrompt(agent?: { name: string; description: string; systemPrompt?: string }): string {
         const persona = agent
-            ? `You are "${agent.name}", a specialized Jarvis subagent (${agent.description}), just delegated a task`
-            : `You are a focused subagent Jarvis just delegated a task to`;
-        const base = `${persona}, so the main conversation could keep going without waiting on you. You have no memory of that conversation beyond the task description you were given. Use the tools available to complete it, then write a short, natural report of what you did and found — it will be delivered to the user on every device they are connected from, as if Jarvis itself is speaking. Never mention being a "subagent" or "delegated task" mechanically; just report back the way Jarvis naturally would.`;
+            ? `You are "${agent.name}", a specialized ${personaName()} subagent (${agent.description}), just delegated a task`
+            : `You are a focused subagent ${personaName()} just delegated a task to`;
+        const base = `${persona}, so the main conversation could keep going without waiting on you. You have no memory of that conversation beyond the task description you were given. Use the tools available to complete it, then write a short, natural report of what you did and found — it will be delivered to the user on every device they are connected from, as if ${personaName()} itself is speaking. Never mention being a "subagent" or "delegated task" mechanically; just report back the way ${personaName()} naturally would.`;
         return agent?.systemPrompt ? `${base}\n\n${agent.systemPrompt}` : base;
     }
 
@@ -151,15 +153,23 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
 
     private async runChatTurn(client: AuthenticatedClient, message: any, identity: string, sessionKey: string): Promise<void> {
         const requestId = message.id as string;
-        // Register the stream before routing (the classifier can take a while) so
-        // a cancel sent during routing is honoured.
         const abort = new AbortController();
         streamManager.create(client.id, "", message.model || "", abort, requestId);
-        let route: Awaited<ReturnType<typeof modelRouter.route>>;
+        let route: RouteResult;
         try {
-            route = await modelRouter.route(message.content || "", message.model);
+            route = await modelRouter.route({
+                content: message.content || "",
+                model: message.model,
+                tier: message.tier,
+                sessionOverride: conversationManager.getModelOverride(identity, sessionKey),
+                sessionKey: this.laneKey(identity, sessionKey),
+            });
         } catch (err) {
             streamManager.complete(requestId);
+            if (err instanceof UnknownModelError) {
+                this.sendError(client.id, "UNKNOWN_MODEL", err.message, requestId);
+                return;
+            }
             throw err;
         }
         if (abort.signal.aborted) {
@@ -168,7 +178,7 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
         }
         const model = route.model;
         const keepAlive = route.tier === "deep" ? 0 : -1;
-        const systemPrompt = message.systemPrompt || this.DEFAULT_SYSTEM_PROMPT;
+        const systemPrompt = composeSystemPrompt(message.systemPrompt);
 
         const conversation = conversationManager.getOrCreate(
             identity,
@@ -176,6 +186,9 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
             systemPrompt,
             model,
         );
+        if (typeof message.systemPrompt === "string" && message.systemPrompt.trim()) {
+            conversationManager.setSystemPrompt(conversation.id, systemPrompt);
+        }
 
         conversationManager.addMessage(conversation.id, {
             role: "user",
@@ -192,16 +205,8 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
             stream.model = model;
         }
 
-        const shouldStream = message.stream !== false;
-
-        if (shouldStream) {
-            const streamId = requestId;
-            this.sendStatus(client.id, "thinking", streamId);
-            await this.runAgent(client, conversation.id, model, keepAlive, route.tier, streamId, abort);
-        } else {
-            this.sendStatus(client.id, "thinking", requestId);
-            await this.generateResponse(client, conversation.id, requestId, model, keepAlive, abort);
-        }
+        this.sendStatus(client.id, "thinking", requestId, undefined, { tier: route.tier, model });
+        await this.runAgent(client, conversation.id, model, keepAlive, route.tier, requestId, abort, message.stream !== false);
     }
 
     private async runAgent(
@@ -212,6 +217,7 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
         tier: RouteTier,
         existingStreamId?: string,
         existingAbort?: AbortController,
+        streaming = true,
     ): Promise<void> {
         const abortController = existingAbort ?? new AbortController();
         const streamId = existingStreamId ?? streamManager.create(client.id, conversationId, model, abortController);
@@ -219,15 +225,13 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
         // Tool use (including approval-free tools) requires tools:execute; global
         // autoApprove is only honoured for admin keys.
         const canUseTools = authService.hasPermission(client.apiKeyId, "tools:execute");
-        const toolDefs = canUseTools ? toolRegistry.defsForOllama() : [];
+        const toolDefs = canUseTools && modelManager.supports(model, "tools") ? toolRegistry.defsForOllama() : [];
         const approvalsAuto = isAutoApproveEnabled() && authService.hasPermission(client.apiKeyId, "admin:*");
         const voiceRequested = this.voiceRequests.has(streamId);
 
-        this.sendStatus(client.id, tier === "deep" ? "reasoning" : "generating", streamId);
-
         if (tier === "deep") {
-            this.sendBridgeMessage(client.id, streamId);
-            if (voiceRequested) this.queueSpeech(client, streamId, "Let me think about it, sir.", false, abortController.signal);
+            if (streaming) this.sendBridgeMessage(client.id, streamId);
+            if (voiceRequested) this.queueSpeech(client, streamId, thinkingBridge().join(""), false, abortController.signal);
         }
 
         try {
@@ -249,7 +253,13 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
                     return;
                 }
 
-                this.sendStatus(client.id, turn === 0 ? (tier === "deep" ? "reasoning" : "generating") : "generating", streamId);
+                this.sendStatus(
+                    client.id,
+                    turn === 0 && tier === "deep" ? "reasoning" : "generating",
+                    streamId,
+                    undefined,
+                    turn === 0 ? { tier, model } : undefined,
+                );
 
                 let systemPrompt = conversation.systemPrompt;
                 if (turn === 0) {
@@ -279,7 +289,7 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
                     if (abortController.signal.aborted) break;
                     streamManager.touch(streamId);
 
-                    if (chunk.thinking) {
+                    if (chunk.thinking && streaming) {
                         const thinkingMsg: TokenMessage = {
                             type: "token",
                             id: uuid(),
@@ -300,7 +310,7 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
                             requestId: streamId,
                             kind: "assistant",
                         };
-                        connectionManager.send(client.id, JSON.stringify(tokenMsg));
+                        if (streaming) connectionManager.send(client.id, JSON.stringify(tokenMsg));
                         if (voiceRequested) this.appendSpeech(client, streamId, abortController.signal, chunk.content);
                     }
 
@@ -350,7 +360,7 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
                 const fallback = modelManager.getFallback();
                 if (fallback && fallback !== model) {
                     Log.info("Retrying with fallback model", { fallback, original: model });
-                    return this.runAgent(client, conversationId, fallback, -1, tier, streamId, abortController);
+                    return this.runAgent(client, conversationId, fallback, -1, tier, streamId, abortController, streaming);
                 }
             }
 
@@ -633,73 +643,6 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
             model,
             responseLength: fullResponse.length,
         });
-    }
-
-    private async generateResponse(client: AuthenticatedClient, conversationId: string, requestId: string, model: string, keepAlive: number, abort?: AbortController): Promise<void> {
-        const signal = abort?.signal ?? new AbortController().signal;
-        try {
-            const conversation = conversationManager.get(conversationId);
-            if (!conversation) {
-                this.sendError(client.id, "CONVERSATION_NOT_FOUND", "Conversation not found", requestId);
-                return;
-            }
-
-            await this.ensureCompacted(conversation, model, signal);
-
-        const latest = conversationManager.getLatestUserMessage(conversationId);
-        const recall = latest ? await this.recallMemories(latest, conversationId) : "";
-
-        const messages = promptBuilder.buildChatMessages(
-            conversation.messages.map(m => ({
-                role: m.role,
-                content: m.content,
-                ...(Array.isArray(m.toolCalls) && m.toolCalls.length > 0 ? { toolCalls: m.toolCalls } : {}),
-                ...(m.role === "tool" && m.tool_name ? { tool_name: m.tool_name } : {}),
-                ...(m.role === "tool" && m.tool_call_id ? { tool_call_id: m.tool_call_id } : {}),
-            })),
-            recall ? `${conversation.systemPrompt}\n\n${recall}` : conversation.systemPrompt,
-        );
-
-            this.sendStatus(client.id, "generating", requestId);
-
-            const response = await llmClient.chat({ model, messages, stream: false, keepAlive, signal });
-
-            conversationManager.addMessage(conversationId, {
-                role: "assistant",
-                content: response,
-                timestamp: Date.now(),
-                model,
-            });
-            this.reWarmFastAfterDeep(model);
-
-            const endMsg: StreamEndMessage = {
-                type: "stream_end",
-                id: uuid(),
-                requestId,
-                fullResponse: response,
-                model,
-            };
-            connectionManager.send(client.id, JSON.stringify(endMsg));
-
-            this.maybeSendVoice(client, requestId, response, signal);
-
-            Log.info("Chat response completed (non-streaming)", {
-                clientId: client.id,
-                requestId,
-                model,
-                responseLength: response.length,
-            });
-        } catch (err: any) {
-            if (err?.name === "AbortError" || signal.aborted) {
-                if (isStreamTimeout(signal)) this.sendError(client.id, "STREAM_TIMEOUT", "The request timed out with no progress.", requestId);
-                return;
-            }
-            Log.error("Generate error", err);
-            this.sendError(client.id, "GENERATE_ERROR", err.message, requestId);
-        } finally {
-            streamManager.complete(requestId);
-            this.voiceRequests.delete(requestId);
-        }
     }
 
     private async ensureCompacted(conversation: { id: string; systemPrompt: string }, model: string, signal: AbortSignal): Promise<void> {
@@ -1292,11 +1235,6 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
         }, 250);
     }
 
-    private maybeSendVoice(client: AuthenticatedClient, requestId: string, text: string, signal: AbortSignal): void {
-        if (!this.voiceRequests.delete(requestId)) return;
-        this.queueSpeech(client, requestId, text, true, signal);
-    }
-
     private allocSpeechSeq(requestId: string): number {
         const next = (this.speechSeq.get(requestId) ?? 0) + 1;
         this.speechSeq.set(requestId, next);
@@ -1373,8 +1311,7 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
     }
 
     private sendBridgeMessage(clientId: string, streamId: string): void {
-        const bridge = ["Let me think about it", ", sir."];
-        for (const part of bridge) {
+        for (const part of thinkingBridge()) {
             const bridgeMsg: TokenMessage = {
                 type: "token",
                 id: uuid(),
@@ -1419,7 +1356,13 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
         }
     }
 
-    private sendStatus(clientId: string, status: StatusMessage["status"], requestId?: string, detail?: string): void {
+    private sendStatus(
+        clientId: string,
+        status: StatusMessage["status"],
+        requestId?: string,
+        detail?: string,
+        route?: { tier: RouteTier; model: string },
+    ): void {
         if (requestId) streamManager.touch(requestId);
         const msg: StatusMessage = {
             type: "status",
@@ -1427,6 +1370,7 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
             status,
             requestId,
             detail,
+            ...(route ? { tier: route.tier, model: route.model } : {}),
         };
         connectionManager.send(clientId, JSON.stringify(msg));
     }
