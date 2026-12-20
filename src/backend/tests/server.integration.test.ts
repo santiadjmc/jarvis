@@ -29,6 +29,7 @@ import { loadConfig } from "../config/jarvisConfig";
 import authService from "../auth/AuthService";
 import connectionManager from "../server/ws/ConnectionManager";
 import conversationManager from "../ai/ConversationManager";
+import aiOrchestrator from "../ai";
 import { closeDb } from "../db/connection";
 import { repos } from "../db/repositories";
 import { execFileSync } from "node:child_process";
@@ -87,6 +88,22 @@ function slowStream(signal: AbortSignal | undefined): Response {
     return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
 }
 
+function pacedStream(tag: string, signal: AbortSignal | undefined): Response {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+            for (let i = 0; i < 5; i++) {
+                if (signal?.aborted) break;
+                controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: `${tag}-${i} ` } }] })}\n\n`));
+                await new Promise(r => setTimeout(r, 40));
+            }
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`));
+            controller.close();
+        },
+    });
+    return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+}
+
 function lastOf(messages: Array<{ role: string; content?: string }>, role: string): string {
     for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === role) return String(messages[i].content ?? "");
     return "";
@@ -105,6 +122,8 @@ const fakeFetch = async (url: string, init: { method: string; body?: string; sig
             return new Response(JSON.stringify({ choices: [{ message: { content: user.includes("plain") ? "Plain reply" : "ok" } }] }), { status: 200 });
         }
         chatRequests.push(messages);
+        const paced = /paced (\w+)/.exec(user);
+        if (paced) return pacedStream(paced[1], init.signal);
         if (user.includes("slow")) return slowStream(init.signal);
         if (user.includes("approve file")) {
             return afterTool ? sse(textChunks(["File handled."])) : sse(toolChunks("write_file", { path: toolFile, content: "approved" }));
@@ -999,6 +1018,106 @@ test("autoApprove set over the websocket survives a restart", async () => {
     await again.client.request({ type: "config", action: "set", key: "autoApprove", value: false });
     assert.equal(probe(), "false");
     again.close();
+});
+
+function laneWaiting(owner: Session, sessionId: string): number {
+    const apiKeyId = connectionManager.get(owner.connected.clientId)!.apiKeyId;
+    return (aiOrchestrator as any).chatQueue.waitingCount(`${apiKeyId}\u0000${sessionId}`);
+}
+
+test("chat: two sockets on one session run strictly one turn at a time in arrival order", async () => {
+    const phone = await open();
+    const desktop = await open();
+    const events: string[] = [];
+    phone.client.on("message", m => { if ("requestId" in m) events.push(`phone:${m.type}`); });
+    desktop.client.on("message", m => { if ("requestId" in m) events.push(`desktop:${m.type}`); });
+    const sessionId = "shared-lane";
+    const first = say(phone, sessionId, "paced first");
+    await phone.waitFor("token", m => m.content.startsWith("first-"));
+    const second = say(desktop, sessionId, "paced second");
+    const queued = await desktop.waitFor("status", m => !!m.detail?.startsWith("Queued"));
+    assert.equal(queued.status, "thinking");
+    const [a, b] = await Promise.all([first, second]);
+    assert.equal(a.fullResponse, "first-0 first-1 first-2 first-3 first-4 ");
+    assert.equal(b.fullResponse, "second-0 second-1 second-2 second-3 second-4 ");
+
+    const lastPhone = events.lastIndexOf("phone:stream_end");
+    const firstDesktopToken = events.indexOf("desktop:token");
+    assert.ok(lastPhone !== -1 && firstDesktopToken > lastPhone, "desktop tokens must start after the phone turn ended");
+    assert.equal(events.filter(e => e === "phone:token").length, 5);
+    assert.equal(events.filter(e => e === "desktop:token").length, 5);
+
+    const history = await phone.client.request({ type: "history_get", sessionId });
+    assert.deepEqual(history.messages.map(m => [m.role, m.content]), [
+        ["user", "paced first"],
+        ["assistant", a.fullResponse],
+        ["user", "paced second"],
+        ["assistant", b.fullResponse],
+    ]);
+    assert.equal(sessionRows(sessionId).length, 1);
+    phone.close();
+    desktop.close();
+});
+
+test("chat: a socket that disconnects while queued leaves the queue and the lane keeps working", async () => {
+    const holder = await open();
+    const waiter = await open();
+    const sessionId = "lane-disconnect";
+    const running = say(holder, sessionId, "paced hold");
+    await holder.waitFor("token", m => m.content.startsWith("hold-"));
+    const abandoned = waiter.client.request({ type: "chat", content: "paced abandoned", sessionId }).catch(() => undefined);
+    await waiter.waitFor("status", m => !!m.detail?.startsWith("Queued"));
+    assert.equal(laneWaiting(holder, sessionId), 1);
+    waiter.client.close();
+    await abandoned;
+    const deadline = Date.now() + 2000;
+    while (laneWaiting(holder, sessionId) !== 0 && Date.now() < deadline) await new Promise(r => setTimeout(r, 10));
+    assert.equal(laneWaiting(holder, sessionId), 0);
+    await running;
+    const next = await say(holder, sessionId, "paced after");
+    assert.equal(next.fullResponse, "after-0 after-1 after-2 after-3 after-4 ");
+    const history = await holder.client.request({ type: "history_get", sessionId });
+    assert.deepEqual(history.messages.filter(m => m.role === "user").map(m => m.content), ["paced hold", "paced after"]);
+    holder.close();
+});
+
+test("session_deleted is pushed to the owner's other sockets", async () => {
+    const a = await open();
+    const b = await open();
+    await say(a, "gone-everywhere", "to be removed");
+    await b.waitFor("session_updated", m => m.sessionId === "gone-everywhere");
+    await a.client.request({ type: "session_delete", sessionId: "gone-everywhere" });
+    const pushed = await b.waitFor("session_deleted", m => m.sessionId === "gone-everywhere");
+    assert.ok(pushed.id);
+    const other = await open(grantKey("bystander", ["chat:send", "chat:history"]));
+    await a.client.request({ type: "ping" });
+    assert.equal(other.frames.some(f => f.type === "session_deleted"), false);
+    other.close();
+    a.close();
+    b.close();
+});
+
+test("session_delete fails queued and running turns with CONVERSATION_NOT_FOUND and never recreates the session", async () => {
+    const owner = await open();
+    const other = await open();
+    const sessionId = "lane-deleted";
+    const running = say(owner, sessionId, "paced running");
+    const runningEnded = assert.rejects(running, (e: unknown) => e instanceof ServerError && e.code === "CONVERSATION_NOT_FOUND" && !!e.requestId);
+    await owner.waitFor("token", m => m.content.startsWith("running-"));
+    const queued = other.client.request({ type: "chat", content: "paced queued", sessionId });
+    const queuedEnded = assert.rejects(queued, (e: unknown) => e instanceof ServerError && e.code === "CONVERSATION_NOT_FOUND" && !!e.requestId);
+    await other.waitFor("status", m => !!m.detail?.startsWith("Queued"));
+    await owner.client.request({ type: "session_delete", sessionId });
+    await runningEnded;
+    await queuedEnded;
+    await new Promise(r => setTimeout(r, 300));
+    assert.equal(sessionRows(sessionId).length, 0);
+    assert.equal(conversationManager.getBySession(sessionId), undefined);
+    assert.equal(laneWaiting(owner, sessionId), 0);
+    const fresh = await say(owner, sessionId, "paced fresh");
+    assert.equal(fresh.fullResponse, "fresh-0 fresh-1 fresh-2 fresh-3 fresh-4 ");
+    owner.close();
+    other.close();
 });
 
 test("lockout: repeated bad keys end in close code 4002", async () => {
