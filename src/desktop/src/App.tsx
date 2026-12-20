@@ -1,0 +1,123 @@
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { AppShell } from "@/components/shell/AppShell";
+import { SettingsDialog } from "@/components/shell/SettingsDialog";
+import { Loader, ToastViewport } from "@/components/ui";
+import { resolvePerformance, resolveReducedMotion } from "@/lib/platform";
+import { useConnection, useConnectionStore, useUi, useUiStore } from "@/state/context";
+import { StoresProvider } from "@/state/StoresProvider";
+import type { ConnectionStore } from "@/state/connectionStore";
+import type { UiStore } from "@/state/uiStore";
+import { ConnectingScreen, DisconnectedScreen } from "@/screens/ConnectingScreen";
+import { HomeScreen } from "@/screens/HomeScreen";
+import { SetupScreen } from "@/screens/SetupScreen";
+
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+
+function subscribeReducedMotion(notify: () => void): () => void {
+  if (typeof window.matchMedia !== "function") return () => undefined;
+  const media = window.matchMedia(REDUCED_MOTION_QUERY);
+  media.addEventListener("change", notify);
+  return () => media.removeEventListener("change", notify);
+}
+
+function readReducedMotion(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia(REDUCED_MOTION_QUERY).matches;
+}
+
+function useSystemReducedMotion(): boolean {
+  return useSyncExternalStore(subscribeReducedMotion, readReducedMotion, () => false);
+}
+
+function useApplyPrefs() {
+  const performance = useUi((state) => state.performance);
+  const motion = useUi((state) => state.motion);
+  const platform = useConnection((state) => state.platform);
+  const systemReduced = useSystemReducedMotion();
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.perf = resolvePerformance(performance, platform);
+    root.dataset.motion = resolveReducedMotion(motion, systemReduced) ? "reduced" : "full";
+    root.dataset.platform = platform;
+  }, [performance, motion, platform, systemReduced]);
+}
+
+function usePersistWarning() {
+  const warning = useConnection((state) => state.persistWarning);
+  const connection = useConnectionStore();
+  const ui = useUiStore();
+  useEffect(() => {
+    if (!warning) return;
+    ui.getState().pushToast({
+      tone: "warning",
+      title: "Connected, but not remembered",
+      message: warning,
+      durationMs: 12000,
+    });
+    connection.getState().dismissPersistWarning();
+  }, [warning, connection, ui]);
+}
+
+function Root() {
+  const connection = useConnectionStore();
+  const ui = useUiStore();
+  const phase = useConnection((state) => state.phase);
+  const started = useRef(false);
+  useApplyPrefs();
+  usePersistWarning();
+
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void ui.getState().loadPrefs();
+    void connection.getState().boot();
+  }, [connection, ui]);
+
+  let body;
+  let sidebar = false;
+  switch (phase) {
+    case "booting":
+      body = (
+        <div className="center-stage">
+          <Loader title="Starting Jarvis" />
+        </div>
+      );
+      break;
+    case "connected":
+      sidebar = true;
+      body = <HomeScreen />;
+      break;
+    case "reconnecting":
+      sidebar = true;
+      body = <ConnectingScreen />;
+      break;
+    case "connecting":
+      body = <ConnectingScreen />;
+      break;
+    case "disconnected":
+      body = <DisconnectedScreen />;
+      break;
+    default:
+      body = <SetupScreen />;
+  }
+
+  return (
+    <>
+      <AppShell sidebar={sidebar}>{body}</AppShell>
+      <SettingsDialog />
+      <ToastViewport />
+    </>
+  );
+}
+
+export interface AppProps {
+  connection: ConnectionStore;
+  ui: UiStore;
+}
+
+export function App({ connection, ui }: AppProps) {
+  return (
+    <StoresProvider stores={{ connection, ui }}>
+      <Root />
+    </StoresProvider>
+  );
+}
