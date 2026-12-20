@@ -125,6 +125,35 @@ export const ConfigMessageSchema = z.object({
     value: z.unknown().optional(),
 });
 
+export const SessionsListMessageSchema = z.object({
+    type: z.literal("sessions_list"),
+    id: z.string().uuid(),
+    before: z.string().min(1).max(300).optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+    query: z.string().max(200).optional(),
+});
+
+export const HistoryGetMessageSchema = z.object({
+    type: z.literal("history_get"),
+    id: z.string().uuid(),
+    sessionId: z.string().min(1).max(200),
+    before: z.string().min(1).max(32).optional(),
+    limit: z.number().int().min(1).max(200).optional(),
+});
+
+export const SessionRenameMessageSchema = z.object({
+    type: z.literal("session_rename"),
+    id: z.string().uuid(),
+    sessionId: z.string().min(1).max(200),
+    title: z.string().trim().min(1).max(120),
+});
+
+export const SessionDeleteMessageSchema = z.object({
+    type: z.literal("session_delete"),
+    id: z.string().uuid(),
+    sessionId: z.string().min(1).max(200),
+});
+
 export const ClientMessageSchema = z.discriminatedUnion("type", [
     ChatMessageSchema,
     VoiceMessageSchema,
@@ -142,4 +171,8 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     ModelsSetRoleMessageSchema,
     PingMessageSchema,
     ConfigMessageSchema,
+    SessionsListMessageSchema,
+    HistoryGetMessageSchema,
+    SessionRenameMessageSchema,
+    SessionDeleteMessageSchema,
 ]);
