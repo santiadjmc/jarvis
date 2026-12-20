@@ -1,4 +1,4 @@
-import type { OllamaChatOptions, OllamaToolCall } from "../../types/ai";
+import type { OllamaChatOptions, OllamaToolCall, ThinkingBlock } from "../../types/ai";
 import type { ProviderType } from "../../config/schema";
 
 export interface ChatUsage {
@@ -11,6 +11,7 @@ export interface ChatStreamChunk {
     thinking: string;
     done: boolean;
     toolCalls?: OllamaToolCall[];
+    thinkingBlocks?: ThinkingBlock[];
     /** Present on the final chunk when the provider reports it. */
     usage?: ChatUsage;
     /** Normalised: "stop" | "length" | "tool_calls" | "other". */

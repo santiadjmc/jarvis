@@ -5,6 +5,7 @@ import authService from "../../auth/AuthService";
 import { ownedBy, type MessageRecord } from "../../db/conversationRepository";
 import type { SessionSnapshot } from "../../db/historyPersistence";
 import { repos } from "../../db/repositories";
+import { decodeImageRefs } from "../../attachments/refs";
 import type { HistoryMessage, ServerMessage, ValidatedClientMessage } from "../../../shared/protocol";
 import type { AuthenticatedClient } from "../../types/ws";
 import type { Permission } from "../../types/auth";
@@ -55,7 +56,13 @@ export function toHistoryMessage(r: MessageRecord): HistoryMessage {
     if (r.model) message.model = r.model;
     if (r.toolName) message.toolName = r.toolName;
     if (r.toolCallId) message.toolCallId = r.toolCallId;
-    if (r.imageRef) message.imageRef = r.imageRef;
+    const images = decodeImageRefs(r.imageRef);
+    if (images.length > 0) {
+        message.images = images;
+        message.imageRef = images[0].ref;
+    } else if (r.imageRef && !r.imageRef.startsWith("[")) {
+        message.imageRef = r.imageRef;
+    }
     if (Array.isArray(r.toolCalls) && r.toolCalls.length > 0) {
         const calls = (r.toolCalls as Array<{ id?: unknown; function?: { name?: unknown; arguments?: unknown } }>)
             .filter(c => typeof c?.function?.name === "string")

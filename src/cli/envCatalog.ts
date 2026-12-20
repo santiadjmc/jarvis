@@ -22,7 +22,7 @@ export interface EnvSpec {
 
 const G = {
     server: "Server", auth: "Auth", ai: "AI backend (legacy single provider)", routing: "Routing & agent", tools: "Tools & safety",
-    ctx: "Context & memory", subagents: "Subagents", redis: "Redis", tts: "Text-to-speech", google: "Google", email: "Email", pm: "Process manager", paths: "Paths",
+    attachments: "Attachments & vision", ctx: "Context & memory", subagents: "Subagents", redis: "Redis", tts: "Text-to-speech", google: "Google", email: "Email", pm: "Process manager", paths: "Paths",
 } as const;
 
 export const PLACEHOLDER_MASTER_KEY = "jvs_change_me_this_is_the_admin_key";
@@ -56,6 +56,13 @@ export const ENV_SPECS: EnvSpec[] = [
     { key: "JARVIS_DEVICE_TOOLS", group: G.routing, type: "csv", description: "Device tools: '*', names, or 'none'", default: "*" },
     i("JARVIS_MAX_TOOL_TURNS", G.routing, "Max LLM<->tool round-trips per response (blank/0 = unlimited)", undefined, 0, undefined, true),
     b("JARVIS_AUTO_APPROVE", G.routing, "1 auto-approves risky tools (shell, file writes) without asking", "0"),
+    i("JARVIS_THINKING_BUDGET", G.routing, "Extended-thinking token budget for Claude models on deep turns (min 1024)", "8000", 1024),
+    i("JARVIS_ATTACHMENT_MAX_BYTES", G.attachments, "Max size of one inline (base64) chat attachment in bytes", "5242880", 1),
+    i("JARVIS_ATTACHMENT_MAX_TOTAL_BYTES", G.attachments, "Max total size of the inline attachments of one chat message in bytes", "15728640", 1),
+    i("JARVIS_ATTACHMENT_MAX_TEXT_BYTES", G.attachments, "Max size of a text file inlined into a message in bytes", "262144", 1),
+    i("JARVIS_ATTACHMENT_MAX_UPLOAD_BYTES", G.attachments, "Max size of one POST /api/attachments upload in bytes", "20971520", 1),
+    i("JARVIS_ATTACHMENT_RETENTION_HOURS", G.attachments, "Hours before an unreferenced upload is deleted", "24", 1),
+    i("JARVIS_IMAGE_CONTEXT_TURNS", G.attachments, "How many of the latest image-bearing messages are sent to the model as images; older ones become [image: name] placeholders", "2", 1),
     i("JARVIS_MAX_SUBAGENTS", G.subagents, "Max subagent runs executing at once (extra runs queue)", "3", 1),
     i("JARVIS_SUBAGENT_QUEUE_MAX", G.subagents, "Max subagent runs waiting for a slot before delegation is refused", "10", 0),
     i("JARVIS_SUBAGENT_TIMEOUT_MS", G.subagents, "Default wall-clock limit per subagent run in ms (an agent's timeoutMs overrides it)", "600000", 1000),

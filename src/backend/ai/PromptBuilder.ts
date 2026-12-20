@@ -1,4 +1,5 @@
-import type { OllamaMessage, OllamaTool, OllamaToolCall } from "../types/ai";
+import type { ImagePart, ImageRef, OllamaMessage, OllamaTool, OllamaToolCall, ThinkingBlock } from "../types/ai";
+import type { ImageContext } from "../attachments/context";
 
 interface BuildableMessage {
     role: string;
@@ -6,6 +7,18 @@ interface BuildableMessage {
     tool_name?: string;
     tool_call_id?: string;
     toolCalls?: OllamaToolCall[];
+    images?: ImageRef[];
+    thinkingBlocks?: ThinkingBlock[];
+}
+
+const FAILED_TOOL_RESULT = /^\{"tool":"(?:[^"\\]|\\.)*","success":false[,}]/;
+
+export function toolResultFailed(content: string): boolean {
+    return FAILED_TOOL_RESULT.test(content);
+}
+
+function placeholders(images: ImageRef[]): string {
+    return images.map(i => `[image: ${i.name}]`).join(" ");
 }
 
 class PromptBuilder {
@@ -14,7 +27,7 @@ You are helpful, concise, and direct. Be precise; if you don't know something, s
 You do not request permission, confirmation, or clarification before taking helpful actions.
 When a task requires it, just do it.`;
 
-    buildChatMessages(conversationMessages: BuildableMessage[], systemPrompt?: string): OllamaMessage[] {
+    buildChatMessages(conversationMessages: BuildableMessage[], systemPrompt?: string, imageContext?: ImageContext): OllamaMessage[] {
         const messages: OllamaMessage[] = [];
 
         if (systemPrompt) {
@@ -23,16 +36,26 @@ When a task requires it, just do it.`;
             messages.push({ role: "system", content: this.defaultSystemPrompt });
         }
 
-        for (const msg of conversationMessages) {
-            if (msg.role === "system" && messages.length > 0 && messages[0].role === "system") {
-                continue;
+        let pendingToolImages: Array<{ parts: ImagePart[]; names: string[] }> = [];
+        const flushToolImages = () => {
+            for (const pending of pendingToolImages) {
+                messages.push({ role: "user", content: `Image from the previous tool result: ${pending.names.join(", ")}`, images: pending.parts });
             }
+            pendingToolImages = [];
+        };
+
+        conversationMessages.forEach((msg, index) => {
+            if (msg.role === "system" && messages.length > 0 && messages[0].role === "system") {
+                return;
+            }
+            if (msg.role !== "tool") flushToolImages();
             const entry: OllamaMessage = {
                 role: msg.role as "system" | "user" | "assistant" | "tool",
                 content: msg.content,
             };
             if (msg.role === "assistant" && Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
                 entry.tool_calls = msg.toolCalls;
+                if (msg.thinkingBlocks?.length) entry.thinking_blocks = msg.thinkingBlocks;
             }
             if (msg.role === "tool" && msg.tool_name) {
                 entry.tool_name = msg.tool_name;
@@ -40,13 +63,32 @@ When a task requires it, just do it.`;
             if (msg.role === "tool" && msg.tool_call_id) {
                 entry.tool_call_id = msg.tool_call_id;
             }
+            if (msg.role === "tool" && toolResultFailed(msg.content)) {
+                entry.is_error = true;
+            }
+            if ((msg.role === "user" || msg.role === "tool") && msg.images?.length) {
+                const live = !!imageContext?.vision && imageContext.live.has(index);
+                const parts: ImagePart[] = [];
+                const missing: ImageRef[] = [];
+                for (const image of msg.images) {
+                    const part = live ? imageContext!.parts.get(image.ref) : undefined;
+                    if (part) parts.push(part);
+                    else missing.push(image);
+                }
+                if (missing.length) entry.content = entry.content ? `${entry.content}\n${placeholders(missing)}` : placeholders(missing);
+                if (parts.length) {
+                    if (msg.role === "user") entry.images = parts;
+                    else pendingToolImages.push({ parts, names: msg.images.filter(i => imageContext!.parts.has(i.ref)).map(i => i.name) });
+                }
+            }
             messages.push(entry);
-        }
+        });
+        flushToolImages();
 
         return messages;
     }
 
-    buildAgentMessages(conversationMessages: BuildableMessage[], tools: OllamaTool[], systemPrompt?: string): OllamaMessage[] {
+    buildAgentMessages(conversationMessages: BuildableMessage[], tools: OllamaTool[], systemPrompt?: string, imageContext?: ImageContext): OllamaMessage[] {
         const agentSystem = `${systemPrompt || this.defaultSystemPrompt}
 
 You have access to the tools listed below.
@@ -59,7 +101,7 @@ Rules:
 Available tools:
 ${tools.map(t => `- ${t.function.name}: ${t.function.description}`).join("\n")}`;
 
-        return this.buildChatMessages(conversationMessages, agentSystem);
+        return this.buildChatMessages(conversationMessages, agentSystem, imageContext);
     }
 
     buildEmbeddingText(text: string, maxLength: number = 8000): string {

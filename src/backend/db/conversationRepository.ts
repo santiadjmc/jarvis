@@ -151,6 +151,10 @@ export class ConversationRepository {
         return rows.map(toMessage);
     }
 
+    imageRefInUse(ref: string): boolean {
+        return !!this.db.prepare("SELECT 1 FROM messages WHERE image_ref LIKE ? LIMIT 1").get(`%${ref}%`);
+    }
+
     markTainted(conversationId: string): void {
         this.db.prepare("UPDATE conversations SET tainted = 1 WHERE id = ?").run(conversationId);
     }

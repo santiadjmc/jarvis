@@ -7,6 +7,7 @@ import { getLocalAddresses } from "../utils/network";
 import { consumeConnectToken, getAuthUrl, handleCallback, isConfigured } from "../agent/Google/googleAuth";
 import Log from "../Log";
 import { originAllowed } from "./origins";
+import { attachmentsRouter } from "./attachmentsRoutes";
 
 class Server {
     private app: express.Application;
@@ -29,8 +30,9 @@ class Server {
                 return callback(null, originAllowed(origin));
             },
             methods: ["GET", "POST", "PUT", "DELETE"],
-            allowedHeaders: ["Content-Type", "Authorization"],
+            allowedHeaders: ["Content-Type", "Authorization", "X-File-Name"],
         }));
+        this.app.use(attachmentsRouter());
         this.app.use(express.json({ limit: "1mb" }));
     }
 

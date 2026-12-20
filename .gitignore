@@ -42,6 +42,8 @@ src/app/android/**/key.properties
 Thumbs.db
 
 ## Runtime output
+/attachments/
+data/attachments/
 *.log
 src/backend/logs/*
 !src/backend/logs/.gitkeep

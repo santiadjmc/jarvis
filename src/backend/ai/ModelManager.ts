@@ -82,10 +82,11 @@ class ModelManager {
         return { id };
     }
 
-    supports(modelName: string | undefined, capability: "tools" | "vision"): boolean {
+    supports(modelName: string | undefined, capability: "tools" | "vision" | "reasoning"): boolean {
         const reg = this.registry;
         const id = this.canonical(modelName || this.activeModel);
         const entry = reg.config.models.find(m => reg.canonicalId(m.ref) === id);
+        if (capability === "reasoning") return !!entry?.capabilities?.includes("reasoning");
         if (!entry?.capabilities) return true;
         return entry.capabilities.includes(capability);
     }

@@ -19,6 +19,7 @@ import Log from "./Log";
 import { v4 as uuid } from "uuid";
 import { installCrashHandlers } from "./utils/crashHandlers";
 import { registerMessageHandlers } from "./server/ws/registerHandlers";
+import { startAttachmentRetention } from "./attachments/retention";
 
 const PORT = parseInt(process.env.PORT || "3000", 10);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -56,6 +57,7 @@ async function boot(): Promise<void> {
     }, 60_000);
 
     startProactiveScheduler();
+    startAttachmentRetention();
     startGoogleAuthWatchdog();
 
     const aiConfig = getAIConfig();

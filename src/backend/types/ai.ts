@@ -9,6 +9,26 @@ export interface OllamaGenerateOptions {
     signal?: AbortSignal;
 }
 
+export interface ImagePart {
+    mime: string;
+    data: string;
+}
+
+export interface ImageRef {
+    ref: string;
+    name: string;
+    mime: string;
+}
+
+export type ThinkingBlock =
+    | { type: "thinking"; thinking: string; signature: string }
+    | { type: "redacted_thinking"; data: string };
+
+export interface ThinkingRequest {
+    budgetTokens: number;
+    force?: boolean;
+}
+
 export interface OllamaChatOptions {
     model: string;
     messages: OllamaMessage[];
@@ -17,6 +37,7 @@ export interface OllamaChatOptions {
     tools?: OllamaTool[];
     signal?: AbortSignal;
     keepAlive?: number;
+    thinking?: ThinkingRequest;
 }
 
 export interface OllamaModelOptions {
@@ -33,7 +54,9 @@ export interface OllamaModelOptions {
 export interface OllamaMessage {
     role: "system" | "user" | "assistant" | "tool";
     content: string;
-    images?: string[];
+    images?: ImagePart[];
+    thinking_blocks?: ThinkingBlock[];
+    is_error?: boolean;
     tool_calls?: OllamaToolCall[];
     tool_name?: string;
     tool_call_id?: string;
@@ -115,7 +138,8 @@ export interface ConversationMessage {
     toolResults?: unknown[];
     tool_name?: string;
     tool_call_id?: string;
-    imageRef?: string;
+    images?: ImageRef[];
+    thinkingBlocks?: ThinkingBlock[];
     usage?: {
         promptTokens: number;
         completionTokens: number;

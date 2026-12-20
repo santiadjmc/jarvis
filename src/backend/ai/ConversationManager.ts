@@ -6,6 +6,9 @@ import { loadConversation, persistCompaction, persistConversationCreated, persis
 import { ownedBy } from "../db/conversationRepository";
 import { repos } from "../db/repositories";
 import streamManager from "../server/ws/StreamManager";
+import { liveImageIndexes } from "../attachments/context";
+
+const IMAGE_TOKEN_ESTIMATE = 1200;
 
 interface CompactPlan {
     toSummarize: ConversationMessage[];
@@ -308,10 +311,18 @@ class ConversationManager {
         };
     }
 
+    usesImageRef(ref: string): boolean {
+        for (const conv of this.conversations.values()) {
+            if (conv.messages.some(m => m.images?.some(i => i.ref === ref))) return true;
+        }
+        return false;
+    }
+
     estimateTokens(conversationId: string): number {
         const conv = this.conversations.get(conversationId);
         if (!conv) return 0;
         let total = 0;
+        for (const index of liveImageIndexes(conv.messages)) total += conv.messages[index].images!.length * IMAGE_TOKEN_ESTIMATE;
         for (const msg of conv.messages) {
             total += estimateMessageTokens(msg.role, msg.content);
             if (Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
