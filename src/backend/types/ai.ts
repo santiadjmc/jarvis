@@ -115,6 +115,7 @@ export interface ConversationMessage {
     toolResults?: unknown[];
     tool_name?: string;
     tool_call_id?: string;
+    imageRef?: string;
     usage?: {
         promptTokens: number;
         completionTokens: number;
@@ -130,6 +131,7 @@ export interface Conversation {
     model: string;
     createdAt: number;
     updatedAt: number;
+    title?: string;
     /** Taint state for prompt-injection guardrails; see utils/provenance. */
     provenance?: ProvenanceState;
 }

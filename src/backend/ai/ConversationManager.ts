@@ -2,7 +2,10 @@ import { v4 as uuid } from "uuid";
 import type { Conversation, ConversationMessage } from "../types/ai";
 import { estimateMessageTokens, estimateTokens } from "../utils/tokens";
 import Log from "../Log";
-import { persistCompaction, persistConversationCreated, persistMessage } from "../db/historyPersistence";
+import { loadConversation, persistCompaction, persistConversationCreated, persistMessage, snapshotSession, type SessionSnapshot } from "../db/historyPersistence";
+import { ownedBy } from "../db/conversationRepository";
+import { repos } from "../db/repositories";
+import streamManager from "../server/ws/StreamManager";
 
 interface CompactPlan {
     toSummarize: ConversationMessage[];
@@ -27,6 +30,36 @@ class ConversationManager {
     private readonly CLEANUP_INTERVAL = 300000;
     private readonly COMPACT_TAIL = 12;
     private cleanupTimer: NodeJS.Timeout | null = null;
+    private sessionListeners = new Set<(snapshot: SessionSnapshot) => void>();
+
+    onSessionUpdated(listener: (snapshot: SessionSnapshot) => void): () => void {
+        this.sessionListeners.add(listener);
+        return () => { this.sessionListeners.delete(listener); };
+    }
+
+    private emitSessionUpdated(snapshot: SessionSnapshot | null): void {
+        if (!snapshot) return;
+        for (const listener of this.sessionListeners) {
+            try {
+                listener(snapshot);
+            } catch (err: any) {
+                Log.warn("Session listener failed", { error: err.message });
+            }
+        }
+    }
+
+    private register(conversation: Conversation): void {
+        this.conversations.set(conversation.id, conversation);
+        if (!this.sessionIndex.has(conversation.sessionId)) {
+            this.sessionIndex.set(conversation.sessionId, new Set());
+        }
+        this.sessionIndex.get(conversation.sessionId)!.add(conversation.id);
+    }
+
+    private isBusy(conversationId: string): boolean {
+        if (this.compacting.has(conversationId)) return true;
+        return streamManager.getAll().some(s => s.sessionId === conversationId);
+    }
 
     start(): void {
         this.cleanupTimer = setInterval(() => this.cleanup(), this.CLEANUP_INTERVAL);
@@ -54,12 +87,7 @@ class ConversationManager {
             });
         }
 
-        this.conversations.set(id, conversation);
-
-        if (!this.sessionIndex.has(sessionId)) {
-            this.sessionIndex.set(sessionId, new Set());
-        }
-        this.sessionIndex.get(sessionId)!.add(id);
+        this.register(conversation);
 
         persistConversationCreated(conversation);
         this.enforceLimits();
@@ -68,13 +96,24 @@ class ConversationManager {
 
     getBySession(sessionId: string, clientId?: string): Conversation | undefined {
         const ids = this.sessionIndex.get(sessionId);
-        if (!ids || ids.size === 0) return undefined;
-        const matchingIds = Array.from(ids).reverse();
-        for (const id of matchingIds) {
-            const conversation = this.conversations.get(id);
-            if (conversation && (!clientId || conversation.clientId === clientId)) return conversation;
+        if (ids && ids.size > 0) {
+            const matchingIds = Array.from(ids).reverse();
+            for (const id of matchingIds) {
+                const conversation = this.conversations.get(id);
+                if (conversation && (!clientId || ownedBy(conversation.clientId, clientId))) return conversation;
+            }
         }
         return undefined;
+    }
+
+    restore(clientId: string, sessionId: string, systemPrompt: string, model: string): Conversation | undefined {
+        const restored = loadConversation(clientId, sessionId, systemPrompt, model);
+        if (!restored) return undefined;
+        const live = this.conversations.get(restored.id);
+        if (live) return live;
+        this.register(restored);
+        this.enforceLimits(restored.id);
+        return restored;
     }
 
     get(conversationId: string): Conversation | undefined {
@@ -87,7 +126,7 @@ class ConversationManager {
 
         conv.messages.push(message);
         conv.updatedAt = Date.now();
-        persistMessage(conv, message);
+        const snapshot = persistMessage(conv, message);
 
         if (conv.messages.length > this.MAX_MESSAGES) {
             // Keep the system prompt and the compaction summary pinned, and never
@@ -102,6 +141,7 @@ class ConversationManager {
             while (tail.length > 0 && tail[0].role === "tool") tail = tail.slice(1);
             conv.messages = [...head, ...tail];
         }
+        this.emitSessionUpdated(snapshot);
     }
 
     getMessages(conversationId: string): ConversationMessage[] {
@@ -110,7 +150,7 @@ class ConversationManager {
 
     getOrCreate(clientId: string, sessionId: string | undefined, systemPrompt: string, model: string): Conversation {
         const sid = sessionId || `default-${clientId}`;
-        const existing = this.getBySession(sid, clientId);
+        const existing = this.getBySession(sid, clientId) ?? this.restore(clientId, sid, systemPrompt, model);
         if (existing) {
             if (existing.model !== model) existing.model = model;
             return existing;
@@ -133,15 +173,43 @@ class ConversationManager {
         return true;
     }
 
+    removeSession(owner: string, sessionId: string): { removed: boolean; conversationIds: string[] } {
+        const ids = new Set<string>();
+        for (const id of this.sessionIndex.get(sessionId) ?? []) {
+            const conv = this.conversations.get(id);
+            if (conv && ownedBy(conv.clientId, owner)) ids.add(id);
+        }
+        let dbIds: string[] = [];
+        try {
+            dbIds = repos().conversations.deleteSession(owner, sessionId);
+        } catch (err: any) {
+            Log.warn("Session delete failed", { error: err.message });
+        }
+        for (const id of dbIds) ids.add(id);
+        for (const id of ids) this.delete(id);
+        return { removed: ids.size > 0, conversationIds: Array.from(ids) };
+    }
+
+    renameSession(owner: string, sessionId: string, title: string): boolean {
+        const record = repos().conversations.findBySession(owner, sessionId);
+        if (!record) return false;
+        repos().conversations.setTitle(record.id, title);
+        const live = this.conversations.get(record.id);
+        if (live) live.title = title;
+        this.emitSessionUpdated(snapshotSession(record.id));
+        return true;
+    }
+
     getClientConversations(clientId: string): Conversation[] {
         return Array.from(this.conversations.values())
             .filter(c => c.clientId === clientId)
             .sort((a, b) => b.updatedAt - a.updatedAt);
     }
 
-    private enforceLimits(): void {
+    private enforceLimits(keepId?: string): void {
         if (this.conversations.size <= this.MAX_CONVERSATIONS) return;
         const sorted = Array.from(this.conversations.values())
+            .filter(c => c.id !== keepId && !this.isBusy(c.id))
             .sort((a, b) => a.updatedAt - b.updatedAt);
         const toRemove = sorted.slice(0, this.conversations.size - this.MAX_CONVERSATIONS);
         for (const conv of toRemove) {
@@ -153,7 +221,7 @@ class ConversationManager {
         const now = Date.now();
         const oneHour = 3600000;
         for (const [id, conv] of this.conversations) {
-            if (now - conv.updatedAt > oneHour && conv.messages.length <= 2) {
+            if (now - conv.updatedAt > oneHour && conv.messages.length <= 2 && !this.isBusy(id)) {
                 this.delete(id);
             }
         }
@@ -264,7 +332,7 @@ class ConversationManager {
         conv.messages = [...messages, summaryMessage, ...keepTail, ...appended];
         conv.updatedAt = Date.now();
         this.compactedAt.set(conversationId, conv.messages.length);
-        persistCompaction(conv, summaryContent.trim(), Math.max(0, previousLength - messages.length - keepTail.length - appended.length));
+        persistCompaction(conv, summaryContent.trim(), Math.max(0, previousLength - messages.length - keepTail.length - appended.length), keepTail.length + appended.length);
 
         Log.info("Conversation compacted", {
             conversationId,

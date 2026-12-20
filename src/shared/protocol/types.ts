@@ -22,6 +22,10 @@ export type ModelSelectMessage = z.input<typeof C.ModelSelectMessageSchema>;
 export type ModelsSetRoleMessage = z.input<typeof C.ModelsSetRoleMessageSchema>;
 export type PingMessage = z.input<typeof C.PingMessageSchema>;
 export type ConfigMessage = z.input<typeof C.ConfigMessageSchema>;
+export type SessionsListMessage = z.input<typeof C.SessionsListMessageSchema>;
+export type HistoryGetMessage = z.input<typeof C.HistoryGetMessageSchema>;
+export type SessionRenameMessage = z.input<typeof C.SessionRenameMessageSchema>;
+export type SessionDeleteMessage = z.input<typeof C.SessionDeleteMessageSchema>;
 
 export type ModelRole = z.infer<typeof C.ModelRoleSchema>;
 export type SubagentStatus = z.infer<typeof C.SubagentStatusSchema>;
@@ -48,7 +52,16 @@ export type ModelsListResponseMessage = z.infer<typeof S.ModelsListResponseMessa
 export type ModelsRolesResponseMessage = z.infer<typeof S.ModelsRolesResponseMessageSchema>;
 export type ModelSelectResponseMessage = z.infer<typeof S.ModelSelectResponseMessageSchema>;
 export type ModelsSetRoleResponseMessage = z.infer<typeof S.ModelsSetRoleResponseMessageSchema>;
+export type SessionsListResultMessage = z.infer<typeof S.SessionsListResultMessageSchema>;
+export type HistoryResultMessage = z.infer<typeof S.HistoryResultMessageSchema>;
+export type SessionRenameResultMessage = z.infer<typeof S.SessionRenameResultMessageSchema>;
+export type SessionDeleteResultMessage = z.infer<typeof S.SessionDeleteResultMessageSchema>;
+export type SessionUpdatedMessage = z.infer<typeof S.SessionUpdatedMessageSchema>;
+export type SessionDeletedMessage = z.infer<typeof S.SessionDeletedMessageSchema>;
 
+export type SessionSummary = z.infer<typeof S.SessionSummarySchema>;
+export type HistoryMessage = z.infer<typeof S.HistoryMessageSchema>;
+export type HistoryToolCall = z.infer<typeof S.HistoryToolCallSchema>;
 export type TokenUsage = z.infer<typeof S.TokenUsageSchema>;
 export type SubagentRunSummary = z.infer<typeof S.SubagentRunSummarySchema>;
 export type ProviderHealthState = z.infer<typeof S.ProviderHealthStateSchema>;

@@ -6,6 +6,7 @@ import type { AuthenticatedClient } from "../../types/ws";
 import connectionManager from "./ConnectionManager";
 import deviceRegistry from "./DeviceRegistry";
 import streamManager from "./StreamManager";
+import aiOrchestrator from "../../ai";
 import { validateMessage, decodeBearerSubprotocol, WS_SUBPROTOCOL, WS_BEARER_SUBPROTOCOL_PREFIX } from "../../../shared/protocol";
 import MessageRouter from "./MessageRouter";
 import authService from "../../auth/AuthService";
@@ -17,7 +18,7 @@ export const LEGACY_QUERY_KEY_MESSAGE = "Outdated client: ?key= is no longer acc
 
 const MALFORMED_SUBPROTOCOL_KEY = "\u0000malformed-subprotocol-key";
 
-export const SERVER_FEATURES = ["models", "subagents"];
+export const SERVER_FEATURES = ["history", "models", "subagents"];
 
 class JarvisWebSocketServer {
     private wss: WSServer | null = null;
@@ -144,12 +145,14 @@ class JarvisWebSocketServer {
 
         ws.on("close", (code, reason) => {
             Log.info("WS closed", { clientId, code, reason: reason?.toString() });
+            aiOrchestrator.dropClientTurns(clientId);
             streamManager.cancelByClient(clientId);
             connectionManager.unregister(clientId);
         });
 
         ws.on("error", (err) => {
             Log.warn("WS error", { clientId, error: err.message });
+            aiOrchestrator.dropClientTurns(clientId);
             streamManager.cancelByClient(clientId);
             connectionManager.unregister(clientId);
         });

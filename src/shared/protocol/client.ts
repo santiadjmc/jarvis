@@ -14,6 +14,10 @@ import type {
     PongMessage,
     ServerMessage,
     ServerMessageOf,
+    SessionDeleteResultMessage,
+    SessionRenameResultMessage,
+    SessionsListResultMessage,
+    HistoryResultMessage,
     ServerMessageType,
     StreamEndMessage,
     SubagentListResponseMessage,
@@ -105,6 +109,10 @@ interface ResponseMap {
     models_roles: ModelsRolesResponseMessage;
     model_select: ModelSelectResponseMessage;
     models_set_role: ModelsSetRoleResponseMessage;
+    sessions_list: SessionsListResultMessage;
+    history_get: HistoryResultMessage;
+    session_rename: SessionRenameResultMessage;
+    session_delete: SessionDeleteResultMessage;
 }
 
 export type RequestType = keyof ResponseMap;
@@ -121,6 +129,10 @@ const RESPONSE_TYPES: Record<RequestType, ServerMessageType> = {
     models_roles: "models_roles_response",
     model_select: "model_select_response",
     models_set_role: "models_set_role_response",
+    sessions_list: "sessions_list_result",
+    history_get: "history_result",
+    session_rename: "session_rename_result",
+    session_delete: "session_delete_result",
 };
 
 const TIMESTAMPED = new Set<string>(["chat", "voice", "ping"]);
@@ -185,6 +197,8 @@ export function correlationId(message: ServerMessage): string | undefined {
         case "connected":
         case "google_account_status":
         case "subagent_event":
+        case "session_updated":
+        case "session_deleted":
             return undefined;
         default:
             return message.requestId;

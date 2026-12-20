@@ -235,6 +235,81 @@ export const ModelsSetRoleResponseMessageSchema = z.object({
     code: z.string().optional(),
 });
 
+export const SessionSummarySchema = z.object({
+    sessionId: z.string(),
+    title: z.string(),
+    createdAt: z.number(),
+    updatedAt: z.number(),
+    messageCount: z.number(),
+    preview: z.string(),
+});
+
+export const HistoryToolCallSchema = z.object({
+    id: z.string().optional(),
+    name: z.string(),
+    arguments: z.record(z.string(), z.unknown()),
+});
+
+export const HistoryMessageSchema = z.object({
+    seq: z.number(),
+    role: z.enum(["user", "assistant", "tool"]),
+    content: z.string(),
+    createdAt: z.number(),
+    model: z.string().optional(),
+    toolName: z.string().optional(),
+    toolCallId: z.string().optional(),
+    toolCalls: z.array(HistoryToolCallSchema).optional(),
+    imageRef: z.string().optional(),
+});
+
+export const SessionsListResultMessageSchema = z.object({
+    type: z.literal("sessions_list_result"),
+    id: z.string(),
+    requestId: z.string(),
+    sessions: z.array(SessionSummarySchema),
+    nextCursor: z.string().optional(),
+});
+
+export const HistoryResultMessageSchema = z.object({
+    type: z.literal("history_result"),
+    id: z.string(),
+    requestId: z.string(),
+    sessionId: z.string(),
+    messages: z.array(HistoryMessageSchema),
+    nextCursor: z.string().optional(),
+});
+
+export const SessionRenameResultMessageSchema = z.object({
+    type: z.literal("session_rename_result"),
+    id: z.string(),
+    requestId: z.string(),
+    sessionId: z.string(),
+    title: z.string(),
+});
+
+export const SessionDeleteResultMessageSchema = z.object({
+    type: z.literal("session_delete_result"),
+    id: z.string(),
+    requestId: z.string(),
+    sessionId: z.string(),
+    deleted: z.literal(true),
+});
+
+export const SessionUpdatedMessageSchema = z.object({
+    type: z.literal("session_updated"),
+    id: z.string(),
+    sessionId: z.string(),
+    title: z.string(),
+    updatedAt: z.number(),
+    messageCount: z.number(),
+});
+
+export const SessionDeletedMessageSchema = z.object({
+    type: z.literal("session_deleted"),
+    id: z.string(),
+    sessionId: z.string(),
+});
+
 export const ServerMessageSchema = z.discriminatedUnion("type", [
     ConnectedMessageSchema,
     TokenMessageSchema,
@@ -254,4 +329,10 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     ModelsRolesResponseMessageSchema,
     ModelSelectResponseMessageSchema,
     ModelsSetRoleResponseMessageSchema,
+    SessionsListResultMessageSchema,
+    HistoryResultMessageSchema,
+    SessionRenameResultMessageSchema,
+    SessionDeleteResultMessageSchema,
+    SessionUpdatedMessageSchema,
+    SessionDeletedMessageSchema,
 ]);

@@ -2,7 +2,7 @@ import { MASTER_KEY, configFile, dataDir } from "./serverTestEnv";
 import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
 import { readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { WebSocket } from "ws";
 import {
     ERROR_CODES,
@@ -28,6 +28,11 @@ import { ProviderRegistry } from "../ai/providers/registry";
 import { loadConfig } from "../config/jarvisConfig";
 import authService from "../auth/AuthService";
 import connectionManager from "../server/ws/ConnectionManager";
+import conversationManager from "../ai/ConversationManager";
+import aiOrchestrator from "../ai";
+import { closeDb } from "../db/connection";
+import { repos } from "../db/repositories";
+import { execFileSync } from "node:child_process";
 
 const toolFile = join(dataDir, "approved.txt");
 const deniedFile = join(dataDir, "denied.txt");
@@ -39,6 +44,7 @@ interface Harness {
 
 let harness: Harness;
 let slowAborted = 0;
+const chatRequests: Array<Array<{ role: string; content?: string }>> = [];
 
 function sse(events: unknown[]): Response {
     const body = events.map(e => `data: ${typeof e === "string" ? e : JSON.stringify(e)}\n\n`).join("");
@@ -82,6 +88,22 @@ function slowStream(signal: AbortSignal | undefined): Response {
     return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
 }
 
+function pacedStream(tag: string, signal: AbortSignal | undefined): Response {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+            for (let i = 0; i < 5; i++) {
+                if (signal?.aborted) break;
+                controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: `${tag}-${i} ` } }] })}\n\n`));
+                await new Promise(r => setTimeout(r, 40));
+            }
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`));
+            controller.close();
+        },
+    });
+    return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+}
+
 function lastOf(messages: Array<{ role: string; content?: string }>, role: string): string {
     for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === role) return String(messages[i].content ?? "");
     return "";
@@ -99,6 +121,9 @@ const fakeFetch = async (url: string, init: { method: string; body?: string; sig
         if (!body.stream) {
             return new Response(JSON.stringify({ choices: [{ message: { content: user.includes("plain") ? "Plain reply" : "ok" } }] }), { status: 200 });
         }
+        chatRequests.push(messages);
+        const paced = /paced (\w+)/.exec(user);
+        if (paced) return pacedStream(paced[1], init.signal);
         if (user.includes("slow")) return slowStream(init.signal);
         if (user.includes("approve file")) {
             return afterTool ? sse(textChunks(["File handled."])) : sse(toolChunks("write_file", { path: toolFile, content: "approved" }));
@@ -123,13 +148,28 @@ before(async () => {
     llmClient.reload = () => rebuild();
     modelManager.loadFromConfig();
 
+    harness = await startServer();
+});
+
+async function startServer(): Promise<Harness> {
     registerMessageHandlers();
     const server = new Server(0, "127.0.0.1");
     await server.start();
     const address = server.getHttpServer()!.address();
     assert.ok(address && typeof address === "object");
-    harness = { url: `ws://127.0.0.1:${address.port}/ws`, stop: () => server.stop() };
-});
+    return { url: `ws://127.0.0.1:${address.port}/ws`, stop: () => server.stop() };
+}
+
+async function restartServer(): Promise<void> {
+    await harness.stop();
+    const manager = conversationManager as any;
+    manager.conversations.clear();
+    manager.sessionIndex.clear();
+    manager.compacting.clear();
+    manager.compactedAt.clear();
+    closeDb();
+    harness = await startServer();
+}
 
 after(async () => {
     await harness?.stop();
@@ -220,7 +260,7 @@ test("handshake: a valid key receives a schema-valid connected message", async (
     assert.equal(s.connected.type, "connected");
     assert.match(s.connected.clientId, /^[0-9a-f-]{36}$/);
     assert.equal(s.connected.deviceId, null);
-    assert.deepEqual(s.connected.features, ["models", "subagents"]);
+    assert.deepEqual(s.connected.features, ["history", "models", "subagents"]);
     assert.ok(Math.abs(s.connected.serverTime - Date.now()) < 60000);
     assert.equal(s.client.state, "open");
     s.close();
@@ -704,6 +744,380 @@ test("bearer subprotocol encoding round-trips arbitrary keys", () => {
     assert.equal(decodeBearerSubprotocol(`${WS_BEARER_SUBPROTOCOL_PREFIX}`), null);
     assert.equal(decodeBearerSubprotocol(`${WS_BEARER_SUBPROTOCOL_PREFIX}a`), null);
     assert.equal(decodeBearerSubprotocol(`${WS_BEARER_SUBPROTOCOL_PREFIX}a/b=`), null);
+});
+
+function sessionRows(sessionId: string) {
+    return repos().conversations.listConversations({ limit: 1000 }).filter(c => c.sessionId === sessionId);
+}
+
+function say(s: Session, sessionId: string, content: string) {
+    return s.client.request({ type: "chat", content, sessionId });
+}
+
+function grantKey(name: string, permissions: string[]): string {
+    const key = `jvs_itest_${name}_${crypto.randomUUID().replace(/-/g, "")}`;
+    (authService as any).registerKey({ name, key, role: "user", permissions });
+    return key;
+}
+
+test("history: a session resumes after a restart on the same row with prior context", async () => {
+    const sessionId = "sess-restart";
+    const first = await open();
+    await say(first, sessionId, "remember the codeword pineapple");
+    await say(first, sessionId, "second note about kiwi");
+    assert.equal(sessionRows(sessionId).length, 1);
+    const rowId = sessionRows(sessionId)[0].id;
+    first.close();
+
+    await restartServer();
+    assert.equal(conversationManager.getBySession(sessionId), undefined);
+
+    const second = await open();
+    await say(second, sessionId, "what was the codeword");
+    const sent = chatRequests[chatRequests.length - 1];
+    const userTexts = sent.filter(m => m.role === "user").map(m => m.content);
+    assert.deepEqual(userTexts, ["remember the codeword pineapple", "second note about kiwi", "what was the codeword"]);
+    assert.equal(sent.filter(m => m.role === "assistant").length, 2);
+
+    const rows = sessionRows(sessionId);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].id, rowId);
+    assert.equal(rows[0].messageCount, 6);
+
+    const history = await second.client.request({ type: "history_get", sessionId });
+    assert.deepEqual(history.messages.map(m => m.role), ["user", "assistant", "user", "assistant", "user", "assistant"]);
+    assert.equal(history.messages[0].content, "remember the codeword pineapple");
+    second.close();
+});
+
+test("history: an evicted conversation reloads from the database on next use", async () => {
+    const s = await open();
+    await say(s, "sess-evict", "evict me please");
+    const live = conversationManager.getBySession("sess-evict")!;
+    conversationManager.delete(live.id);
+    assert.equal(conversationManager.getBySession("sess-evict"), undefined);
+    await say(s, "sess-evict", "and again");
+    assert.equal(conversationManager.getBySession("sess-evict")!.id, live.id);
+    assert.equal(sessionRows("sess-evict").length, 1);
+    assert.equal(sessionRows("sess-evict")[0].messageCount, 4);
+    s.close();
+});
+
+test("sessions_list: newest first, cursor paginated and filterable", async () => {
+    const s = await open();
+    for (const n of ["alpha", "bravo", "charlie", "delta", "echo"]) {
+        await say(s, `pg-${n}`, `pgtopic ${n}`);
+        await new Promise(r => setTimeout(r, 5));
+    }
+    const p1 = await s.client.request({ type: "sessions_list", limit: 2, query: "pgtopic" });
+    assert.deepEqual(p1.sessions.map(x => x.sessionId), ["pg-echo", "pg-delta"]);
+    assert.ok(p1.nextCursor);
+    const p2 = await s.client.request({ type: "sessions_list", limit: 2, query: "pgtopic", before: p1.nextCursor });
+    assert.deepEqual(p2.sessions.map(x => x.sessionId), ["pg-charlie", "pg-bravo"]);
+    assert.ok(p2.nextCursor);
+    const p3 = await s.client.request({ type: "sessions_list", limit: 2, query: "pgtopic", before: p2.nextCursor });
+    assert.deepEqual(p3.sessions.map(x => x.sessionId), ["pg-alpha"]);
+    assert.equal(p3.nextCursor, undefined);
+    const first = p1.sessions[0];
+    assert.equal(first.title, "pgtopic echo");
+    assert.equal(first.messageCount, 2);
+    assert.equal(first.preview, "ok");
+    assert.ok(first.updatedAt >= first.createdAt);
+    await assert.rejects(
+        s.client.request({ type: "sessions_list", before: "not-a-cursor" }),
+        (e: unknown) => e instanceof ServerError && e.code === "INVALID_VALUE" && !!e.requestId,
+    );
+    s.close();
+});
+
+test("history_get: scrollback pages backwards with tool-call summaries", async () => {
+    const s = await open();
+    const sessionId = "hist-pages";
+    for (const n of ["one", "two", "three"]) await say(s, sessionId, `scroll ${n}`);
+    const newest = await s.client.request({ type: "history_get", sessionId, limit: 4 });
+    assert.equal(newest.sessionId, sessionId);
+    assert.deepEqual(newest.messages.map(m => m.content), ["scroll two", "ok", "scroll three", "ok"]);
+    assert.ok(newest.nextCursor);
+    const older = await s.client.request({ type: "history_get", sessionId, limit: 4, before: newest.nextCursor });
+    assert.deepEqual(older.messages.map(m => m.content), ["scroll one", "ok"]);
+    assert.equal(older.nextCursor, undefined);
+    const seqs = [...older.messages, ...newest.messages].map(m => m.seq);
+    assert.deepEqual(seqs, [...seqs].sort((a, b) => a - b));
+    assert.ok(older.messages[0].createdAt > 0);
+
+    const pending = s.client.request({ type: "chat", content: "please approve file write", sessionId: "hist-tools" });
+    const call = await s.waitFor("tool_call", m => m.callId === "call_fake_1");
+    s.client.send({ type: "tool_response", requestId: call.requestId, callId: call.callId, action: "approve" });
+    await pending;
+    const tools = await s.client.request({ type: "history_get", sessionId: "hist-tools" });
+    const assistant = tools.messages.find(m => m.toolCalls?.length);
+    assert.equal(assistant?.toolCalls?.[0].name, "write_file");
+    assert.equal(assistant?.toolCalls?.[0].id, "call_fake_1");
+    const result = tools.messages.find(m => m.role === "tool");
+    assert.equal(result?.toolName, "write_file");
+
+    await assert.rejects(
+        s.client.request({ type: "history_get", sessionId, before: "abc" }),
+        (e: unknown) => e instanceof ServerError && e.code === "INVALID_VALUE" && !!e.requestId,
+    );
+    s.close();
+});
+
+test("sessions: the first user message becomes a short cleaned title", async () => {
+    const s = await open();
+    await say(s, "title-long", "  **Plan** my trip to Lisbon next spring and also book all of the hotels and flights for it");
+    const list = await s.client.request({ type: "sessions_list", query: "lisbon" });
+    const entry = list.sessions.find(x => x.sessionId === "title-long")!;
+    assert.ok(entry.title.startsWith("Plan my trip to Lisbon"));
+    assert.ok(entry.title.endsWith("…"));
+    assert.ok(entry.title.length <= 61);
+    await say(s, "title-long", "a different follow up");
+    const again = await s.client.request({ type: "sessions_list", query: "lisbon" });
+    assert.equal(again.sessions.find(x => x.sessionId === "title-long")!.title, entry.title);
+    s.close();
+});
+
+test("session_updated is pushed to every socket of the owner as a session changes", async () => {
+    const a = await open();
+    const b = await open();
+    await say(a, "push-1", "push topic alpha");
+    const update = await b.waitFor("session_updated", m => m.sessionId === "push-1" && m.messageCount === 2);
+    assert.equal(update.title, "push topic alpha");
+    assert.ok(update.updatedAt > 0);
+    const rename = await a.client.request({ type: "session_rename", sessionId: "push-1", title: "Renamed push" });
+    assert.equal(rename.title, "Renamed push");
+    const renamed = await b.waitFor("session_updated", m => m.sessionId === "push-1" && m.title === "Renamed push");
+    assert.equal(renamed.messageCount, 2);
+    a.close();
+    b.close();
+});
+
+test("session_rename: persists the title, trims it and fails cleanly for unknown sessions", async () => {
+    const s = await open();
+    await say(s, "rename-1", "rename candidate");
+    const res = await s.client.request({ type: "session_rename", sessionId: "rename-1", title: "  My title  " });
+    assert.equal(res.title, "My title");
+    const list = await s.client.request({ type: "sessions_list", query: "rename candidate" });
+    assert.equal(list.sessions.find(x => x.sessionId === "rename-1")!.title, "My title");
+    await restartServer();
+    const again = await open();
+    const after = await again.client.request({ type: "sessions_list", query: "rename candidate" });
+    assert.equal(after.sessions.find(x => x.sessionId === "rename-1")!.title, "My title");
+    await assert.rejects(
+        again.client.request({ type: "session_rename", sessionId: "missing-session", title: "x" }),
+        (e: unknown) => e instanceof ServerError && e.code === "CONVERSATION_NOT_FOUND" && !!e.requestId,
+    );
+    again.close();
+});
+
+test("session_delete: removes the session from the database and memory and ends a live stream", async () => {
+    const s = await open();
+    await say(s, "del-done", "delete me later");
+    assert.equal(sessionRows("del-done").length, 1);
+    const ack = await s.client.request({ type: "session_delete", sessionId: "del-done" });
+    assert.equal(ack.deleted, true);
+    assert.equal(sessionRows("del-done").length, 0);
+    assert.equal(conversationManager.getBySession("del-done"), undefined);
+    await assert.rejects(
+        s.client.request({ type: "history_get", sessionId: "del-done" }),
+        (e: unknown) => e instanceof ServerError && e.code === "CONVERSATION_NOT_FOUND" && !!e.requestId,
+    );
+    await assert.rejects(
+        s.client.request({ type: "session_delete", sessionId: "del-done" }),
+        (e: unknown) => e instanceof ServerError && e.code === "CONVERSATION_NOT_FOUND" && !!e.requestId,
+    );
+    const list = await s.client.request({ type: "sessions_list", query: "delete me later" });
+    assert.equal(list.sessions.some(x => x.sessionId === "del-done"), false);
+
+    const abortedBefore = slowAborted;
+    const live = s.client.request({ type: "chat", content: "slow reply please", sessionId: "del-live" });
+    const ended = assert.rejects(live, (e: unknown) => e instanceof ServerError && e.code === "CONVERSATION_NOT_FOUND" && !!e.requestId);
+    await s.waitFor("token", m => m.content === "slow ");
+    await s.client.request({ type: "session_delete", sessionId: "del-live" });
+    await ended;
+    const deadline = Date.now() + 3000;
+    while (slowAborted === abortedBefore && Date.now() < deadline) await new Promise(r => setTimeout(r, 20));
+    assert.equal(slowAborted, abortedBefore + 1);
+    assert.equal(sessionRows("del-live").length, 0);
+    s.close();
+});
+
+test("validation errors on the history messages carry the request id", async () => {
+    const { ws, next } = await rawSession();
+    const cases: Array<Record<string, unknown>> = [
+        { type: "sessions_list", limit: 0 },
+        { type: "sessions_list", limit: 1000 },
+        { type: "history_get" },
+        { type: "history_get", sessionId: "x", limit: 500 },
+        { type: "session_rename", sessionId: "x", title: "   " },
+        { type: "session_rename", sessionId: "x" },
+        { type: "session_delete" },
+    ];
+    for (const body of cases) {
+        const id = crypto.randomUUID();
+        ws.send(JSON.stringify({ ...body, id }));
+        const reply = assertValid(await next());
+        assert.equal(reply.type, "error", JSON.stringify(body));
+        assert.equal(reply.type === "error" && reply.code, "VALIDATION_ERROR");
+        assert.equal(reply.type === "error" && reply.requestId, id);
+    }
+    ws.close();
+});
+
+test("history permissions: chat:history guards list and get, sessions:manage guards rename and delete", async () => {
+    const chatOnly = await open(grantKey("chat-only", ["chat:send"]));
+    for (const request of [
+        { type: "sessions_list" },
+        { type: "history_get", sessionId: "sess-restart" },
+        { type: "session_rename", sessionId: "sess-restart", title: "nope" },
+        { type: "session_delete", sessionId: "sess-restart" },
+    ] as const) {
+        await assert.rejects(
+            chatOnly.client.request(request as any),
+            (e: unknown) => e instanceof ServerError && e.code === "PERMISSION_DENIED" && !!e.requestId,
+            request.type,
+        );
+    }
+    chatOnly.close();
+
+    const reader = await open(grantKey("reader", ["chat:send", "chat:history"]));
+    const list = await reader.client.request({ type: "sessions_list" });
+    assert.deepEqual(list.sessions, []);
+    await assert.rejects(
+        reader.client.request({ type: "history_get", sessionId: "sess-restart" }),
+        (e: unknown) => e instanceof ServerError && e.code === "CONVERSATION_NOT_FOUND",
+    );
+    await assert.rejects(
+        reader.client.request({ type: "session_delete", sessionId: "sess-restart" }),
+        (e: unknown) => e instanceof ServerError && e.code === "PERMISSION_DENIED",
+    );
+    await say(reader, "reader-own", "reader topic");
+    const own = await reader.client.request({ type: "sessions_list" });
+    assert.deepEqual(own.sessions.map(x => x.sessionId), ["reader-own"]);
+    reader.close();
+
+    const owner = await open();
+    assert.equal((await owner.client.request({ type: "history_get", sessionId: "sess-restart" })).messages.length, 6);
+    owner.close();
+});
+
+test("autoApprove set over the websocket survives a restart", async () => {
+    const probe = () => execFileSync(process.execPath, [
+        "--import", "tsx", "--eval",
+        `import(${JSON.stringify(resolve(__dirname, "../agent/runtimeConfig.ts"))}).then(m => process.stdout.write("AUTO=" + m.isAutoApproveEnabled()))`,
+    ], { env: { ...process.env }, encoding: "utf-8" }).match(/AUTO=(true|false)/)?.[1];
+    const s = await open();
+    assert.equal(probe(), "false");
+    await s.client.request({ type: "config", action: "set", key: "autoApprove", value: true });
+    s.close();
+    await restartServer();
+    assert.equal(probe(), "true");
+    const again = await open();
+    const value = await again.client.request({ type: "config", action: "get", key: "autoApprove" });
+    assert.equal(value.value, true);
+    await again.client.request({ type: "config", action: "set", key: "autoApprove", value: false });
+    assert.equal(probe(), "false");
+    again.close();
+});
+
+function laneWaiting(owner: Session, sessionId: string): number {
+    const apiKeyId = connectionManager.get(owner.connected.clientId)!.apiKeyId;
+    return (aiOrchestrator as any).chatQueue.waitingCount(`${apiKeyId}\u0000${sessionId}`);
+}
+
+test("chat: two sockets on one session run strictly one turn at a time in arrival order", async () => {
+    const phone = await open();
+    const desktop = await open();
+    const events: string[] = [];
+    phone.client.on("message", m => { if ("requestId" in m) events.push(`phone:${m.type}`); });
+    desktop.client.on("message", m => { if ("requestId" in m) events.push(`desktop:${m.type}`); });
+    const sessionId = "shared-lane";
+    const first = say(phone, sessionId, "paced first");
+    await phone.waitFor("token", m => m.content.startsWith("first-"));
+    const second = say(desktop, sessionId, "paced second");
+    const queued = await desktop.waitFor("status", m => !!m.detail?.startsWith("Queued"));
+    assert.equal(queued.status, "thinking");
+    const [a, b] = await Promise.all([first, second]);
+    assert.equal(a.fullResponse, "first-0 first-1 first-2 first-3 first-4 ");
+    assert.equal(b.fullResponse, "second-0 second-1 second-2 second-3 second-4 ");
+
+    const lastPhone = events.lastIndexOf("phone:stream_end");
+    const firstDesktopToken = events.indexOf("desktop:token");
+    assert.ok(lastPhone !== -1 && firstDesktopToken > lastPhone, "desktop tokens must start after the phone turn ended");
+    assert.equal(events.filter(e => e === "phone:token").length, 5);
+    assert.equal(events.filter(e => e === "desktop:token").length, 5);
+
+    const history = await phone.client.request({ type: "history_get", sessionId });
+    assert.deepEqual(history.messages.map(m => [m.role, m.content]), [
+        ["user", "paced first"],
+        ["assistant", a.fullResponse],
+        ["user", "paced second"],
+        ["assistant", b.fullResponse],
+    ]);
+    assert.equal(sessionRows(sessionId).length, 1);
+    phone.close();
+    desktop.close();
+});
+
+test("chat: a socket that disconnects while queued leaves the queue and the lane keeps working", async () => {
+    const holder = await open();
+    const waiter = await open();
+    const sessionId = "lane-disconnect";
+    const running = say(holder, sessionId, "paced hold");
+    await holder.waitFor("token", m => m.content.startsWith("hold-"));
+    const abandoned = waiter.client.request({ type: "chat", content: "paced abandoned", sessionId }).catch(() => undefined);
+    await waiter.waitFor("status", m => !!m.detail?.startsWith("Queued"));
+    assert.equal(laneWaiting(holder, sessionId), 1);
+    waiter.client.close();
+    await abandoned;
+    const deadline = Date.now() + 2000;
+    while (laneWaiting(holder, sessionId) !== 0 && Date.now() < deadline) await new Promise(r => setTimeout(r, 10));
+    assert.equal(laneWaiting(holder, sessionId), 0);
+    await running;
+    const next = await say(holder, sessionId, "paced after");
+    assert.equal(next.fullResponse, "after-0 after-1 after-2 after-3 after-4 ");
+    const history = await holder.client.request({ type: "history_get", sessionId });
+    assert.deepEqual(history.messages.filter(m => m.role === "user").map(m => m.content), ["paced hold", "paced after"]);
+    holder.close();
+});
+
+test("session_deleted is pushed to the owner's other sockets", async () => {
+    const a = await open();
+    const b = await open();
+    await say(a, "gone-everywhere", "to be removed");
+    await b.waitFor("session_updated", m => m.sessionId === "gone-everywhere");
+    await a.client.request({ type: "session_delete", sessionId: "gone-everywhere" });
+    const pushed = await b.waitFor("session_deleted", m => m.sessionId === "gone-everywhere");
+    assert.ok(pushed.id);
+    const other = await open(grantKey("bystander", ["chat:send", "chat:history"]));
+    await a.client.request({ type: "ping" });
+    assert.equal(other.frames.some(f => f.type === "session_deleted"), false);
+    other.close();
+    a.close();
+    b.close();
+});
+
+test("session_delete fails queued and running turns with CONVERSATION_NOT_FOUND and never recreates the session", async () => {
+    const owner = await open();
+    const other = await open();
+    const sessionId = "lane-deleted";
+    const running = say(owner, sessionId, "paced running");
+    const runningEnded = assert.rejects(running, (e: unknown) => e instanceof ServerError && e.code === "CONVERSATION_NOT_FOUND" && !!e.requestId);
+    await owner.waitFor("token", m => m.content.startsWith("running-"));
+    const queued = other.client.request({ type: "chat", content: "paced queued", sessionId });
+    const queuedEnded = assert.rejects(queued, (e: unknown) => e instanceof ServerError && e.code === "CONVERSATION_NOT_FOUND" && !!e.requestId);
+    await other.waitFor("status", m => !!m.detail?.startsWith("Queued"));
+    await owner.client.request({ type: "session_delete", sessionId });
+    await runningEnded;
+    await queuedEnded;
+    await new Promise(r => setTimeout(r, 300));
+    assert.equal(sessionRows(sessionId).length, 0);
+    assert.equal(conversationManager.getBySession(sessionId), undefined);
+    assert.equal(laneWaiting(owner, sessionId), 0);
+    const fresh = await say(owner, sessionId, "paced fresh");
+    assert.equal(fresh.fullResponse, "fresh-0 fresh-1 fresh-2 fresh-3 fresh-4 ");
+    owner.close();
+    other.close();
 });
 
 test("lockout: repeated bad keys end in close code 4002", async () => {

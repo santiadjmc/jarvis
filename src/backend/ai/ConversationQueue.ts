@@ -76,6 +76,31 @@ export class ConversationQueue {
         return "not_queued";
     }
 
+    cancelClient(clientId: string): string[] {
+        const removed: string[] = [];
+        for (const lane of this.lanes.values()) {
+            for (let i = lane.waiting.length - 1; i >= 0; i--) {
+                if (lane.waiting[i].clientId !== clientId) continue;
+                const [entry] = lane.waiting.splice(i, 1);
+                removed.push(entry.requestId);
+                entry.resolve();
+            }
+        }
+        return removed;
+    }
+
+    dropWaiting(key: string): Array<{ requestId: string; clientId: string }> {
+        const lane = this.lanes.get(key);
+        if (!lane) return [];
+        const entries = lane.waiting.splice(0);
+        for (const entry of entries) entry.resolve();
+        return entries.map(e => ({ requestId: e.requestId, clientId: e.clientId }));
+    }
+
+    activeRequest(key: string): string | undefined {
+        return this.lanes.get(key)?.active;
+    }
+
     /** Number of turns waiting behind the active one for this conversation. */
     waitingCount(key: string): number {
         return this.lanes.get(key)?.waiting.length ?? 0;

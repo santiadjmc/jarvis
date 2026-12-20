@@ -15,6 +15,7 @@ import { isAutoApproveEnabled, setAutoApprove } from "../../agent/runtimeConfig"
 import { issueConnectToken } from "../../agent/Google/googleAuth";
 import { subagentManager } from "../../agent/Subagent/subagentRunner";
 import { ModelsApi } from "./modelsApi";
+import { registerSessionHandlers } from "./sessionsApi";
 import type { AuthenticatedClient } from "../../types/ws";
 import Log from "../../Log";
 
@@ -108,6 +109,8 @@ export function registerMessageHandlers(): void {
             if (reply) connectionManager.send(client.id, JSON.stringify(reply));
         });
     }
+
+    registerSessionHandlers();
 
     messageRouter.register("tool_response", (client, message) => {
         if (message.type === "tool_response") {
