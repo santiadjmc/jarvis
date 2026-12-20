@@ -77,7 +77,7 @@ No hosted Jarvis service. No telemetry. No account. Just your machine, your mode
 | 🌐 **Web** | `web_search` (via SearXNG), `fetch_url`, `http_request`, `get_weather`, `convert_currency`, `get_public_ip` |
 | 📂 **Files & code** | `read_file`, `write_file`, `append_file`, `copy_file`, `move_file`, `delete_file`, `list_dir`, `search_files`, `grep_files`, `run_command`, `git_status`, `git_diff`, `git_log`, `git_commit` |
 | 🧠 **Memory & time** | `remember`, `recall`, `forget`, `list_memories`, `search_history`, `schedule_task`, `list_scheduled_tasks`, `cancel_scheduled_task`, `create_event`, `list_events`, `delete_event` |
-| 🤝 **Subagents** | `delegate_task`, `list_agents`, `get_subagent_result`, `get_subagent_status`, `cancel_subagent` (see [docs/subagents.md](docs/subagents.md)) |
+| 🤝 **Subagents** | `delegate_task`, `list_agents`, `get_subagent_result`, `get_subagent_status`, `cancel_subagent` |
 | 📬 **Communication** | `send_email`, `gmail_list_messages`, `gmail_read_message`, `gmail_send`, `google_account_status`, `google_calendar_*`, `google_drive_*`, `youtube_*` |
 | 🖥️ **Browser** | `browser_open`, `browser_click`, `browser_type`, `browser_extract_text`, `browser_screenshot`, `browser_list_pages`, `browser_close` |
 | 📱 **Device** | `device_get_battery`, `device_get_location`, `device_send_sms`, `device_send_whatsapp_message`, `device_call_number`, `device_list_contacts`, `device_launch_app`, `device_show_notification`, `device_read_screen`, `device_tap`, `device_type_text`, and more |
@@ -111,7 +111,7 @@ npm install
 npm run jarvis -- setup
 ```
 
-The setup wizard creates `.env`, generates your master key (shown once; it's what you enter in the app), adds your first AI provider (Ollama, OpenAI-compatible, Anthropic or OpenAI), discovers and assigns models, and configures optional features. No hand-editing of `.env` needed: see [docs/cli.md](docs/cli.md). Later, `npm run jarvis` opens a menu for providers, models, settings, data and a `doctor` health check.
+The setup wizard creates `.env`, generates your master key (shown once; it's what you enter in the app), adds your first AI provider (Ollama, OpenAI-compatible, Anthropic or OpenAI), discovers and assigns models, and configures optional features. No hand-editing of `.env` needed. Later, `npm run jarvis` opens a menu for providers, models, settings, data and a `doctor` health check.
 
 For local models with Ollama, pull the defaults first:
 
@@ -163,7 +163,7 @@ Open the chat and ask it something. Then try something useful: “What’s in my
 
 ## 🔧 Configuration
 
-> Every setting below can be read and changed with `npm run jarvis -- config` (validated, secrets masked, backed up): see [docs/cli.md](docs/cli.md).
+> Every setting below can be read and changed with `npm run jarvis -- config` (validated, secrets masked, backed up).
 
 All configuration lives in environment variables, loaded from `.env` in the repo root. [`.env.example`](.env.example) has every setting with longer comments. Defaults below are what the code uses when a variable is unset or blank.
 
@@ -193,7 +193,7 @@ All configuration lives in environment variables, loaded from `.env` in the repo
 | `OLLAMA_BASE_URL` | `AI_BASE_URL` without `/v1` | Native Ollama API, used for embeddings and model discovery. |
 | `OLLAMA_EMBEDDING_MODEL` | `nomic-embed-text` | Embedding model for memory recall. |
 
-> **Multiple providers / models:** Anthropic (API key), OpenAI and any number of OpenAI-compatible endpoints can be configured side by side with `<provider>/<model>` refs. See [docs/providers.md](docs/providers.md); the `AI_*` variables above keep working when no config file exists.
+> **Multiple providers / models:** Anthropic (API key), OpenAI and any number of OpenAI-compatible endpoints can be configured side by side with `<provider>/<model>` refs. The `AI_*` variables above keep working when no config file exists.
 
 ### Agent, tools and chat
 

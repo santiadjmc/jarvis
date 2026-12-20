@@ -23,6 +23,7 @@
     "stripInternal": true,
     "resolveJsonModule": true,
     "paths": {
+      "@shared/*": ["./src/shared/*"],
       "@/*": ["./src/*"]
     }
   },

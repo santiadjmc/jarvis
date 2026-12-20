@@ -1,9 +1,8 @@
 import type {
     ModelInfo, ModelRole, ModelsListResponseMessage, ModelsProvidersResponseMessage, ModelsRolesResponseMessage,
-    ModelSelectResponseMessage, ModelsSetRoleResponseMessage, ProviderInfo, RoleAssignments,
-} from "../../types/ws";
+    ModelSelectResponseMessage, ModelsSetRoleResponseMessage, ProviderInfo, RoleAssignments, ValidatedClientMessage, ErrorMessage,
+} from "../../../shared/protocol";
 import type { Permission } from "../../types/auth";
-import type { ValidatedClientMessage } from "./Protocol";
 import type { ProviderRegistry } from "../../ai/providers/registry";
 import type { DiscoveredModel } from "../../ai/providers/types";
 import type { JarvisConfig } from "../../config/schema";
@@ -23,7 +22,7 @@ export interface ModelsApiDeps {
     discoveryTimeoutMs?: number;
 }
 
-export interface ErrorReply { type: "error"; id: string; code: string; message: string; requestId: string }
+export type ErrorReply = ErrorMessage & { requestId: string };
 export type Reply =
     | ModelsProvidersResponseMessage | ModelsListResponseMessage | ModelsRolesResponseMessage
     | ModelSelectResponseMessage | ModelsSetRoleResponseMessage | ErrorReply;

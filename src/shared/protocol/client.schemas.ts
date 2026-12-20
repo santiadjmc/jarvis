@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+export const SubagentStatusSchema = z.enum(["queued", "running", "succeeded", "failed", "cancelled", "timeout"]);
+
+export const ModelRoleSchema = z.enum(["fast", "deep", "embedding", "subagent"]);
+
 export const ChatMessageSchema = z.object({
     type: z.literal("chat"),
     id: z.string().uuid(),
@@ -71,11 +75,9 @@ export const SubagentCancelMessageSchema = z.object({
 export const SubagentListMessageSchema = z.object({
     type: z.literal("subagent_list"),
     id: z.string().uuid(),
-    status: z.enum(["queued", "running", "succeeded", "failed", "cancelled", "timeout"]).optional(),
+    status: SubagentStatusSchema.optional(),
     limit: z.number().int().min(1).max(200).optional(),
 });
-
-const roleName = z.enum(["fast", "deep", "embedding", "subagent"]);
 
 export const ModelsProvidersMessageSchema = z.object({
     type: z.literal("models_providers"),
@@ -105,7 +107,7 @@ export const ModelSelectMessageSchema = z.object({
 export const ModelsSetRoleMessageSchema = z.object({
     type: z.literal("models_set_role"),
     id: z.string().uuid(),
-    role: roleName,
+    role: ModelRoleSchema,
     model: z.string().min(1).max(300).nullable(),
 });
 
@@ -141,12 +143,3 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     PingMessageSchema,
     ConfigMessageSchema,
 ]);
-
-export type ValidatedClientMessage = z.infer<typeof ClientMessageSchema>;
-
-export function validateMessage(raw: unknown): { success: true; data: ValidatedClientMessage } | { success: false; error: string } {
-    const result = ClientMessageSchema.safeParse(raw);
-    if (result.success) return { success: true, data: result.data };
-    const issues = result.error.issues.map(i => `${i.path.join(".")}: ${i.message}`).join("; ");
-    return { success: false, error: issues };
-}

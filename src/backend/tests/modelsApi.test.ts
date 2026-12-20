@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ModelsApi } from "../server/ws/modelsApi";
-import { validateMessage } from "../server/ws/Protocol";
+import { validateMessage } from "../../shared/protocol";
 import { ProviderRegistry } from "../ai/providers/registry";
 import { validateConfig } from "../config/schema";
 import { loadConfig } from "../config/jarvisConfig";

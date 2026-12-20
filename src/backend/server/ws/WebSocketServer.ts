@@ -6,7 +6,7 @@ import type { AuthenticatedClient } from "../../types/ws";
 import connectionManager from "./ConnectionManager";
 import deviceRegistry from "./DeviceRegistry";
 import streamManager from "./StreamManager";
-import { validateMessage } from "./Protocol";
+import { validateMessage } from "../../../shared/protocol";
 import MessageRouter from "./MessageRouter";
 import authService from "../../auth/AuthService";
 import Log from "../../Log";

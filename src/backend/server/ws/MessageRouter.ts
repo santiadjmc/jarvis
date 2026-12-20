@@ -1,7 +1,7 @@
 import { v4 as uuid } from "uuid";
 import type { WebSocket } from "ws";
-import type { AuthenticatedClient, ServerMessage } from "../../types/ws";
-import type { ValidatedClientMessage } from "./Protocol";
+import type { AuthenticatedClient } from "../../types/ws";
+import type { ServerMessage, ValidatedClientMessage } from "../../../shared/protocol";
 import connectionManager from "./ConnectionManager";
 import streamManager from "./StreamManager";
 import authService from "../../auth/AuthService";

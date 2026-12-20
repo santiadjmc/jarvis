@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { MIGRATIONS, runMigrations } from "../db/migrations";
-import { validateMessage } from "../server/ws/Protocol";
+import { validateMessage } from "../../shared/protocol";
 import { openDatabase } from "../db/connection";
 import { createRepositories } from "../db/repositories";
 import { SubagentManager, type ExecutionContext, type SubagentEvent } from "../agent/Subagent/subagentRunner";

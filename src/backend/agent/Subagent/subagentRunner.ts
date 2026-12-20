@@ -35,7 +35,6 @@ export type SubmitResult =
     | { ok: true; run: SubagentRunRecord }
     | { ok: false; reason: "unknown_agent" | "capacity" | "tainted_cap" | "depth" | "not_allowed"; error: string };
 
-/** Version 1 of the subagent progress protocol (see docs/subagents.md). */
 export type SubagentEventKind =
     | "queued" | "started" | "progress" | "tool_call" | "tool_result"
     | "completed" | "failed" | "cancelled" | "timeout";
