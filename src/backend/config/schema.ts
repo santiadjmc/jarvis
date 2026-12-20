@@ -55,8 +55,8 @@ export const ModelSchema = z.object({
 });
 
 export const RolesSchema = z.object({
-    fast: modelRef,
-    deep: modelRef,
+    fast: modelRef.optional(),
+    deep: modelRef.optional(),
     embedding: modelRef.optional(),
     subagent: modelRef.optional(),
 });

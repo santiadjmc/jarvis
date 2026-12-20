@@ -34,9 +34,9 @@ export function synthesizeConfigFromEnv(env: EnvLike = process.env): JarvisConfi
     const baseUrl = explicitBase ? trimSlash(explicitBase) : `${trimSlash(legacyNative)}/v1`;
     const explicitNative = env.OLLAMA_BASE_URL?.trim();
 
-    const fast = env.AI_MODEL?.trim() || env.OLLAMA_DEFAULT_MODEL?.trim() || "llama3.2";
+    const fast = env.AI_MODEL?.trim() || env.OLLAMA_DEFAULT_MODEL?.trim() || undefined;
     const deep = env.AI_DEEP_MODEL?.trim() || env.OLLAMA_DEEP_MODEL?.trim() || fast;
-    const embedding = env.OLLAMA_EMBEDDING_MODEL?.trim() || "nomic-embed-text";
+    const embedding = env.OLLAMA_EMBEDDING_MODEL?.trim() || undefined;
 
     const setting = (env.AI_PROVIDER || "").trim().toLowerCase();
     const flavor = setting === "ollama" ? "ollama" : (setting === "openai" || setting === "openai-compatible" || setting === "generic") ? "generic" : "auto";
@@ -45,8 +45,9 @@ export function synthesizeConfigFromEnv(env: EnvLike = process.env): JarvisConfi
 
     const ref = (m: string) => `${LEGACY_PROVIDER_ID}/${m}`;
     const models: ModelEntry[] = [];
-    for (const [m, caps] of [[fast, ["chat", "tools"]], [deep, ["chat", "tools"]], [embedding, ["embedding"]]] as const) {
-        if (!models.some(x => x.ref === ref(m))) models.push({ ref: ref(m), capabilities: [...caps] });
+    const wanted: Array<[string | undefined, Array<"chat" | "tools" | "embedding">]> = [[fast, ["chat", "tools"]], [deep, ["chat", "tools"]], [embedding, ["embedding"]]];
+    for (const [m, caps] of wanted) {
+        if (m && !models.some(x => x.ref === ref(m))) models.push({ ref: ref(m), capabilities: caps });
     }
 
     return validateConfig({
@@ -63,7 +64,11 @@ export function synthesizeConfigFromEnv(env: EnvLike = process.env): JarvisConfi
             ...(Number.isFinite(timeout) && timeout > 0 ? { timeoutMs: timeout } : {}),
         }],
         models,
-        roles: { fast: ref(fast), deep: ref(deep), embedding: ref(embedding) },
+        roles: {
+            ...(fast ? { fast: ref(fast) } : {}),
+            ...(deep ? { deep: ref(deep) } : {}),
+            ...(embedding ? { embedding: ref(embedding) } : {}),
+        },
         defaultProvider: LEGACY_PROVIDER_ID,
     }, "synthesized from AI_* environment variables");
 }
