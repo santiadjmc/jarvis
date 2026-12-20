@@ -54,3 +54,8 @@ voice/models/
 *.onnx
 *.tar.bz2
 *.wav
+
+src/desktop/node_modules/
+src/desktop/dist/
+src/desktop/src-tauri/target/
+src/desktop/src-tauri/gen/
