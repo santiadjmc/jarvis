@@ -2,6 +2,9 @@ import type { DatabaseSync } from "node:sqlite";
 import { v4 as uuid } from "uuid";
 import { parseJson, type Row } from "./util";
 
+export type TaskStatus = "pending" | "failed";
+export type TaskModelRole = "fast" | "deep";
+
 export interface TaskRecord {
     id: string;
     instructions: string;
@@ -11,7 +14,15 @@ export interface TaskRecord {
     lastRunAt: number | null;
     origin?: "user" | "external";
     originSources?: string[];
+    owner: string | null;
+    status: TaskStatus;
+    attempts: number;
+    lastError: string | null;
+    modelRole: TaskModelRole | null;
+    extraInstruction: string | null;
 }
+
+export type NewTask = Pick<TaskRecord, "instructions" | "dueAt" | "recurringEveryMs"> & Partial<Omit<TaskRecord, "instructions" | "dueAt" | "recurringEveryMs">>;
 
 export class TaskRepository {
     constructor(private db: DatabaseSync) {}
@@ -21,13 +32,19 @@ export class TaskRepository {
             id: r.id, instructions: r.instructions, dueAt: r.due_at, recurringEveryMs: r.recurring_every_ms ?? null,
             createdAt: r.created_at, lastRunAt: r.last_run_at ?? null,
             ...(r.origin ? { origin: r.origin as "user" | "external", originSources: parseJson<string[]>(r.origin_sources, []) } : {}),
+            owner: r.owner ?? null,
+            status: r.status === "failed" ? "failed" : "pending",
+            attempts: r.attempts ?? 0,
+            lastError: r.last_error ?? null,
+            modelRole: r.model_role === "deep" || r.model_role === "fast" ? r.model_role : null,
+            extraInstruction: r.extra_instruction ?? null,
         };
     }
 
-    insert(t: Omit<TaskRecord, "id" | "createdAt" | "lastRunAt"> & { id?: string; createdAt?: number; lastRunAt?: number | null }): TaskRecord {
+    insert(t: NewTask): TaskRecord {
         const id = t.id ?? uuid();
-        this.db.prepare(`INSERT INTO scheduled_tasks (id, instructions, due_at, recurring_every_ms, created_at, last_run_at, origin, origin_sources) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-            .run(id, t.instructions, t.dueAt, t.recurringEveryMs, t.createdAt ?? Date.now(), t.lastRunAt ?? null, t.origin ?? null, t.origin ? JSON.stringify(t.originSources ?? []) : null);
+        this.db.prepare(`INSERT INTO scheduled_tasks (id, instructions, due_at, recurring_every_ms, created_at, last_run_at, origin, origin_sources, owner, model_role, extra_instruction) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(id, t.instructions, t.dueAt, t.recurringEveryMs, t.createdAt ?? Date.now(), t.lastRunAt ?? null, t.origin ?? null, t.origin ? JSON.stringify(t.originSources ?? []) : null, t.owner ?? null, t.modelRole ?? null, t.extraInstruction ?? null);
         return this.get(id)!;
     }
     get(id: string): TaskRecord | null {
@@ -38,7 +55,7 @@ export class TaskRepository {
         return (this.db.prepare("SELECT * FROM scheduled_tasks ORDER BY due_at ASC").all() as Row[]).map(r => this.map(r));
     }
     listDue(now: number): TaskRecord[] {
-        return (this.db.prepare("SELECT * FROM scheduled_tasks WHERE due_at <= ? ORDER BY due_at ASC").all(now) as Row[]).map(r => this.map(r));
+        return (this.db.prepare("SELECT * FROM scheduled_tasks WHERE status = 'pending' AND due_at <= ? ORDER BY due_at ASC").all(now) as Row[]).map(r => this.map(r));
     }
     count(): number {
         return (this.db.prepare("SELECT COUNT(*) AS n FROM scheduled_tasks").get() as Row).n;
@@ -47,10 +64,66 @@ export class TaskRepository {
         return this.db.prepare("DELETE FROM scheduled_tasks WHERE id = ?").run(id).changes > 0;
     }
     reschedule(id: string, lastRunAt: number, dueAt: number): void {
-        this.db.prepare("UPDATE scheduled_tasks SET last_run_at = ?, due_at = ? WHERE id = ?").run(lastRunAt, dueAt, id);
+        this.db.prepare("UPDATE scheduled_tasks SET last_run_at = ?, due_at = ?, status = 'pending', attempts = 0, last_error = NULL WHERE id = ?").run(lastRunAt, dueAt, id);
+    }
+    recordRetry(id: string, attempts: number, error: string, dueAt: number): void {
+        this.db.prepare("UPDATE scheduled_tasks SET attempts = ?, last_error = ?, due_at = ? WHERE id = ?").run(attempts, error, dueAt, id);
+    }
+    recordFailure(id: string, attempts: number, error: string, at: number, nextDueAt: number | null): void {
+        if (nextDueAt === null) {
+            this.db.prepare("UPDATE scheduled_tasks SET status = 'failed', attempts = ?, last_error = ?, last_run_at = ? WHERE id = ?").run(attempts, error, at, id);
+        } else {
+            this.db.prepare("UPDATE scheduled_tasks SET status = 'pending', attempts = 0, last_error = ?, last_run_at = ?, due_at = ? WHERE id = ?").run(error, at, nextDueAt, id);
+        }
     }
     deleteAll(): number {
         return Number(this.db.prepare("DELETE FROM scheduled_tasks").run().changes);
+    }
+}
+
+export interface ProactiveMessageRecord {
+    id: string;
+    owner: string;
+    taskId: string | null;
+    title: string;
+    firedAt: number;
+    status: "ok" | "failed";
+    content: string;
+    createdAt: number;
+    readAt: number | null;
+}
+
+export class ProactiveMessageRepository {
+    constructor(private db: DatabaseSync) {}
+
+    private map(r: Row): ProactiveMessageRecord {
+        return {
+            id: r.id, owner: r.owner, taskId: r.task_id ?? null, title: r.title, firedAt: r.fired_at,
+            status: r.status === "failed" ? "failed" : "ok", content: r.content, createdAt: r.created_at, readAt: r.read_at ?? null,
+        };
+    }
+
+    insert(m: { id?: string; owner: string; taskId: string | null; title: string; firedAt: number; status: "ok" | "failed"; content: string; createdAt?: number }): ProactiveMessageRecord {
+        const id = m.id ?? uuid();
+        this.db.prepare("INSERT INTO proactive_messages (id, owner, task_id, title, fired_at, status, content, created_at, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            .run(id, m.owner, m.taskId, m.title, m.firedAt, m.status, m.content, m.createdAt ?? Date.now(), null);
+        return this.get(id)!;
+    }
+    get(id: string): ProactiveMessageRecord | null {
+        const r = this.db.prepare("SELECT * FROM proactive_messages WHERE id = ?").get(id) as Row | undefined;
+        return r ? this.map(r) : null;
+    }
+    listUnread(owner: string, limit: number): ProactiveMessageRecord[] {
+        return (this.db.prepare("SELECT * FROM proactive_messages WHERE owner = ? AND read_at IS NULL ORDER BY fired_at ASC, created_at ASC LIMIT ?").all(owner, limit) as Row[]).map(r => this.map(r));
+    }
+    markRead(owner: string, ids: string[], at: number): number {
+        let changed = 0;
+        const stmt = this.db.prepare("UPDATE proactive_messages SET read_at = ? WHERE id = ? AND owner = ? AND read_at IS NULL");
+        for (const id of ids) changed += Number(stmt.run(at, id, owner).changes);
+        return changed;
+    }
+    pruneOlderThan(before: number): number {
+        return Number(this.db.prepare("DELETE FROM proactive_messages WHERE created_at < ?").run(before).changes);
     }
 }
 

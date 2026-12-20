@@ -154,6 +154,12 @@ export const SessionDeleteMessageSchema = z.object({
     sessionId: z.string().min(1).max(200),
 });
 
+export const ProactiveAckMessageSchema = z.object({
+    type: z.literal("proactive_ack"),
+    id: z.string().uuid(),
+    ids: z.array(z.string().min(1).max(100)).min(1).max(100),
+});
+
 export const ClientMessageSchema = z.discriminatedUnion("type", [
     ChatMessageSchema,
     VoiceMessageSchema,
@@ -175,4 +181,5 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     HistoryGetMessageSchema,
     SessionRenameMessageSchema,
     SessionDeleteMessageSchema,
+    ProactiveAckMessageSchema,
 ]);

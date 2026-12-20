@@ -197,6 +197,41 @@ ALTER TABLE compactions ADD COLUMN kept_from_seq INTEGER;
 CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at DESC, id DESC);
 `,
     },
+    {
+        version: 4,
+        name: "scheduled task owner, retry state and model role; proactive message inbox",
+        sql: `
+ALTER TABLE scheduled_tasks ADD COLUMN owner TEXT;
+ALTER TABLE scheduled_tasks ADD COLUMN status TEXT NOT NULL DEFAULT 'pending';
+ALTER TABLE scheduled_tasks ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE scheduled_tasks ADD COLUMN last_error TEXT;
+ALTER TABLE scheduled_tasks ADD COLUMN model_role TEXT;
+ALTER TABLE scheduled_tasks ADD COLUMN extra_instruction TEXT;
+CREATE INDEX IF NOT EXISTS idx_tasks_status_due ON scheduled_tasks(status, due_at);
+
+CREATE TABLE IF NOT EXISTS proactive_messages (
+    id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    task_id TEXT,
+    title TEXT NOT NULL,
+    fired_at INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('ok','failed')),
+    content TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    read_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_proactive_owner_unread ON proactive_messages(owner, read_at, fired_at);
+`,
+    },
+    {
+        version: 5,
+        name: "remove orphaned scheduler run conversations",
+        sql: `
+DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE client_id = 'proactive-scheduler' AND session_id LIKE 'proactive-%');
+DELETE FROM compactions WHERE conversation_id IN (SELECT id FROM conversations WHERE client_id = 'proactive-scheduler' AND session_id LIKE 'proactive-%');
+DELETE FROM conversations WHERE client_id = 'proactive-scheduler' AND session_id LIKE 'proactive-%';
+`,
+    },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

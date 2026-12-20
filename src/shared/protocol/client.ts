@@ -199,6 +199,7 @@ export function correlationId(message: ServerMessage): string | undefined {
         case "subagent_event":
         case "session_updated":
         case "session_deleted":
+        case "proactive_pending":
             return undefined;
         default:
             return message.requestId;

@@ -14,6 +14,7 @@ import ttsService from "../../voice/TtsService";
 import { isAutoApproveEnabled, setAutoApprove } from "../../agent/runtimeConfig";
 import { issueConnectToken } from "../../agent/Google/googleAuth";
 import { subagentManager } from "../../agent/Subagent/subagentRunner";
+import { ackProactive, pendingFor, wireEntry } from "../../agent/Scheduler/proactiveInbox";
 import { ModelsApi } from "./modelsApi";
 import { registerSessionHandlers } from "./sessionsApi";
 import type { AuthenticatedClient } from "../../types/ws";
@@ -169,6 +170,13 @@ export function registerMessageHandlers(): void {
             deviceType: client.metadata.deviceType,
             capabilityCount: (message.capabilities || []).length,
         });
+        sendPendingProactive(client);
+    });
+
+    messageRouter.register("proactive_ack", (client, message) => {
+        if (message.type !== "proactive_ack") return;
+        const changed = ackProactive(client.apiKeyId, message.ids);
+        Log.debug("Proactive messages acknowledged", { clientId: client.id, requested: message.ids.length, changed });
     });
 
     messageRouter.register("tool_execute_result", (client, message) => {
@@ -194,6 +202,16 @@ export function registerMessageHandlers(): void {
             handleConfigMessage(client, message);
         }
     });
+}
+
+function sendPendingProactive(client: AuthenticatedClient): void {
+    try {
+        const pending = pendingFor(client.apiKeyId);
+        if (pending.length === 0) return;
+        connectionManager.send(client.id, JSON.stringify({ type: "proactive_pending", id: uuid(), messages: pending.map(wireEntry) }));
+    } catch (err: any) {
+        Log.warn("Could not send pending proactive messages", { error: err.message });
+    }
 }
 
 function sendConfigError(client: AuthenticatedClient, messageId: string, code: string, text: string): void {

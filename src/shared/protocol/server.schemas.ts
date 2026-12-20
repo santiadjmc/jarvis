@@ -310,6 +310,28 @@ export const SessionDeletedMessageSchema = z.object({
     sessionId: z.string(),
 });
 
+export const ProactiveEntrySchema = z.object({
+    id: z.string(),
+    taskId: z.string().optional(),
+    title: z.string(),
+    firedAt: z.number(),
+    status: z.enum(["ok", "failed"]),
+    content: z.string(),
+});
+
+export const ProactivePendingMessageSchema = z.object({
+    type: z.literal("proactive_pending"),
+    id: z.string(),
+    messages: z.array(ProactiveEntrySchema),
+});
+
+export const ProactiveMessageSchema = z.object({
+    type: z.literal("proactive_message"),
+    id: z.string(),
+    requestId: z.string().optional(),
+    message: ProactiveEntrySchema,
+});
+
 export const ServerMessageSchema = z.discriminatedUnion("type", [
     ConnectedMessageSchema,
     TokenMessageSchema,
@@ -335,4 +357,6 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     SessionDeleteResultMessageSchema,
     SessionUpdatedMessageSchema,
     SessionDeletedMessageSchema,
+    ProactivePendingMessageSchema,
+    ProactiveMessageSchema,
 ]);

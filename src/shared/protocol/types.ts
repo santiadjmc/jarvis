@@ -26,6 +26,7 @@ export type SessionsListMessage = z.input<typeof C.SessionsListMessageSchema>;
 export type HistoryGetMessage = z.input<typeof C.HistoryGetMessageSchema>;
 export type SessionRenameMessage = z.input<typeof C.SessionRenameMessageSchema>;
 export type SessionDeleteMessage = z.input<typeof C.SessionDeleteMessageSchema>;
+export type ProactiveAckMessage = z.input<typeof C.ProactiveAckMessageSchema>;
 
 export type ModelRole = z.infer<typeof C.ModelRoleSchema>;
 export type SubagentStatus = z.infer<typeof C.SubagentStatusSchema>;
@@ -68,3 +69,6 @@ export type ProviderHealthState = z.infer<typeof S.ProviderHealthStateSchema>;
 export type ProviderInfo = z.infer<typeof S.ProviderInfoSchema>;
 export type ModelInfo = z.infer<typeof S.ModelInfoSchema>;
 export type RoleAssignments = z.infer<typeof S.RoleAssignmentsSchema>;
+export type ProactiveEntry = z.infer<typeof S.ProactiveEntrySchema>;
+export type ProactivePendingMessage = z.infer<typeof S.ProactivePendingMessageSchema>;
+export type ProactiveMessage = z.infer<typeof S.ProactiveMessageSchema>;

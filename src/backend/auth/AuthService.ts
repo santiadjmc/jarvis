@@ -125,6 +125,13 @@ class AuthService {
         }));
     }
 
+    defaultOwnerId(): string {
+        for (const k of this.apiKeys.values()) {
+            if (k.role === "admin" && !k.revoked) return k.id;
+        }
+        return "default";
+    }
+
     hasPermission(keyId: string, permission: Permission): boolean {
         const apiKey = this.apiKeys.values();
         for (const k of apiKey) {

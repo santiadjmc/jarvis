@@ -18,7 +18,7 @@ export const LEGACY_QUERY_KEY_MESSAGE = "Outdated client: ?key= is no longer acc
 
 const MALFORMED_SUBPROTOCOL_KEY = "\u0000malformed-subprotocol-key";
 
-export const SERVER_FEATURES = ["history", "models", "subagents"];
+export const SERVER_FEATURES = ["history", "models", "subagents", "proactive"];
 
 class JarvisWebSocketServer {
     private wss: WSServer | null = null;

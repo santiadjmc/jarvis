@@ -10,7 +10,8 @@ import llmClient from "./ai/LLMClient";
 import { getAIConfig } from "./ai/config";
 import cacheManager from "./managers/CacheManager";
 import ttsService from "./voice/TtsService";
-import { listDueTasks } from "./agent/Scheduler/taskStore";
+import { listDueTasks, proactiveConcurrency } from "./agent/Scheduler/taskStore";
+import { ProactiveScheduler } from "./agent/Scheduler/scheduler";
 import { status as googleStatus, isConfigured as googleConfigured } from "./agent/Google/googleAuth";
 import { getLocalAddresses } from "./utils/network";
 import { closeBrowser } from "./agent/Browser/browserSession";
@@ -134,26 +135,12 @@ function startKeepWarmWatchdog(): void {
 }
 
 function startProactiveScheduler(): void {
-    const CHECK_INTERVAL = 20_000;
-    let running = false;
-
-    setInterval(async () => {
-        if (running) return;
-        const due = listDueTasks();
-        if (due.length === 0) return;
-
-        running = true;
-        try {
-            for (const task of due) {
-                Log.info("Running proactive task", { taskId: task.id, instructions: task.instructions });
-                await aiOrchestrator.runProactiveTask(task);
-            }
-        } catch (err: any) {
-            Log.error("Proactive scheduler iteration failed", err);
-        } finally {
-            running = false;
-        }
-    }, CHECK_INTERVAL);
+    const scheduler = new ProactiveScheduler({
+        listDue: listDueTasks,
+        run: task => aiOrchestrator.runProactiveTask(task),
+        concurrency: proactiveConcurrency,
+    });
+    scheduler.start(20_000);
 }
 
 function startGoogleAuthWatchdog(): void {
