@@ -65,7 +65,7 @@
     "@types/node": "^26.6.6",
     "@types/uuid": "^11.0.0",
     "@types/ws": "^8.18.1",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2"
   },
   "allowScripts": {
