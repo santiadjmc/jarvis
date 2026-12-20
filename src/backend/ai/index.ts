@@ -1,5 +1,6 @@
 import { v4 as uuid } from "uuid";
-import type { AuthenticatedClient, TokenMessage, StreamEndMessage, StatusMessage, SubagentEventMessage } from "../types/ws";
+import type { AuthenticatedClient } from "../types/ws";
+import type { TokenMessage, StreamEndMessage, StatusMessage, SubagentEventMessage } from "../../shared/protocol";
 import type { ConversationMessage, OllamaToolCall } from "../types/ai";
 import llmClient from "./LLMClient";
 import conversationManager from "./ConversationManager";

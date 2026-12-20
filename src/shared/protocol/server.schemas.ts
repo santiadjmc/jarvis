@@ -1,0 +1,257 @@
+import { z } from "zod";
+import { SubagentStatusSchema } from "./client.schemas";
+
+export const TokenUsageSchema = z.object({
+    promptTokens: z.number(),
+    completionTokens: z.number(),
+    totalTokens: z.number(),
+});
+
+export const ConnectedMessageSchema = z.object({
+    type: z.literal("connected"),
+    clientId: z.string(),
+    deviceId: z.string().nullable(),
+    serverTime: z.number(),
+    features: z.array(z.string()),
+});
+
+export const TokenMessageSchema = z.object({
+    type: z.literal("token"),
+    id: z.string(),
+    content: z.string(),
+    requestId: z.string(),
+    kind: z.enum(["assistant", "thinking"]).optional(),
+    proactive: z.boolean().optional(),
+    subagent: z.boolean().optional(),
+    subagentRunId: z.string().optional(),
+});
+
+export const StreamEndMessageSchema = z.object({
+    type: z.literal("stream_end"),
+    id: z.string(),
+    requestId: z.string(),
+    fullResponse: z.string(),
+    usage: TokenUsageSchema.optional(),
+    model: z.string(),
+    proactive: z.boolean().optional(),
+    subagent: z.boolean().optional(),
+    subagentRunId: z.string().optional(),
+});
+
+export const StatusMessageSchema = z.object({
+    type: z.literal("status"),
+    id: z.string(),
+    status: z.enum(["thinking", "tool_calling", "searching", "generating", "reasoning", "idle"]),
+    detail: z.string().optional(),
+    requestId: z.string().optional(),
+});
+
+export const ToolCallMessageSchema = z.object({
+    type: z.literal("tool_call"),
+    id: z.string(),
+    requestId: z.string(),
+    tool: z.string(),
+    callId: z.string(),
+    params: z.record(z.string(), z.unknown()),
+    approvalRequired: z.boolean(),
+    executor: z.enum(["server", "device"]).optional(),
+});
+
+export const ToolResultMessageSchema = z.object({
+    type: z.literal("tool_result"),
+    id: z.string(),
+    requestId: z.string(),
+    tool: z.string(),
+    callId: z.string(),
+    success: z.boolean(),
+    data: z.unknown().optional(),
+    error: z.string().optional(),
+});
+
+export const VoiceResponseMessageSchema = z.object({
+    type: z.literal("voice"),
+    id: z.string(),
+    requestId: z.string(),
+    seq: z.number(),
+    final: z.boolean(),
+    audio: z.string().optional(),
+    format: z.enum(["pcm", "opus", "wav"]).optional(),
+    sampleRate: z.number().optional(),
+});
+
+export const ErrorMessageSchema = z.object({
+    type: z.literal("error"),
+    id: z.string(),
+    code: z.string(),
+    message: z.string(),
+    requestId: z.string().optional(),
+});
+
+export const PongMessageSchema = z.object({
+    type: z.literal("pong"),
+    id: z.string(),
+    timestamp: z.number(),
+    serverTime: z.number(),
+});
+
+export const ConfigResponseMessageSchema = z.object({
+    type: z.literal("config_response"),
+    id: z.string(),
+    key: z.string(),
+    value: z.unknown(),
+});
+
+export const GoogleAccountStatusMessageSchema = z.object({
+    type: z.literal("google_account_status"),
+    connected: z.boolean(),
+});
+
+export const SubagentEventMessageSchema = z.object({
+    type: z.literal("subagent_event"),
+    id: z.string(),
+    v: z.number(),
+    event: z.enum(["queued", "started", "progress", "tool_call", "tool_result", "completed", "failed", "cancelled", "timeout"]),
+    runId: z.string(),
+    parentRunId: z.string().optional(),
+    agent: z.string(),
+    mode: z.enum(["sync", "background"]),
+    depth: z.number(),
+    status: SubagentStatusSchema,
+    model: z.string().optional(),
+    delta: z.string().optional(),
+    tool: z.string().optional(),
+    success: z.boolean().optional(),
+    step: z.number().optional(),
+    error: z.string().optional(),
+    result: z.string().optional(),
+    usage: z.object({ promptTokens: z.number(), completionTokens: z.number() }).optional(),
+    durationMs: z.number().optional(),
+    tainted: z.boolean().optional(),
+    timestamp: z.number(),
+});
+
+export const SubagentRunSummarySchema = z.object({
+    runId: z.string(),
+    parentRunId: z.string().optional(),
+    agent: z.string(),
+    status: SubagentStatusSchema,
+    mode: z.enum(["sync", "background"]),
+    model: z.string().optional(),
+    task: z.string(),
+    result: z.string().optional(),
+    error: z.string().optional(),
+    createdAt: z.number(),
+    startedAt: z.number().optional(),
+    finishedAt: z.number().optional(),
+    usage: z.object({ promptTokens: z.number(), completionTokens: z.number() }),
+});
+
+export const SubagentListResponseMessageSchema = z.object({
+    type: z.literal("subagent_list_response"),
+    id: z.string(),
+    requestId: z.string(),
+    runs: z.array(SubagentRunSummarySchema),
+});
+
+export const ProviderHealthStateSchema = z.enum(["ok", "down", "disabled", "unknown"]);
+
+export const ProviderInfoSchema = z.object({
+    id: z.string(),
+    type: z.enum(["anthropic", "openai", "openai-compatible"]),
+    enabled: z.boolean(),
+    isDefault: z.boolean(),
+    keyConfigured: z.boolean(),
+    endpoint: z.string().optional(),
+    health: z.object({
+        state: ProviderHealthStateSchema,
+        latencyMs: z.number().optional(),
+        modelCount: z.number().optional(),
+        error: z.string().optional(),
+        checkedAt: z.number().optional(),
+    }),
+});
+
+export const ModelInfoSchema = z.object({
+    ref: z.string(),
+    provider: z.string(),
+    model: z.string(),
+    displayName: z.string(),
+    alias: z.string().optional(),
+    contextWindow: z.number().optional(),
+    capabilities: z.array(z.string()).optional(),
+    kind: z.enum(["chat", "embedding", "other"]),
+    source: z.enum(["configured", "discovered"]),
+});
+
+export const RoleAssignmentsSchema = z.object({
+    fast: z.string(),
+    deep: z.string(),
+    embedding: z.string().optional(),
+    subagent: z.string().optional(),
+});
+
+export const ModelsProvidersResponseMessageSchema = z.object({
+    type: z.literal("models_providers_response"),
+    id: z.string(),
+    requestId: z.string(),
+    providers: z.array(ProviderInfoSchema),
+});
+
+export const ModelsListResponseMessageSchema = z.object({
+    type: z.literal("models_list_response"),
+    id: z.string(),
+    requestId: z.string(),
+    models: z.array(ModelInfoSchema),
+    refreshed: z.boolean(),
+    errors: z.array(z.object({ provider: z.string(), error: z.string() })).optional(),
+});
+
+export const ModelsRolesResponseMessageSchema = z.object({
+    type: z.literal("models_roles_response"),
+    id: z.string(),
+    requestId: z.string(),
+    roles: RoleAssignmentsSchema,
+    canEdit: z.boolean(),
+});
+
+export const ModelSelectResponseMessageSchema = z.object({
+    type: z.literal("model_select_response"),
+    id: z.string(),
+    requestId: z.string(),
+    ok: z.boolean(),
+    sessionId: z.string().optional(),
+    model: z.string().optional(),
+    error: z.string().optional(),
+});
+
+export const ModelsSetRoleResponseMessageSchema = z.object({
+    type: z.literal("models_set_role_response"),
+    id: z.string(),
+    requestId: z.string(),
+    ok: z.boolean(),
+    roles: RoleAssignmentsSchema.optional(),
+    restartRequired: z.boolean(),
+    error: z.string().optional(),
+    code: z.string().optional(),
+});
+
+export const ServerMessageSchema = z.discriminatedUnion("type", [
+    ConnectedMessageSchema,
+    TokenMessageSchema,
+    StreamEndMessageSchema,
+    StatusMessageSchema,
+    ToolCallMessageSchema,
+    ToolResultMessageSchema,
+    VoiceResponseMessageSchema,
+    ErrorMessageSchema,
+    PongMessageSchema,
+    ConfigResponseMessageSchema,
+    GoogleAccountStatusMessageSchema,
+    SubagentEventMessageSchema,
+    SubagentListResponseMessageSchema,
+    ModelsProvidersResponseMessageSchema,
+    ModelsListResponseMessageSchema,
+    ModelsRolesResponseMessageSchema,
+    ModelSelectResponseMessageSchema,
+    ModelsSetRoleResponseMessageSchema,
+]);
