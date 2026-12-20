@@ -496,10 +496,10 @@ test("every setting the server reads is in the catalog, so `jarvis config` and d
     walk(join(__dirname, ".."));
     const found = new Set<string>();
     for (const f of files) {
-        for (const m of readFileSync(f, "utf-8").matchAll(/["'`]((?:JARVIS|TTS|PM|AI|GOOGLE|SMTP|OLLAMA|REDIS)_[A-Z0-9_]+)["'`]/g)) found.add(m[1]);
-        for (const m of readFileSync(f, "utf-8").matchAll(/env\.((?:JARVIS|TTS|PM|AI|GOOGLE|SMTP|OLLAMA|REDIS)_[A-Z0-9_]+)/g)) found.add(m[1]);
+        for (const m of readFileSync(f, "utf-8").matchAll(/["'`]((?:JARVIS|TTS|STT|VOICE|PM|AI|GOOGLE|SMTP|OLLAMA|REDIS)_[A-Z0-9_]+)["'`]/g)) found.add(m[1]);
+        for (const m of readFileSync(f, "utf-8").matchAll(/env\.((?:JARVIS|TTS|STT|VOICE|PM|AI|GOOGLE|SMTP|OLLAMA|REDIS)_[A-Z0-9_]+)/g)) found.add(m[1]);
     }
-    const internal = new Set(["AI_ERROR", "TTS_UNAVAILABLE"]);
+    const internal = new Set(["AI_ERROR", "TTS_UNAVAILABLE", "STT_UNAVAILABLE", "STT_FAILED", "VOICE_ERROR"]);
     const missing = [...found].filter(k => !specFor(k) && !internal.has(k) && !k.endsWith("_"));
     assert.deepEqual(missing, [], `add these to src/cli/envCatalog.ts: ${missing.join(", ")}`);
 });

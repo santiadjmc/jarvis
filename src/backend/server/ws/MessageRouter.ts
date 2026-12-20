@@ -6,30 +6,26 @@ import connectionManager from "./ConnectionManager";
 import streamManager from "./StreamManager";
 import authService from "../../auth/AuthService";
 import Log from "../../Log";
+import { checkChatSpeech } from "../../voice/voiceHandlers";
 
 type MessageHandler = (client: AuthenticatedClient, message: ValidatedClientMessage) => Promise<void> | void;
-type BinaryHandler = (client: AuthenticatedClient, messageId: string, data: Buffer) => Promise<void> | void;
+type BinaryHandler = (client: AuthenticatedClient, data: Buffer) => Promise<void> | void;
 
 class MessageRouter {
     private handlers = new Map<string, MessageHandler>();
-    private binaryHandlers = new Map<string, BinaryHandler>();
+    private binaryHandler: BinaryHandler | null = null;
     private aiHandler: ((client: AuthenticatedClient, message: any) => Promise<void>) | null = null;
-    private voiceHandler: ((client: AuthenticatedClient, messageId: string, data: Buffer) => Promise<void>) | null = null;
 
     register(type: string, handler: MessageHandler): void {
         this.handlers.set(type, handler);
     }
 
-    registerBinary(type: string, handler: BinaryHandler): void {
-        this.binaryHandlers.set(type, handler);
+    setBinaryHandler(handler: BinaryHandler): void {
+        this.binaryHandler = handler;
     }
 
     setAIHandler(handler: (client: AuthenticatedClient, message: any) => Promise<void>): void {
         this.aiHandler = handler;
-    }
-
-    setVoiceHandler(handler: (client: AuthenticatedClient, messageId: string, data: Buffer) => Promise<void>): void {
-        this.voiceHandler = handler;
     }
 
     async route(client: AuthenticatedClient, message: ValidatedClientMessage): Promise<void> {
@@ -50,6 +46,13 @@ class MessageRouter {
                 this.sendError(client.ws, "PERMISSION_DENIED", "This API key is not allowed to send chat messages.", message.id);
                 return;
             }
+            if (message.speak === true) {
+                const refusal = await checkChatSpeech(client, message.speech);
+                if (refusal) {
+                    this.sendError(client.ws, refusal.code, refusal.message, message.id);
+                    return;
+                }
+            }
             try {
                 await this.aiHandler(client, message);
             } catch (err: any) {
@@ -63,17 +66,17 @@ class MessageRouter {
         this.sendError(client.ws, "UNKNOWN_TYPE", `No handler for message type: ${message.type}`, (message as any).id);
     }
 
-    async routeBinary(client: AuthenticatedClient, messageId: string, data: Buffer): Promise<void> {
-        if (this.voiceHandler) {
-            try {
-                await this.voiceHandler(client, messageId, data);
-            } catch (err: any) {
-                Log.error("Voice handler error", err);
-                this.sendError(client.ws, "VOICE_ERROR", "Error processing voice data", messageId);
-            }
+    async routeBinary(client: AuthenticatedClient, data: Buffer): Promise<void> {
+        if (!this.binaryHandler) {
+            this.sendError(client.ws, "INVALID_BINARY", "This server does not accept binary messages.");
             return;
         }
-        Log.warn("No voice handler registered", { clientId: client.id });
+        try {
+            await this.binaryHandler(client, data);
+        } catch (err: any) {
+            Log.error("Binary handler error", err);
+            this.sendError(client.ws, "VOICE_ERROR", "Error processing audio data");
+        }
     }
 
     sendToClient(clientId: string, message: ServerMessage): void {

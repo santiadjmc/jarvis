@@ -15,6 +15,8 @@ import toolRegistry from "../tools/registry";
 import approvalBroker from "../tools/ApprovalBroker";
 import resultBroker from "../tools/ResultBroker";
 import ttsService, { extractSpeakableSentences } from "../voice/TtsService";
+import speechManager from "../voice/SpeechStreamer";
+import { beginChatSpeech } from "../voice/voiceHandlers";
 import type { ToolResult } from "../tools/types";
 import { searchMemory } from "../agent/Memory/memoryStore";
 import { markRan, proactiveTimeoutMs, recordFailure, taskTitle, type ScheduledTask } from "../agent/Scheduler/taskStore";
@@ -248,7 +250,13 @@ class AIOrchestrator {
             ...(images.length > 0 ? { images } : {}),
         });
 
-        if (message.voice === true) this.voiceRequests.add(requestId);
+        if (message.speak === true) {
+            if (!beginChatSpeech(client, requestId, message.speech)) {
+                Log.warn("Chat speech could not start; continuing with text only", { requestId });
+            }
+        } else if (message.voice === true && authService.hasPermission(client.apiKeyId, "voice:receive")) {
+            this.voiceRequests.add(requestId);
+        }
 
         const stream = streamManager.get(requestId);
         if (stream) {
@@ -284,6 +292,7 @@ class AIOrchestrator {
         if (tier === "deep") {
             if (streaming) this.sendBridgeMessage(client.id, streamId);
             if (voiceRequested) this.queueSpeech(client, streamId, thinkingBridge().join(""), false, abortController.signal);
+            speechManager.append(streamId, `${thinkingBridge().join("")} `);
         }
 
         try {
@@ -367,6 +376,7 @@ class AIOrchestrator {
                         };
                         if (streaming) connectionManager.send(client.id, JSON.stringify(tokenMsg));
                         if (voiceRequested) this.appendSpeech(client, streamId, abortController.signal, chunk.content);
+                        speechManager.append(streamId, chunk.content);
                     }
 
                     if (Array.isArray(chunk.toolCalls) && chunk.toolCalls.length > 0) {
@@ -711,6 +721,7 @@ class AIOrchestrator {
         this.reWarmFastAfterDeep(model);
 
         if (this.voiceRequests.delete(streamId)) this.flushSpeech(client, streamId, signal);
+        speechManager.finish(streamId);
 
         Log.info("Agent turn completed", {
             clientId: client.id,
@@ -1370,6 +1381,7 @@ class AIOrchestrator {
     }
 
     private clearSpeech(requestId: string): void {
+        speechManager.cancel(requestId);
         this.voiceRequests.delete(requestId);
         this.speechBuffer.delete(requestId);
         this.speechSeq.delete(requestId);

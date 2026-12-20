@@ -9,6 +9,7 @@ import { configCommand } from "./commands/config";
 import { dataCommand } from "./commands/data";
 import { doctorCommand } from "./commands/doctor";
 import { agentsCommand } from "./commands/agents";
+import { voiceCommand } from "./commands/voice";
 import { statusCommand } from "./commands/status";
 import { setupCommand } from "./commands/setup";
 import { mainMenu } from "./commands/menu";
@@ -25,6 +26,7 @@ Commands:
   data      [stats|memories|conversations|reembed|export|clear]
   doctor                     validate config, env, database and providers
   status                     is the server running? (health check and process manager state)
+  voice     [status|models list|models download <name>]   speech engines and local models
   agents    [list|show|create|edit|duplicate|delete|validate|runs|settings]   subagents ("subagents" is an alias)
 
 Global options:
@@ -43,7 +45,7 @@ Examples:
 `;
 
 const COMMANDS: Record<string, (ctx: Ctx) => Promise<number>> = {
-    setup: setupCommand, providers: providersCommand, models: modelsCommand, config: configCommand, data: dataCommand, doctor: doctorCommand, status: statusCommand, agents: agentsCommand, subagents: agentsCommand,
+    setup: setupCommand, providers: providersCommand, models: modelsCommand, config: configCommand, data: dataCommand, doctor: doctorCommand, status: statusCommand, voice: voiceCommand, agents: agentsCommand, subagents: agentsCommand,
 };
 
 export interface MainOptions { ui?: Prompter | null; base?: Partial<Ctx>; stdout?: (s: string) => void; stderr?: (s: string) => void }

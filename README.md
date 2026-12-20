@@ -33,7 +33,7 @@ No hosted Jarvis service. No telemetry. No account. Just your machine, your mode
 - 🧠 **Bring your own brain** — point `AI_BASE_URL` at a local or hosted OpenAI-compatible endpoint.
 - ⚡ **Fast + deep routing** — a resident fast model for everyday chat, a deeper model for reasoning-heavy work.
 - 💬 **Streaming chat** — tool calling, cancellation, automatic context compaction, and a per-conversation queue so messages run one at a time, in order.
-- 🎙️ **Voice in, voice out** — speech-to-text in the client (the platform recognizer on Android/iOS, on-device Whisper on Linux) and optional Piper text-to-speech on the server.
+- 🎙️ **Voice in, voice out** — speech-to-text in the client (the platform recognizer on Android/iOS, on-device Whisper on Linux) and optional server-side speech engines (local sherpa-onnx, Piper and whisper.cpp, or your own OpenAI-compatible, Deepgram and ElevenLabs keys) that desktop clients can offload to.
 - 🛠️ **A real toolbox** — files, shell, code search, web search, HTTP, memory, scheduling, calendar, Git, Gmail, Google Calendar, Drive, YouTube, and a headless browser.
 - 📱 **Device superpowers** — SMS, calls, contacts, location, notifications, clipboard, app launching, and accessibility actions, gated by capability.
 - 🧰 **Memory, routines & subagents** — a local facts store with embedding recall, one-off and recurring tasks, and delegated subagents.
@@ -100,6 +100,7 @@ Enable or restrict tools with `JARVIS_TOOLS` and `JARVIS_DEVICE_TOOLS`. Device t
 | **Flutter** (stable, Dart SDK ≥ 3.13.2) | the client | Set by `environment.sdk` in `src/app/pubspec.yaml`. |
 | [SearXNG](https://docs.searxng.org/) with JSON output | `web_search` (optional) | Defaults to `http://127.0.0.1:8080`. |
 | [Piper](https://github.com/rhasspy/piper) + a voice model | server TTS (optional) | Off unless `TTS_ENABLED=true`. |
+| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (optional npm dependency) | server STT and TTS | Off unless `STT_ENABLED` / `TTS_ENABLED` is set. Models are downloaded with `jarvis voice models download <name>`. |
 | Chrome runtime libraries | `browser_*` tools (optional) | Puppeteer downloads Chromium; see [pptr.dev/troubleshooting](https://pptr.dev/troubleshooting). |
 | Redis | caching (optional) | Falls back to an in-memory cache when unreachable. |
 
@@ -284,16 +285,31 @@ All configuration lives in environment variables, loaded from `.env` in the repo
 | `JARVIS_TAINTED_RUN_TOOLS` | `get_time,calculate,convert_units,generate_uuid,list_events,list_scheduled_tasks,recall` | The only tools those tasks and subagents may use. |
 | `JARVIS_TAINTED_MAX_OUTBOUND_CHARS` | `4096` | Longer URLs and `browser_type` text are blocked in tainted conversations. |
 
-### Voice (server TTS)
+### Voice (server STT and TTS)
+
+The server can do speech-to-text and text-to-speech for clients that offload voice (the desktop app has a setting for it; the mobile app always runs voice on the device). Wake-word detection stays on the client. Audio travels over the WebSocket as binary frames, and every engine is optional: local engines are free and self-hosted, cloud engines only activate when you set your own key. `jarvis voice status` shows which engines are usable and why not; `voice` appears in the `connected` features when at least one is.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
+| `STT_ENABLED` | off | Enables speech-to-text. |
+| `STT_ENGINE` | `auto` | `auto` (first available), `sherpa` (local, streaming), `whispercpp` (your whisper.cpp server), `openai` (any OpenAI-compatible `/v1/audio/transcriptions`: OpenAI, Groq, faster-whisper-server, speaches), `deepgram` (streaming, needs a key). |
+| `STT_SHERPA_MODEL` | `whisper-base` | Preferred model (catalog name or directory). Install with `jarvis voice models download <name>`; models live in `<data dir>/voice/models` (`VOICE_MODEL_DIR` overrides). Whisper models are multilingual and return final text only; `streaming-zipformer-en-20m` is English only with live partials. Other installed models are used for languages the preferred one does not cover. |
+| `STT_LANGUAGE` | `auto` | Default spoken language when the client sends none (`auto` lets Whisper detect it). |
+| `STT_WHISPERCPP_URL` | unset | Address of your whisper.cpp server. |
+| `STT_OPENAI_BASE_URL`, `STT_OPENAI_API_KEY`, `STT_OPENAI_MODEL` | unset, unset, `whisper-1` | OpenAI-compatible transcription endpoint; the key can stay blank for a local server. |
+| `STT_DEEPGRAM_API_KEY`, `STT_DEEPGRAM_MODEL` | unset, `nova-3` | Deepgram streaming. |
+| `STT_MAX_SECONDS`, `STT_MAX_BYTES_PER_SEC`, `STT_IDLE_TIMEOUT_MS` | `60`, `192000`, `10000` | Longest utterance, upload bytes per second per connection, and how long a request may sit without audio. |
+| `JARVIS_WS_AUDIO_FRAMES_PER_SEC`, `JARVIS_WS_AUDIO_FRAME_BURST` | `200`, `400` | Audio frames have their own budget, separate from `JARVIS_WS_RATE_PER_SEC`. |
 | `TTS_ENABLED` | off | `1`/`true`/`yes` enables text-to-speech. |
-| `TTS_ENGINE` | `piper` | Only `piper` is supported. |
+| `TTS_ENGINE` | `piper` | `piper`, `sherpa` (Kokoro and VITS voices), `openai` (any OpenAI-compatible `/v1/audio/speech`), `elevenlabs` (needs a key) or `auto`. |
 | `TTS_VOICE` | `en_US-ryan-high` | Piper voice name (`<voice>.onnx`). |
-| `TTS_SPEED` | `1.0` | Piper length scale. |
+| `TTS_SPEED` | `1.0` | Piper length scale and sherpa/OpenAI speed. |
 | `TTS_PIPER_BIN` | first found of `~/.local/share/piper-venv/bin/piper`, `/usr/local/bin/piper`, `/usr/bin/piper`, else `piper` on `PATH` | Path to the Piper binary. |
-| `TTS_MODEL_DIR` | `~/.local/share/jarvis/piper` | Directory containing voice models. |
+| `TTS_MODEL_DIR` | `<data dir>/piper` | Directory containing Piper voice models. |
+| `TTS_SHERPA_MODEL`, `TTS_SHERPA_SPEAKER` | `kokoro-int8-multi-lang-v1_0`, `0` | sherpa-onnx voice model and the default speaker id. All installed voices are offered and picked by the language of the text (Spanish text gets a Spanish voice). |
+| `TTS_VOICE_EN`, `TTS_VOICE_ES` (any `TTS_VOICE_<lang>`) | unset | Voice id to use for that language instead of the first matching one. |
+| `TTS_OPENAI_BASE_URL`, `TTS_OPENAI_API_KEY`, `TTS_OPENAI_MODEL`, `TTS_OPENAI_VOICE` | unset, unset, `tts-1`, `alloy` | OpenAI-compatible speech endpoint. |
+| `TTS_ELEVENLABS_API_KEY`, `TTS_ELEVENLABS_VOICE_ID`, `TTS_ELEVENLABS_MODEL` | unset, `21m00Tcm4TlvDq8ikWAM`, `eleven_flash_v2_5` | ElevenLabs streaming. |
 | `TTS_CACHE_MAX_AGE_DAYS`, `TTS_CACHE_MAX_MB` | `30`, `200` | The speech cache in `<data dir>/tts` drops files older than this and the oldest files beyond this size. `0` disables a limit. |
 
 ### Integrations
@@ -392,7 +408,7 @@ Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.m
 │   ├── server/             Express (health, OAuth), CORS origins, WebSocket
 │   ├── tools/              tool registry, approval/result brokers, implementations
 │   ├── utils/              file, network, egress and provenance guards, platform helpers, housekeeping
-│   ├── voice/              Piper TTS
+│   ├── voice/              STT/TTS engines, sessions and model catalog
 │   ├── tests/              backend tests
 │   ├── index.ts            server entry point (npm start / npm run dev)
 │   └── ProcessManager.ts   supervisor (npm run start:managed)

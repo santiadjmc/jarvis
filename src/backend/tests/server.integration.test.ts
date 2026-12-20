@@ -505,12 +505,12 @@ test("speak: a synthesis failure is reported to the client instead of leaving it
     }
 });
 
-test("the voice client message is accepted by the schema but has no handler yet", async () => {
+test("the removed voice client message is rejected by validation", async () => {
     const s = await open();
-    const sent = s.client.send({ type: "voice" });
-    const err = await s.waitFor("error");
-    assert.equal(err.code, "UNKNOWN_TYPE");
-    assert.equal(err.requestId, sent.id);
+    const id = crypto.randomUUID();
+    (s.client as any).socket.send(JSON.stringify({ type: "voice", id, timestamp: Date.now() }));
+    const err = await s.waitFor("error", e => e.requestId === id);
+    assert.equal(err.code, "VALIDATION_ERROR");
     s.close();
 });
 

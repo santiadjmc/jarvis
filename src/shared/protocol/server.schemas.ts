@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SubagentStatusSchema } from "./client.schemas";
+import { SttEncodingSchema, SubagentStatusSchema, TtsFormatSchema } from "./client.schemas";
 
 export const TokenUsageSchema = z.object({
     promptTokens: z.number(),
@@ -79,6 +79,96 @@ export const VoiceResponseMessageSchema = z.object({
     audio: z.string().optional(),
     format: z.enum(["pcm", "opus", "wav"]).optional(),
     sampleRate: z.number().optional(),
+});
+
+export const SttPartialMessageSchema = z.object({
+    type: z.literal("stt_partial"),
+    id: z.string(),
+    requestId: z.string(),
+    text: z.string(),
+});
+
+export const SttFinalMessageSchema = z.object({
+    type: z.literal("stt_final"),
+    id: z.string(),
+    requestId: z.string(),
+    text: z.string(),
+    durationMs: z.number().nonnegative(),
+    engine: z.string().optional(),
+    sent: z.boolean().optional(),
+});
+
+export const TtsStartMessageSchema = z.object({
+    type: z.literal("tts_start"),
+    id: z.string(),
+    requestId: z.string(),
+    format: TtsFormatSchema,
+    sampleRate: z.number(),
+    engine: z.string(),
+    voice: z.string().optional(),
+});
+
+export const TtsEndMessageSchema = z.object({
+    type: z.literal("tts_end"),
+    id: z.string(),
+    requestId: z.string(),
+    cancelled: z.boolean().optional(),
+    error: z.string().optional(),
+});
+
+const VoiceEngineBaseShape = {
+    id: z.string(),
+    label: z.string(),
+    kind: z.enum(["local", "cloud"]),
+    streaming: z.boolean(),
+    available: z.boolean(),
+    reason: z.string(),
+    default: z.boolean(),
+    languages: z.array(z.string()),
+};
+
+export const SttModelInfoSchema = z.object({
+    id: z.string(),
+    languages: z.array(z.string()),
+    streaming: z.boolean(),
+    partials: z.boolean(),
+    default: z.boolean(),
+});
+
+export const SttEngineInfoSchema = z.object({
+    ...VoiceEngineBaseShape,
+    encodings: z.array(SttEncodingSchema),
+    models: z.array(SttModelInfoSchema).optional(),
+});
+
+export const TtsVoiceInfoSchema = z.object({
+    id: z.string(),
+    name: z.string(),
+    language: z.string().optional(),
+});
+
+export const TtsEngineInfoSchema = z.object({
+    ...VoiceEngineBaseShape,
+    formats: z.array(TtsFormatSchema),
+    voices: z.array(TtsVoiceInfoSchema),
+});
+
+export const VoiceLimitsSchema = z.object({
+    maxUtteranceSeconds: z.number(),
+    maxBytesPerSecond: z.number(),
+    idleTimeoutMs: z.number(),
+    maxTtsChars: z.number(),
+    audioFrameVersion: z.number(),
+    audioHeaderBytes: z.number(),
+});
+
+export const VoiceCapabilitiesResponseMessageSchema = z.object({
+    type: z.literal("voice_capabilities_response"),
+    id: z.string(),
+    requestId: z.string(),
+    stt: z.object({ enabled: z.boolean(), default: z.string().nullable(), engines: z.array(SttEngineInfoSchema) }).optional(),
+    tts: z.object({ enabled: z.boolean(), default: z.string().nullable(), engines: z.array(TtsEngineInfoSchema) }).optional(),
+    limits: VoiceLimitsSchema,
 });
 
 export const ErrorMessageSchema = z.object({
@@ -352,6 +442,11 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     ToolCallMessageSchema,
     ToolResultMessageSchema,
     VoiceResponseMessageSchema,
+    SttPartialMessageSchema,
+    SttFinalMessageSchema,
+    TtsStartMessageSchema,
+    TtsEndMessageSchema,
+    VoiceCapabilitiesResponseMessageSchema,
     ErrorMessageSchema,
     PongMessageSchema,
     ConfigResponseMessageSchema,
