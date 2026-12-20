@@ -1,6 +1,11 @@
 mod backoff;
+mod commands;
 mod connection;
 mod framing;
+mod keychain;
+mod plugins;
+mod state;
+mod store;
 
 pub use backoff::{classify_close, Backoff, CloseAction};
 pub use connection::{
@@ -8,9 +13,24 @@ pub use connection::{
     FailureKind, Heartbeat, LinkState, SendError, StatusEvent,
 };
 pub use framing::{peek_request_id, AudioFrame, FramingError};
+pub use keychain::{Keychain, KeychainError, SecretBackend};
 
 pub fn run() {
-    tauri::Builder::default()
+    let builder = plugins::register(tauri::Builder::default());
+    builder
+        .manage(state::AppState::new())
+        .invoke_handler(tauri::generate_handler![
+            commands::app_info,
+            commands::connection_stored,
+            commands::connection_connect,
+            commands::connection_persist,
+            commands::connection_forget,
+            commands::connection_disconnect,
+            commands::connection_status,
+            commands::connection_send_text,
+            commands::connection_send_binary,
+            commands::connection_send_audio,
+        ])
         .run(tauri::generate_context!())
         .expect("failed to start the Jarvis desktop app");
 }
