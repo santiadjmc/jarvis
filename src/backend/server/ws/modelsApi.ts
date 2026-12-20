@@ -15,6 +15,8 @@ export interface ModelsApiDeps {
     reload: () => void;
     hasPermission: (apiKeyId: string, permission: Permission) => boolean;
     admin?: AdminOptions;
+    setSessionModel?: (apiKeyId: string, sessionId: string, model: string | null) => void;
+    onDiscovered?: (providerId: string, models: DiscoveredModel[]) => void;
     env?: Record<string, string | undefined>;
     now?: () => number;
     healthTtlMs?: number;
@@ -75,7 +77,7 @@ export class ModelsApi {
                 return this.roles(message.id, apiKeyId);
             case "model_select":
                 if (!this.deps.hasPermission(apiKeyId, "chat:send")) return this.denied(message.id, "model_select_response");
-                return this.select(message.id, message.sessionId, message.model);
+                return this.select(message.id, message.sessionId, message.model, apiKeyId);
             case "models_set_role":
                 return this.setRole(message.id, apiKeyId, message.role, message.model);
             default:
@@ -134,6 +136,7 @@ export class ModelsApi {
         if (!force && hit && this.now() - hit.at < ttl) return hit.models;
         const models = await withTimeout(this.registry.getAdapter(providerId).listModels(), this.deps.discoveryTimeoutMs ?? 8000);
         this.discovered.set(providerId, { at: this.now(), models });
+        this.deps.onDiscovered?.(providerId, models);
         return models;
     }
 
@@ -221,15 +224,24 @@ export class ModelsApi {
         return { ref };
     }
 
-    select(requestId: string, sessionId: string | undefined, model: string | undefined): ModelSelectResponseMessage {
+    select(requestId: string, sessionId: string | undefined, model: string | null | undefined, apiKeyId = ""): ModelSelectResponseMessage {
         const base = { type: "model_select_response" as const, id: crypto.randomUUID(), requestId, ...(sessionId ? { sessionId } : {}) };
+        if (model === null) {
+            if (!sessionId) return { ...base, ok: false, error: "sessionId is required to clear a session model." };
+            this.deps.setSessionModel?.(apiKeyId, sessionId, null);
+            return { ...base, ok: true };
+        }
         if (!model || !model.trim()) return { ...base, ok: true };
         const r = this.resolveKnown(model, true);
         if (!r.ref) return { ...base, ok: false, error: r.error };
+        if (this.collect(this.registry.config).get(r.ref)?.kind === "embedding") {
+            return { ...base, ok: false, error: `model "${r.ref}" is an embedding model and cannot chat` };
+        }
+        if (sessionId) this.deps.setSessionModel?.(apiKeyId, sessionId, r.ref);
         return { ...base, ok: true, model: r.ref };
     }
 
-    setRole(requestId: string, apiKeyId: string, role: ModelRole, model: string | null): ModelsSetRoleResponseMessage {
+    setRole(requestId: string, apiKeyId: string, role: ModelRole, model: string | null, strict = false): ModelsSetRoleResponseMessage {
         const base = { type: "models_set_role_response" as const, id: crypto.randomUUID(), requestId, restartRequired: false };
         if (!this.canEdit(apiKeyId)) {
             Log.warn("Role change rejected: missing config:write/models:switch", { role });
@@ -240,7 +252,7 @@ export class ModelsApi {
         if (model === null) {
             if (role === "fast" || role === "deep") return { ...base, ok: false, code: "INVALID", error: `The "${role}" role is required.` };
         } else {
-            const r = this.resolveKnown(model, false);
+            const r = this.resolveKnown(model, strict);
             if (!r.ref) return { ...base, ok: false, code: "INVALID", error: r.error };
             ref = r.ref;
         }

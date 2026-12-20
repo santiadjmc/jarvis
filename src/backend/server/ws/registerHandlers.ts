@@ -103,6 +103,8 @@ export function registerMessageHandlers(): void {
         getRegistry: () => llmClient.getRegistry(),
         reload: () => { llmClient.reload(); modelManager.loadFromConfig(); },
         hasPermission: (id, p) => authService.hasPermission(id, p),
+        setSessionModel: (apiKeyId, sessionId, model) => conversationManager.setModelOverride(apiKeyId, sessionId, model),
+        onDiscovered: (providerId, models) => modelManager.registerDiscovered(providerId, models),
     });
     for (const type of ["models_providers", "models_list", "models_roles", "model_select", "models_set_role"]) {
         messageRouter.register(type, async (client, message) => {
@@ -197,9 +199,9 @@ export function registerMessageHandlers(): void {
         });
     });
 
-    messageRouter.register("config", (client, message) => {
+    messageRouter.register("config", async (client, message) => {
         if (message.type === "config") {
-            handleConfigMessage(client, message);
+            await handleConfigMessage(client, message, modelsApi);
         }
     });
 }
@@ -224,7 +226,7 @@ function sendConfigError(client: AuthenticatedClient, messageId: string, code: s
     }));
 }
 
-function handleConfigMessage(client: AuthenticatedClient, message: { id: string; action: string; key: string; value?: unknown }): void {
+async function handleConfigMessage(client: AuthenticatedClient, message: { id: string; action: string; key: string; value?: unknown }, modelsApi: ModelsApi): Promise<void> {
     if (message.action === "get") {
         if (!authService.hasPermission(client.apiKeyId, "config:read")) {
             Log.warn("Config get rejected: missing config:read permission", { clientId: client.id });
@@ -237,7 +239,7 @@ function handleConfigMessage(client: AuthenticatedClient, message: { id: string;
                 value = modelManager.getActive();
                 break;
             case "models":
-                value = modelManager.list();
+                value = (await modelsApi.models(message.id, undefined, false)).models;
                 break;
             case "sessions":
                 value = conversationManager.getStats();
@@ -289,12 +291,16 @@ function handleConfigMessage(client: AuthenticatedClient, message: { id: string;
             return;
         }
         if (message.key === "model" && typeof message.value === "string") {
-            modelManager.set(message.value);
+            const result = modelsApi.setRole(message.id, client.apiKeyId, "fast", message.value, true);
+            if (!result.ok) {
+                sendConfigError(client, message.id, result.code === "PERMISSION_DENIED" ? "PERMISSION_DENIED" : "INVALID_VALUE", result.error ?? "Could not change the model.");
+                return;
+            }
             connectionManager.send(client.id, JSON.stringify({
                 type: "config_response",
                 id: message.id,
                 key: message.key,
-                value: message.value,
+                value: result.roles?.fast ?? message.value,
             }));
             return;
         }
