@@ -42,6 +42,14 @@ export function persistConversationCreated(conv: Conversation): void {
     }));
 }
 
+export function persistModelOverride(conversationId: string, model: string | null): void {
+    guard("model override", () => { repos().conversations.setModelOverride(conversationId, model); });
+}
+
+export function persistSystemPrompt(conversationId: string, prompt: string): void {
+    guard("system prompt", () => { repos().conversations.setSystemPrompt(conversationId, prompt); });
+}
+
 export function snapshotSession(id: string): SessionSnapshot | null {
     if (!enabled()) return null;
     try {
@@ -149,6 +157,7 @@ export function loadConversation(owner: string, sessionId: string, fallbackPromp
             updatedAt: record.updatedAt,
         };
         if (record.title) conversation.title = record.title;
+        if (record.modelOverride) conversation.modelOverride = record.modelOverride;
         if (record.tainted) conversation.provenance = { tainted: true, sources: new Set(["restored"]) };
         return conversation;
     } catch (err: any) {

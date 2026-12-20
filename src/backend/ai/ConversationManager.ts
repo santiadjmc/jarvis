@@ -2,7 +2,7 @@ import { v4 as uuid } from "uuid";
 import type { Conversation, ConversationMessage } from "../types/ai";
 import { estimateMessageTokens, estimateTokens } from "../utils/tokens";
 import Log from "../Log";
-import { loadConversation, persistCompaction, persistConversationCreated, persistMessage, snapshotSession, type SessionSnapshot } from "../db/historyPersistence";
+import { loadConversation, persistCompaction, persistConversationCreated, persistMessage, persistModelOverride, persistSystemPrompt, snapshotSession, type SessionSnapshot } from "../db/historyPersistence";
 import { ownedBy } from "../db/conversationRepository";
 import { repos } from "../db/repositories";
 import streamManager from "../server/ws/StreamManager";
@@ -24,6 +24,7 @@ class ConversationManager {
     private conversations = new Map<string, Conversation>();
     private sessionIndex = new Map<string, Set<string>>();
     private compacting = new Set<string>();
+    private pendingOverrides = new Map<string, string>();
     private compactedAt = new Map<string, number>();
     private readonly MAX_MESSAGES = 80;
     private readonly MAX_CONVERSATIONS = 1000;
@@ -79,6 +80,13 @@ class ConversationManager {
             updatedAt: Date.now(),
         };
 
+        const pendingKey = this.overrideKey(clientId, sessionId);
+        const pending = this.pendingOverrides.get(pendingKey);
+        if (pending) {
+            conversation.modelOverride = pending;
+            this.pendingOverrides.delete(pendingKey);
+        }
+
         if (systemPrompt) {
             conversation.messages.push({
                 role: "system",
@@ -90,8 +98,57 @@ class ConversationManager {
         this.register(conversation);
 
         persistConversationCreated(conversation);
+        if (conversation.modelOverride) persistModelOverride(conversation.id, conversation.modelOverride);
         this.enforceLimits();
         return conversation;
+    }
+
+    private overrideKey(owner: string, sessionId: string): string {
+        return `${owner}\u0000${sessionId}`;
+    }
+
+    getModelOverride(owner: string, sessionId: string): string | undefined {
+        const live = this.getBySession(sessionId, owner);
+        if (live) return live.modelOverride;
+        try {
+            const record = repos().conversations.findBySession(owner, sessionId);
+            if (record) return record.modelOverride ?? undefined;
+        } catch (err: any) {
+            Log.warn("Model override lookup failed", { error: err.message });
+        }
+        return this.pendingOverrides.get(this.overrideKey(owner, sessionId));
+    }
+
+    setModelOverride(owner: string, sessionId: string, model: string | null): void {
+        const live = this.getBySession(sessionId, owner);
+        if (live) {
+            if (model) live.modelOverride = model;
+            else delete live.modelOverride;
+            persistModelOverride(live.id, model);
+            return;
+        }
+        let record = null;
+        try {
+            record = repos().conversations.findBySession(owner, sessionId);
+        } catch (err: any) {
+            Log.warn("Model override lookup failed", { error: err.message });
+        }
+        if (record) {
+            persistModelOverride(record.id, model);
+            return;
+        }
+        const key = this.overrideKey(owner, sessionId);
+        if (model) this.pendingOverrides.set(key, model);
+        else this.pendingOverrides.delete(key);
+    }
+
+    setSystemPrompt(conversationId: string, systemPrompt: string): void {
+        const conv = this.conversations.get(conversationId);
+        if (!conv || conv.systemPrompt === systemPrompt) return;
+        conv.systemPrompt = systemPrompt;
+        if (conv.messages[0]?.role === "system") conv.messages[0] = { ...conv.messages[0], content: systemPrompt };
+        else conv.messages.unshift({ role: "system", content: systemPrompt, timestamp: Date.now() });
+        persistSystemPrompt(conversationId, systemPrompt);
     }
 
     getBySession(sessionId: string, clientId?: string): Conversation | undefined {
@@ -183,6 +240,7 @@ class ConversationManager {
     }
 
     removeSession(owner: string, sessionId: string): { removed: boolean; conversationIds: string[] } {
+        this.pendingOverrides.delete(this.overrideKey(owner, sessionId));
         const ids = new Set<string>();
         for (const id of this.sessionIndex.get(sessionId) ?? []) {
             const conv = this.conversations.get(id);

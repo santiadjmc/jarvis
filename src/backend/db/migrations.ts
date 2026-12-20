@@ -232,6 +232,13 @@ DELETE FROM compactions WHERE conversation_id IN (SELECT id FROM conversations W
 DELETE FROM conversations WHERE client_id = 'proactive-scheduler' AND session_id LIKE 'proactive-%';
 `,
     },
+    {
+        version: 6,
+        name: "per-session model override",
+        sql: `
+ALTER TABLE conversations ADD COLUMN model_override TEXT;
+`,
+    },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
