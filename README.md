@@ -293,7 +293,8 @@ The server can do speech-to-text and text-to-speech for clients that offload voi
 | --- | --- | --- |
 | `STT_ENABLED` | off | Enables speech-to-text. |
 | `STT_ENGINE` | `auto` | `auto` (first available), `sherpa` (local, streaming), `whispercpp` (your whisper.cpp server), `openai` (any OpenAI-compatible `/v1/audio/transcriptions`: OpenAI, Groq, faster-whisper-server, speaches), `deepgram` (streaming, needs a key). |
-| `STT_SHERPA_MODEL` | `streaming-zipformer-en-20m` | Catalog name or directory. Install with `jarvis voice models download <name>`; models live in `<data dir>/voice/models` (`VOICE_MODEL_DIR` overrides). |
+| `STT_SHERPA_MODEL` | `whisper-base` | Preferred model (catalog name or directory). Install with `jarvis voice models download <name>`; models live in `<data dir>/voice/models` (`VOICE_MODEL_DIR` overrides). Whisper models are multilingual and return final text only; `streaming-zipformer-en-20m` is English only with live partials. Other installed models are used for languages the preferred one does not cover. |
+| `STT_LANGUAGE` | `auto` | Default spoken language when the client sends none (`auto` lets Whisper detect it). |
 | `STT_WHISPERCPP_URL` | unset | Address of your whisper.cpp server. |
 | `STT_OPENAI_BASE_URL`, `STT_OPENAI_API_KEY`, `STT_OPENAI_MODEL` | unset, unset, `whisper-1` | OpenAI-compatible transcription endpoint; the key can stay blank for a local server. |
 | `STT_DEEPGRAM_API_KEY`, `STT_DEEPGRAM_MODEL` | unset, `nova-3` | Deepgram streaming. |
@@ -305,7 +306,8 @@ The server can do speech-to-text and text-to-speech for clients that offload voi
 | `TTS_SPEED` | `1.0` | Piper length scale and sherpa/OpenAI speed. |
 | `TTS_PIPER_BIN` | first found of `~/.local/share/piper-venv/bin/piper`, `/usr/local/bin/piper`, `/usr/bin/piper`, else `piper` on `PATH` | Path to the Piper binary. |
 | `TTS_MODEL_DIR` | `<data dir>/piper` | Directory containing Piper voice models. |
-| `TTS_SHERPA_MODEL`, `TTS_SHERPA_SPEAKER` | `vits-piper-en_US-amy-low`, `0` | sherpa-onnx voice and speaker id. |
+| `TTS_SHERPA_MODEL`, `TTS_SHERPA_SPEAKER` | `kokoro-int8-multi-lang-v1_0`, `0` | sherpa-onnx voice model and the default speaker id. All installed voices are offered and picked by the language of the text (Spanish text gets a Spanish voice). |
+| `TTS_VOICE_EN`, `TTS_VOICE_ES` (any `TTS_VOICE_<lang>`) | unset | Voice id to use for that language instead of the first matching one. |
 | `TTS_OPENAI_BASE_URL`, `TTS_OPENAI_API_KEY`, `TTS_OPENAI_MODEL`, `TTS_OPENAI_VOICE` | unset, unset, `tts-1`, `alloy` | OpenAI-compatible speech endpoint. |
 | `TTS_ELEVENLABS_API_KEY`, `TTS_ELEVENLABS_VOICE_ID`, `TTS_ELEVENLABS_MODEL` | unset, `21m00Tcm4TlvDq8ikWAM`, `eleven_flash_v2_5` | ElevenLabs streaming. |
 | `TTS_CACHE_MAX_AGE_DAYS`, `TTS_CACHE_MAX_MB` | `30`, `200` | The speech cache in `<data dir>/tts` drops files older than this and the oldest files beyond this size. `0` disables a limit. |

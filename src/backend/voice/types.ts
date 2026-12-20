@@ -16,6 +16,14 @@ export interface EngineBase {
     status(): Promise<EngineStatus>;
 }
 
+export interface SttModelInfo {
+    id: string;
+    languages: string[];
+    streaming: boolean;
+    partials: boolean;
+    default: boolean;
+}
+
 export interface SttOpenOptions {
     sampleRate: number;
     encoding: SttEncoding;
@@ -33,6 +41,7 @@ export interface SttStream {
 
 export interface SttEngine extends EngineBase {
     readonly encodings: SttEncoding[];
+    models?(): Promise<SttModelInfo[]>;
     open(options: SttOpenOptions): SttStream;
 }
 
@@ -45,6 +54,7 @@ export interface TtsVoice {
 export interface SynthesisRequest {
     text: string;
     voice?: string;
+    language?: string;
     format: TtsFormat;
     sampleRate?: number;
     signal: AbortSignal;

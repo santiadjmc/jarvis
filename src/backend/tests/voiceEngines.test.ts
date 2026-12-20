@@ -22,10 +22,12 @@ import { DeepgramStt, deepgramUrl, type SocketLike } from "../voice/engines/deep
 import { ElevenLabsTts, elevenLabsOutputFormat } from "../voice/engines/elevenLabsTts";
 import { OpenAiCompatibleStt } from "../voice/engines/openaiCompatibleStt";
 import { OpenAiCompatibleTts } from "../voice/engines/openaiCompatibleTts";
-import { SherpaStt, findTransducerFiles } from "../voice/engines/sherpaStt";
+import { EnergyVad } from "../voice/engines/energyVad";
+import { SherpaStt, detectSttFamily, findTransducerFiles, findWhisperFiles } from "../voice/engines/sherpaStt";
 import { SherpaTts, buildTtsModelConfig } from "../voice/engines/sherpaTts";
+import { detectLanguage, normalizeLanguage, pickVoice } from "../voice/language";
 import { WhisperCppStt } from "../voice/engines/whisperCppStt";
-import { MODEL_CATALOG, findModel, modelDir } from "../voice/models";
+import { DEFAULT_STT_MODEL, DEFAULT_TTS_MODEL, KOKORO_V1_VOICES, MODEL_CATALOG, findModel, modelDir } from "../voice/models";
 import { downloadModel, isInstalled } from "../voice/modelDownload";
 import { VoiceRegistry } from "../voice/registry";
 import { setSherpaLoader } from "../voice/sherpaRuntime";
@@ -211,6 +213,10 @@ test("whisper.cpp STT posts a 16 kHz wav to /inference", async () => {
     const wav = Buffer.from(await (form.get("file") as File).arrayBuffer());
     assert.equal(wav.readUInt32LE(24), 16000);
     assert.equal(wav.length, 44 + 320);
+    const auto = engine.open(sttOptions());
+    auto.push(Buffer.alloc(64));
+    await auto.finish();
+    assert.equal((calls[1].init.body as FormData).get("language"), "auto");
     const unset = await new WhisperCppStt({ baseUrl: "", fetchImpl }).status();
     assert.match(unset.reason, /STT_WHISPERCPP_URL/);
 });
@@ -239,6 +245,8 @@ test("deepgram URL carries the model, interim results and raw audio parameters, 
     const opus = new URL(deepgramUrl("wss://api.deepgram.com", "nova-3", { sampleRate: 48000, encoding: "opus" }));
     assert.equal(opus.searchParams.has("encoding"), false);
     assert.equal(opus.searchParams.has("sample_rate"), false);
+    assert.equal(opus.searchParams.get("language"), "multi");
+    assert.equal(new URL(deepgramUrl("wss://x", "enhanced", { sampleRate: 16000, encoding: "pcm_s16le" })).searchParams.has("language"), false);
 });
 
 test("deepgram streams audio over a websocket with the key, relays partials and returns the joined finals", async () => {
@@ -319,10 +327,19 @@ test("elevenlabs TTS builds the streaming URL, key header, model and output form
     assert.match(unset.reason, /TTS_ELEVENLABS_API_KEY/);
 });
 
-function installFakeSherpa(): void {
-    class FakeRecognizer {
+interface FakeSherpaLog {
+    ttsConfigs: any[];
+    ttsJobs: Array<{ text: string; sid: number }>;
+    recognizerConfigs: any[];
+    offlineConfigs: any[];
+}
+
+function installFakeSherpa(): FakeSherpaLog {
+    const log: FakeSherpaLog = { ttsConfigs: [], ttsJobs: [], recognizerConfigs: [], offlineConfigs: [] };
+    class FakeOnline {
         text = "";
         ready = 0;
+        constructor(config: unknown) { log.recognizerConfigs.push(config); }
         createStream() {
             const owner = this;
             return {
@@ -336,31 +353,51 @@ function installFakeSherpa(): void {
         isEndpoint() { return false; }
         reset() { this.text = ""; }
     }
+    class FakeOffline {
+        constructor(config: unknown) { log.offlineConfigs.push(config); }
+        createStream() {
+            return { samples: 0, acceptWaveform(w: { samples: Float32Array }) { this.samples = w.samples.length; } };
+        }
+        async decodeAsync(stream: { samples: number }) { (stream as any).text = `segment of ${stream.samples}`; }
+        getResult(stream: { text?: string }) { return { text: stream.text ?? "" }; }
+    }
     class FakeTts {
         sampleRate = 22050;
-        generateAsync(job: { text: string; onProgress: (i: { samples: Float32Array }) => number }) {
+        constructor(config: unknown) { log.ttsConfigs.push(config); }
+        generateAsync(job: { text: string; sid: number; onProgress: (i: { samples: Float32Array }) => number }) {
+            log.ttsJobs.push({ text: job.text, sid: job.sid });
             job.onProgress({ samples: new Float32Array([0, 0.5]) });
             job.onProgress({ samples: new Float32Array([-0.5, 1]) });
             return Promise.resolve({ samples: new Float32Array(0) });
         }
     }
-    setSherpaLoader(() => ({ OnlineRecognizer: FakeRecognizer as any, OfflineTts: FakeTts as any }));
+    setSherpaLoader(() => ({ OnlineRecognizer: FakeOnline as any, OfflineRecognizer: FakeOffline as any, OfflineTts: FakeTts as any }));
+    return log;
 }
 
-test("sherpa STT and TTS run through the loaded module and report missing models and a missing module", async () => {
+function makeModel(root: string, kind: "stt" | "tts", name: string, files: string[]): string {
+    const dir = modelDir(kind, name, { JARVIS_DATA_DIR: root } as NodeJS.ProcessEnv);
+    mkdirSync(dir, { recursive: true });
+    for (const f of files) writeFileSync(join(dir, f), "x");
+    return dir;
+}
+
+const TRANSDUCER_FILES = ["encoder-epoch-99-avg-1.onnx", "encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.onnx", "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt"];
+const WHISPER_FILES = ["base-encoder.onnx", "base-encoder.int8.onnx", "base-decoder.onnx", "base-decoder.int8.onnx", "base-tokens.txt"];
+
+function loudBurst(seconds: number, sampleRate = 16000): Buffer {
+    const out = Buffer.alloc(Math.round(seconds * sampleRate) * 2);
+    for (let i = 0; i < out.length / 2; i++) out.writeInt16LE(Math.round(Math.sin(i / 8) * 12000), i * 2);
+    return out;
+}
+
+test("sherpa streaming STT emits partials from the loaded module and reports missing models and a missing module", async () => {
     const root = mkdtempSync(join(tmpdir(), "jarvis-sherpa-"));
     const env = { JARVIS_DATA_DIR: root } as NodeJS.ProcessEnv;
-    const sttDir = modelDir("stt", "streaming-zipformer-en-20m", env);
-    mkdirSync(sttDir, { recursive: true });
-    for (const f of ["encoder-epoch-99-avg-1.onnx", "encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.onnx", "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt"]) writeFileSync(join(sttDir, f), "x");
+    const sttDir = makeModel(root, "stt", "streaming-zipformer-en-20m", TRANSDUCER_FILES);
     const files = findTransducerFiles(sttDir)!;
     assert.match(files.encoder, /encoder-epoch-99-avg-1\.int8\.onnx$/);
     assert.match(files.decoder, /decoder-epoch-99-avg-1\.onnx$/);
-    const ttsDir = modelDir("tts", "vits-piper-en_US-amy-low", env);
-    mkdirSync(ttsDir, { recursive: true });
-    writeFileSync(join(ttsDir, "en_US-amy-low.onnx"), "x");
-    writeFileSync(join(ttsDir, "tokens.txt"), "x");
-    assert.ok("vits" in buildTtsModelConfig(ttsDir)!);
 
     setSherpaLoader(() => null);
     const stt = new SherpaStt({ model: "streaming-zipformer-en-20m", env });
@@ -368,8 +405,11 @@ test("sherpa STT and TTS run through the loaded module and report missing models
     assert.throws(() => stt.open(sttOptions()), /sherpa-onnx-node/);
 
     installFakeSherpa();
-    assert.deepEqual(await stt.status(), { available: true, reason: "model sherpa-onnx-streaming-zipformer-en-20M-2023-02-17 ready" });
+    const status = await stt.status();
+    assert.equal(status.available, true);
+    assert.match(status.reason, /streaming-zipformer-en-20m \(en, streaming\)/);
     assert.deepEqual(stt.languages, ["en"]);
+    assert.equal(stt.streaming, true);
     const opts = sttOptions();
     const stream = stt.open(opts);
     stream.push(Buffer.alloc(640));
@@ -377,19 +417,196 @@ test("sherpa STT and TTS run through the loaded module and report missing models
     assert.equal(await stream.finish(), "Hello world");
     assert.deepEqual(opts.partials, ["Hello", "Hello world"]);
 
-    const missing = await new SherpaStt({ model: "streaming-zipformer-small-bilingual-zh-en", env }).status();
+    const empty = new SherpaStt({ model: "whisper-base", env: { JARVIS_DATA_DIR: mkdtempSync(join(tmpdir(), "jarvis-empty-")) } as NodeJS.ProcessEnv });
+    const missing = await empty.status();
     assert.equal(missing.available, false);
-    assert.match(missing.reason, /jarvis voice models download/);
-
-    const tts = new SherpaTts({ model: "vits-piper-en_US-amy-low", env });
-    assert.equal((await tts.status()).available, true);
-    assert.deepEqual((await tts.voices()).map(v => v.id), ["vits-piper-en_US-amy-low"]);
-    const synth = await tts.synthesize({ text: "Hi.", format: "pcm_s16le", signal: new AbortController().signal });
-    assert.equal(synth.sampleRate, 22050);
-    const pcm = await drain(synth.chunks);
-    assert.deepEqual([pcm.readInt16LE(0), pcm.readInt16LE(2), pcm.readInt16LE(4), pcm.readInt16LE(6)], [0, 16384, -16384, 32767]);
-    await assert.rejects(tts.synthesize({ text: "x", voice: "../../etc", format: "pcm_s16le", signal: new AbortController().signal }), /unknown voice/);
+    assert.match(missing.reason, /jarvis voice models download whisper-base/);
     setSherpaLoader(null);
+});
+
+test("sherpa STT: an offline Whisper model is VAD-segmented, final-only and reports partials as unsupported", async () => {
+    const root = mkdtempSync(join(tmpdir(), "jarvis-whisper-"));
+    const env = { JARVIS_DATA_DIR: root } as NodeJS.ProcessEnv;
+    const dir = makeModel(root, "stt", "whisper-base", WHISPER_FILES);
+    assert.match(findWhisperFiles(dir)!.encoder, /base-encoder\.int8\.onnx$/);
+    assert.equal(detectSttFamily(dir), "whisper");
+    const log = installFakeSherpa();
+    const stt = new SherpaStt({ model: "whisper-base", env });
+    assert.deepEqual(await stt.models!(), [{ id: "whisper-base", languages: ["*"], streaming: false, partials: false, default: true }]);
+    assert.equal(stt.streaming, false);
+    assert.match((await stt.status()).reason, /whisper-base \(multilingual, final only\)/);
+
+    const opts = sttOptions({ language: "es-MX" });
+    const stream = stt.open(opts);
+    const silence = Buffer.alloc(16000 * 2 * 1);
+    stream.push(silence);
+    stream.push(loudBurst(1));
+    stream.push(silence);
+    stream.push(loudBurst(0.8));
+    stream.push(silence);
+    const text = await stream.finish();
+    assert.match(text, /^segment of \d+ segment of \d+$/);
+    assert.deepEqual(opts.partials, []);
+    assert.equal(log.offlineConfigs.length, 1);
+    assert.equal(log.offlineConfigs[0].modelConfig.whisper.language, "es");
+    assert.equal(log.offlineConfigs[0].modelConfig.whisper.task, "transcribe");
+    assert.equal(opts.errors.length, 0);
+
+    const auto = stt.open(sttOptions({ language: undefined }));
+    auto.push(loudBurst(0.6));
+    await auto.finish();
+    assert.equal(log.offlineConfigs[1].modelConfig.whisper.language, "");
+    setSherpaLoader(null);
+});
+
+test("sherpa STT language routing: the preferred model wins when it covers the language, others fill the gaps", async () => {
+    const root = mkdtempSync(join(tmpdir(), "jarvis-route-"));
+    const env = { JARVIS_DATA_DIR: root } as NodeJS.ProcessEnv;
+    makeModel(root, "stt", "whisper-base", WHISPER_FILES);
+    makeModel(root, "stt", "streaming-zipformer-en-20m", TRANSDUCER_FILES);
+    installFakeSherpa();
+    const english = new SherpaStt({ model: "streaming-zipformer-en-20m", env });
+    assert.equal(english.choose(undefined)?.name, "streaming-zipformer-en-20m");
+    assert.equal(english.choose("en")?.name, "streaming-zipformer-en-20m");
+    assert.equal(english.choose("es")?.name, "whisper-base");
+    assert.equal(english.choose("zh")?.name, "whisper-base");
+    assert.equal(english.streaming, true);
+    const multilingual = new SherpaStt({ model: "whisper-base", env });
+    assert.equal(multilingual.choose(undefined)?.name, "whisper-base");
+    assert.equal(multilingual.choose("en")?.name, "whisper-base");
+    assert.equal(multilingual.choose("es")?.name, "whisper-base");
+    assert.equal(multilingual.streaming, false);
+    assert.deepEqual((await multilingual.models!()).map(m => [m.id, m.partials, m.default]), [["streaming-zipformer-en-20m", true, false], ["whisper-base", false, true]]);
+
+    const onlyEnglish = mkdtempSync(join(tmpdir(), "jarvis-route-en-"));
+    makeModel(onlyEnglish, "stt", "streaming-zipformer-en-20m", TRANSDUCER_FILES);
+    const limited = new SherpaStt({ model: "streaming-zipformer-en-20m", env: { JARVIS_DATA_DIR: onlyEnglish } as NodeJS.ProcessEnv });
+    assert.equal(limited.choose("es"), null);
+    assert.throws(() => limited.open(sttOptions({ language: "es" })), /handles this request for language "es".*whisper-base/);
+    setSherpaLoader(null);
+});
+
+test("energy VAD cuts speech into segments at pauses and ignores noise and blips", () => {
+    const rate = 16000;
+    const segments: number[] = [];
+    const vad = new EnergyVad(rate);
+    const speech = (seconds: number) => {
+        const f = new Float32Array(Math.round(rate * seconds));
+        for (let i = 0; i < f.length; i++) f[i] = Math.sin(i / 8) * 0.4;
+        return f;
+    };
+    const quiet = (seconds: number) => {
+        const f = new Float32Array(Math.round(rate * seconds));
+        for (let i = 0; i < f.length; i++) f[i] = (Math.sin(i * 12.9898) % 1) * 0.002;
+        return f;
+    };
+    const sink = (s: Float32Array) => segments.push(s.length / rate);
+    vad.accept(quiet(1), sink);
+    vad.accept(speech(1), sink);
+    vad.accept(quiet(1), sink);
+    vad.accept(speech(0.05), sink);
+    vad.accept(quiet(1), sink);
+    vad.accept(speech(0.5), sink);
+    vad.flush(sink);
+    assert.equal(segments.length, 2);
+    assert.ok(segments[0] > 1 && segments[0] < 1.8);
+    assert.ok(segments[1] > 0.5 && segments[1] < 1.2);
+
+    const tooLong: number[] = [];
+    const bounded = new EnergyVad(rate, { maxSegmentMs: 2000 });
+    bounded.accept(speech(5), (s) => tooLong.push(s.length / rate));
+    assert.ok(tooLong.length >= 2 && tooLong.every(l => l <= 2.05));
+});
+
+test("language helpers: normalize codes, detect Spanish versus English, pick a voice by language with env overrides", () => {
+    assert.equal(normalizeLanguage("es-MX"), "es");
+    assert.equal(normalizeLanguage("EN_us"), "en");
+    assert.equal(normalizeLanguage("auto"), undefined);
+    assert.equal(normalizeLanguage(""), undefined);
+    assert.equal(normalizeLanguage(undefined), undefined);
+    assert.equal(normalizeLanguage("123"), undefined);
+    assert.equal(detectLanguage("Hola, ¿cómo estás? Me alegra verte, tengo una idea para ti."), "es");
+    assert.equal(detectLanguage("Claro, puedo ayudarte con eso."), "es");
+    assert.equal(detectLanguage("¡Gracias!"), "es");
+    assert.equal(detectLanguage("Sure, I can help you with that. It is done."), "en");
+    assert.equal(detectLanguage("The weather is fine and you can go outside."), "en");
+    assert.equal(detectLanguage("Bonjour, je suis très content de vous voir."), "fr");
+    assert.equal(detectLanguage("12345 !!!"), undefined);
+    assert.equal(detectLanguage(""), undefined);
+    const voices = [{ id: "en-a", name: "A", language: "en" }, { id: "es-a", name: "B", language: "es" }, { id: "es-b", name: "C", language: "es" }, { id: "any", name: "D" }];
+    assert.equal(pickVoice(voices, "es", {} as NodeJS.ProcessEnv), "es-a");
+    assert.equal(pickVoice(voices, "en", {} as NodeJS.ProcessEnv), "en-a");
+    assert.equal(pickVoice(voices, "fr", {} as NodeJS.ProcessEnv), undefined);
+    assert.equal(pickVoice(voices, undefined, {} as NodeJS.ProcessEnv), undefined);
+    assert.equal(pickVoice(voices, "es", { TTS_VOICE_ES: "es-b" } as NodeJS.ProcessEnv), "es-b");
+    assert.equal(pickVoice([], "es", { TTS_VOICE_ES: "nova" } as NodeJS.ProcessEnv), "nova");
+});
+
+test("sherpa TTS offers every installed voice with its language and routes Spanish and English to the right model", async () => {
+    const root = mkdtempSync(join(tmpdir(), "jarvis-tts-"));
+    const env = { JARVIS_DATA_DIR: root } as NodeJS.ProcessEnv;
+    const kokoro = makeModel(root, "tts", "kokoro-int8-multi-lang-v1_0", ["model.int8.onnx", "tokens.txt", "voices.bin", "lexicon-us-en.txt", "lexicon-gb-en.txt", "lexicon-zh.txt"]);
+    makeModel(root, "tts", "vits-piper-es_MX-claude-high", ["es_MX-claude-high.onnx", "tokens.txt"]);
+    const config = buildTtsModelConfig(kokoro, "es") as any;
+    assert.equal(config.kokoro.lang, "es");
+    assert.equal(config.kokoro.lexicon.includes("lexicon-gb-en.txt"), false);
+    assert.match(config.kokoro.lexicon, /lexicon-us-en\.txt,.*lexicon-zh\.txt$/);
+    const log = installFakeSherpa();
+    const tts = new SherpaTts({ model: "kokoro-int8-multi-lang-v1_0", env });
+    const voices = await tts.voices();
+    assert.equal(voices.length, 55);
+    assert.equal(voices[0].id, "kokoro-int8-multi-lang-v1_0:af_heart");
+    assert.equal(voices[voices.length - 1].id, "vits-piper-es_MX-claude-high");
+    assert.equal(pickVoice(voices, "es", {} as NodeJS.ProcessEnv), "kokoro-int8-multi-lang-v1_0:ef_dora");
+    assert.equal(pickVoice(voices, "en", {} as NodeJS.ProcessEnv), "kokoro-int8-multi-lang-v1_0:af_heart");
+    assert.ok(tts.languages.includes("es") && tts.languages.includes("en"));
+    const signal = new AbortController().signal;
+    const spanish = await tts.synthesize({ text: "Hola.", voice: "kokoro-int8-multi-lang-v1_0:ef_dora", format: "pcm_s16le", signal });
+    await drain(spanish.chunks);
+    assert.deepEqual(log.ttsJobs[0], { text: "Hola.", sid: 28 });
+    assert.equal(log.ttsConfigs[0].model.kokoro.lang, "es");
+    const english = await tts.synthesize({ text: "Hi.", voice: "kokoro-int8-multi-lang-v1_0:af_heart", format: "pcm_s16le", signal });
+    await drain(english.chunks);
+    assert.deepEqual(log.ttsJobs[1], { text: "Hi.", sid: 3 });
+    assert.equal(log.ttsConfigs[1].model.kokoro.lang, "en-us");
+    const vits = await tts.synthesize({ text: "Buenas.", voice: "vits-piper-es_MX-claude-high", format: "pcm_s16le", signal });
+    await drain(vits.chunks);
+    assert.ok("vits" in log.ttsConfigs[2].model);
+    const fallback = await tts.synthesize({ text: "Default.", format: "pcm_s16le", signal });
+    assert.equal(fallback.voice, "kokoro-int8-multi-lang-v1_0:af_heart");
+    await assert.rejects(tts.synthesize({ text: "x", voice: "../../etc", format: "pcm_s16le", signal }), /unknown voice/);
+    setSherpaLoader(null);
+});
+
+test("model catalog is well-formed: unique names, real licences, one recommendation per kind, Spanish coverage", () => {
+    const names = new Set<string>();
+    for (const m of MODEL_CATALOG) {
+        assert.ok(!names.has(m.name), `duplicate ${m.name}`);
+        names.add(m.name);
+        assert.match(m.name, /^[a-z0-9][a-z0-9._-]*$/i);
+        assert.ok(m.license.length > 0 && !/\b(NC|non-?commercial)\b/i.test(m.license), `${m.name} licence ${m.license}`);
+        assert.ok(m.sizeMb > 0 && m.languages.length > 0 && m.description.length > 0);
+        assert.ok(["transducer", "whisper", "vits", "kokoro"].includes(m.family));
+        assert.equal(m.kind === "stt", m.family === "transducer" || m.family === "whisper");
+        assert.equal(m.family === "whisper" ? m.streaming : true, m.family === "whisper" ? false : true);
+        assert.equal(m.family === "transducer" ? m.streaming : true, true);
+    }
+    for (const kind of ["stt", "tts"] as const) {
+        assert.equal(MODEL_CATALOG.filter(m => m.kind === kind && m.recommended).length, 1);
+    }
+    const recommendedStt = MODEL_CATALOG.find(m => m.kind === "stt" && m.recommended)!;
+    assert.deepEqual([recommendedStt.name, recommendedStt.languages, recommendedStt.streaming], ["whisper-base", ["*"], false]);
+    assert.equal(DEFAULT_STT_MODEL, recommendedStt.name);
+    assert.equal(DEFAULT_TTS_MODEL, MODEL_CATALOG.find(m => m.kind === "tts" && m.recommended)!.name);
+    const fast = findModel("streaming-zipformer-en-20m")!;
+    assert.deepEqual([fast.languages, fast.streaming], [["en"], true]);
+    assert.ok(MODEL_CATALOG.filter(m => m.kind === "stt" && m.languages.includes("*")).length >= 3);
+    assert.ok(MODEL_CATALOG.filter(m => m.kind === "tts" && m.languages.includes("es")).length >= 4);
+    assert.ok(findModel("kokoro-int8-multi-lang-v1_0")!.languages.includes("es"));
+    assert.ok(!MODEL_CATALOG.some(m => /ryan|amy/.test(m.name)));
+    const byId = Object.fromEntries(KOKORO_V1_VOICES.map(v => [v.id, v]));
+    assert.deepEqual([byId.ef_dora.sid, byId.ef_dora.language, byId.em_alex.sid, byId.em_santa.sid, byId.em_santa.language, byId.af_heart.sid, byId.af_heart.language], [28, "es", 29, 53, "es", 3, "en"]);
+    assert.deepEqual(KOKORO_V1_VOICES.map(v => v.sid), Array.from({ length: 54 }, (_, i) => i));
 });
 
 test("registry: engines, defaults and availability follow the environment", async () => {
@@ -442,6 +659,25 @@ test("registry: engines, defaults and availability follow the environment", asyn
     setSherpaLoader(null);
 });
 
+test("registry capabilities list sherpa models with partials unsupported for offline ones and the spoken languages of every voice", async () => {
+    const root = mkdtempSync(join(tmpdir(), "jarvis-caps-"));
+    makeModel(root, "stt", "whisper-base", WHISPER_FILES);
+    makeModel(root, "stt", "streaming-zipformer-en-20m", TRANSDUCER_FILES);
+    makeModel(root, "tts", "vits-piper-es_MX-claude-high", ["es_MX-claude-high.onnx", "tokens.txt"]);
+    installFakeSherpa();
+    const registry = new VoiceRegistry({ STT_ENABLED: "1", STT_ENGINE: "sherpa", TTS_ENABLED: "1", TTS_ENGINE: "sherpa", TTS_SHERPA_MODEL: "vits-piper-es_MX-claude-high", JARVIS_DATA_DIR: root } as NodeJS.ProcessEnv);
+    const caps = await registry.capabilities({ stt: true, tts: true });
+    const sherpa = caps.stt!.engines.find(e => e.id === "sherpa")!;
+    assert.equal(sherpa.available, true);
+    assert.equal(sherpa.streaming, false);
+    assert.deepEqual(sherpa.languages, ["*", "en"]);
+    assert.deepEqual(sherpa.models!.map(m => [m.id, m.streaming, m.partials, m.default]), [["streaming-zipformer-en-20m", true, true, false], ["whisper-base", false, false, true]]);
+    const tts = caps.tts!.engines.find(e => e.id === "sherpa")!;
+    assert.deepEqual(tts.languages, ["es"]);
+    assert.deepEqual(tts.voices, [{ id: "vits-piper-es_MX-claude-high", name: "vits-piper-es_MX-claude-high", language: "es" }]);
+    setSherpaLoader(null);
+});
+
 test("limits read caps from the environment and fall back on bad values", () => {
     assert.deepEqual(voiceLimits({} as NodeJS.ProcessEnv), { maxUtteranceSeconds: 60, maxBytesPerSecond: 192000, idleTimeoutMs: 10000, maxTtsChars: 4000, audioFramesPerSecond: 200, audioFrameBurst: 400 });
     const custom = voiceLimits({ STT_MAX_SECONDS: "5", STT_MAX_BYTES_PER_SEC: "1000", STT_IDLE_TIMEOUT_MS: "250", JARVIS_WS_AUDIO_FRAMES_PER_SEC: "30", JARVIS_WS_AUDIO_FRAME_BURST: "10" } as NodeJS.ProcessEnv);
@@ -489,7 +725,7 @@ test("model catalog: names, urls and path safety", () => {
     assert.equal(findModel("streaming-zipformer-en-20m")?.kind, "stt");
     assert.equal(findModel("missing"), undefined);
     const env = { JARVIS_DATA_DIR: "/data" } as NodeJS.ProcessEnv;
-    assert.equal(modelDir("tts", "vits-piper-en_US-amy-low", env), "/data/voice/models/tts/vits-piper-en_US-amy-low");
+    assert.equal(modelDir("tts", "vits-piper-es_MX-claude-high", env), "/data/voice/models/tts/vits-piper-es_MX-claude-high");
     assert.equal(modelDir("stt", "/opt/model", env), "/opt/model");
     assert.throws(() => modelDir("stt", "../escape", env), /not a valid model name/);
     assert.equal(modelDir("stt", "x", { VOICE_MODEL_DIR: "/elsewhere" } as NodeJS.ProcessEnv), "/elsewhere/stt/x");
@@ -498,7 +734,7 @@ test("model catalog: names, urls and path safety", () => {
 test("model download streams the archive, extracts it into the data dir and cleans up (fake network and extractor)", async () => {
     const root = mkdtempSync(join(tmpdir(), "jarvis-dl-"));
     const env = { JARVIS_DATA_DIR: root } as NodeJS.ProcessEnv;
-    const spec = findModel("vits-piper-en_US-amy-low")!;
+    const spec = findModel("vits-piper-es_MX-claude-high")!;
     const requested: string[] = [];
     const fetchImpl: FetchFn = async (url) => {
         requested.push(url);
@@ -522,7 +758,7 @@ test("model download streams the archive, extracts it into the data dir and clea
     assert.equal(again.alreadyInstalled, true);
     assert.equal(requested.length, 1);
 
-    const other = findModel("kokoro-en-v0_19")!;
+    const other = findModel("kokoro-int8-multi-lang-v1_0")!;
     await assert.rejects(downloadModel(other, { env, fetchImpl: async () => new Response("", { status: 404 }), extract }), /answered 404/);
     await assert.rejects(downloadModel(other, { env, fetchImpl, extract: async () => undefined }), /expected folder/);
 });
@@ -539,7 +775,15 @@ test("jarvis voice: models list shows the catalog, an unknown model is a usage e
     const list = await run(["voice", "models", "list", "--json"]);
     assert.equal(list.code, 0);
     const names = (JSON.parse(list.out).models as Array<{ name: string; installed: boolean }>).map(m => m.name);
-    assert.ok(names.includes("streaming-zipformer-en-20m") && names.includes("vits-piper-en_US-amy-low"));
+    assert.ok(names.includes("whisper-base") && names.includes("streaming-zipformer-en-20m") && names.includes("vits-piper-es_MX-claude-high"));
+    const rows = JSON.parse(list.out).models as Array<{ name: string; languages: string[]; sizeMb: number; streaming: boolean; license: string; recommended: boolean }>;
+    const base = rows.find(r => r.name === "whisper-base")!;
+    assert.deepEqual([base.languages, base.streaming, base.license, base.recommended], [["*"], false, "MIT", true]);
+    assert.ok(rows.every(r => r.license && r.sizeMb > 0));
+    const human = await run(["voice", "models", "list"]);
+    assert.match(human.out, /LANGUAGES\s+SIZE\s+STREAMING\s+LICENSE\s+INSTALLED/);
+    assert.match(human.out, /whisper-base \*\s+stt\s+multilingual\s+198 MB\s+no\s+MIT/);
+    assert.match(human.out, /streaming-zipformer-en-20m\s+stt\s+en\s+128 MB\s+yes\s+Apache-2\.0/);
     const bad = await run(["voice", "models", "download", "nonexistent"]);
     assert.equal(bad.code, 2);
     assert.match(bad.err, /unknown model "nonexistent"/);

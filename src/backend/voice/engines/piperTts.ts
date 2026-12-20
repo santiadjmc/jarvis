@@ -44,10 +44,11 @@ export class PiperTts implements TtsEngine {
         } catch {
             names = [];
         }
+        const current = basename(this.piper.modelPath, ".onnx");
         return names.sort().map(n => {
             const id = n.slice(0, -5);
             return { id, name: id, language: languageOf(id) };
-        });
+        }).sort((a, b) => Number(b.id === current) - Number(a.id === current));
     }
 
     async synthesize(request: SynthesisRequest): Promise<SynthesisStream> {

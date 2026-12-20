@@ -28,9 +28,12 @@ async function models(ctx: Ctx): Promise<number> {
     const action = ctx.args.positionals[2] ?? "list";
     if (action === "list") {
         const rows = await Promise.all(MODEL_CATALOG.map(async m => ({
-            name: m.name, kind: m.kind, languages: m.languages, sizeMb: m.sizeMb, installed: await isInstalled(m, ctx.env), description: m.description,
+            name: m.name, kind: m.kind, languages: m.languages, sizeMb: m.sizeMb, streaming: m.streaming, license: m.license, recommended: m.recommended, installed: await isInstalled(m, ctx.env), description: m.description,
         })));
-        emit(ctx, { models: rows }, () => table(["NAME", "TYPE", "LANGS", "SIZE", "INSTALLED", "DESCRIPTION"], rows.map(r => [r.name, r.kind, r.languages.join(","), `${r.sizeMb} MB`, r.installed ? "yes" : "no", r.description])));
+        emit(ctx, { models: rows }, () => table(
+            ["NAME", "TYPE", "LANGUAGES", "SIZE", "STREAMING", "LICENSE", "INSTALLED", "DESCRIPTION"],
+            rows.map(r => [r.recommended ? `${r.name} *` : r.name, r.kind, r.languages.includes("*") ? "multilingual" : r.languages.join(","), `${r.sizeMb} MB`, r.streaming ? "yes" : "no", r.license, r.installed ? "yes" : "no", r.description]),
+        ) + "\n\n* recommended");
         return 0;
     }
     if (action === "download") {

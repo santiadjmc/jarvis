@@ -56,6 +56,7 @@ export type SttFinalMessage = z.infer<typeof S.SttFinalMessageSchema>;
 export type TtsStartMessage = z.infer<typeof S.TtsStartMessageSchema>;
 export type TtsEndMessage = z.infer<typeof S.TtsEndMessageSchema>;
 export type VoiceCapabilitiesResponseMessage = z.infer<typeof S.VoiceCapabilitiesResponseMessageSchema>;
+export type SttModelInfo = z.infer<typeof S.SttModelInfoSchema>;
 export type SttEngineInfo = z.infer<typeof S.SttEngineInfoSchema>;
 export type TtsEngineInfo = z.infer<typeof S.TtsEngineInfoSchema>;
 export type TtsVoiceInfo = z.infer<typeof S.TtsVoiceInfoSchema>;

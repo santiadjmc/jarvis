@@ -124,8 +124,10 @@ export const ENV_SPECS: EnvSpec[] = [
     i("TTS_CACHE_MAX_AGE_DAYS", G.tts, "Delete cached speech older than this many days (0 = no age limit)", "30", 0),
     i("TTS_CACHE_MAX_MB", G.tts, "Maximum size of the speech cache in MB; oldest files go first (0 = no limit)", "200", 0),
     { key: "TTS_MODEL_DIR", group: G.tts, type: "path", description: "Directory containing <voice>.onnx models", optional: true },
-    { key: "TTS_SHERPA_MODEL", group: G.tts, type: "string", description: "sherpa-onnx voice: catalog name (see `jarvis voice models list`) or model directory", default: "vits-piper-en_US-amy-low" },
-    i("TTS_SHERPA_SPEAKER", G.tts, "Speaker id for multi-speaker sherpa-onnx models (Kokoro)", "0", 0),
+    { key: "TTS_SHERPA_MODEL", group: G.tts, type: "string", description: "sherpa-onnx voice model: catalog name (see `jarvis voice models list`) or model directory. Every installed voice can be picked by language", default: "kokoro-int8-multi-lang-v1_0" },
+    i("TTS_SHERPA_SPEAKER", G.tts, "Speaker id used by sherpa-onnx when no voice is chosen for a multi-speaker model", "0", 0),
+    { key: "TTS_VOICE_EN", group: G.tts, type: "string", description: "Voice id used for English text (blank = first installed English voice)", optional: true },
+    { key: "TTS_VOICE_ES", group: G.tts, type: "string", description: "Voice id used for Spanish text (blank = first installed Spanish voice)", optional: true },
     { key: "TTS_OPENAI_BASE_URL", group: G.tts, type: "url", description: "OpenAI-compatible /v1 root for speech (OpenAI, speaches, kokoro-fastapi...)", optional: true },
     { key: "TTS_OPENAI_API_KEY", group: G.tts, type: "secret", secret: true, description: "Bearer token for TTS_OPENAI_BASE_URL (blank for local servers)", optional: true },
     { key: "TTS_OPENAI_MODEL", group: G.tts, type: "string", description: "Model sent to the speech endpoint", default: "tts-1" },
@@ -135,7 +137,8 @@ export const ENV_SPECS: EnvSpec[] = [
     { key: "TTS_ELEVENLABS_MODEL", group: G.tts, type: "string", description: "ElevenLabs model id", default: "eleven_flash_v2_5" },
     b("STT_ENABLED", G.stt, "Enable server-side speech-to-text (clients that offload voice send audio to the server)", "false"),
     { key: "STT_ENGINE", group: G.stt, type: "enum", options: ["auto", "sherpa", "whispercpp", "openai", "deepgram"], description: "Default STT engine (auto = first available): sherpa is local and streaming, whispercpp is your own whisper.cpp server, openai covers any OpenAI-compatible /v1/audio/transcriptions, deepgram needs a key", default: "auto" },
-    { key: "STT_SHERPA_MODEL", group: G.stt, type: "string", description: "sherpa-onnx recognizer: catalog name or model directory (download with `jarvis voice models download <name>`)", default: "streaming-zipformer-en-20m" },
+    { key: "STT_SHERPA_MODEL", group: G.stt, type: "string", description: "Preferred sherpa-onnx recognizer: catalog name or model directory (download with `jarvis voice models download <name>`). Other installed models cover languages it does not", default: "whisper-base" },
+    { key: "STT_LANGUAGE", group: G.stt, type: "string", description: "Default spoken language when a client does not send one: auto, or a code such as en or es", default: "auto" },
     { key: "STT_WHISPERCPP_URL", group: G.stt, type: "url", description: "Address of your whisper.cpp server (its /inference endpoint is used)", optional: true },
     { key: "STT_OPENAI_BASE_URL", group: G.stt, type: "url", description: "OpenAI-compatible /v1 root for transcription (OpenAI, Groq, faster-whisper-server, speaches...)", optional: true },
     { key: "STT_OPENAI_API_KEY", group: G.stt, type: "secret", secret: true, description: "Bearer token for STT_OPENAI_BASE_URL (blank for local servers)", optional: true },
@@ -178,6 +181,9 @@ export const ENV_BY_KEY = new Map(ENV_SPECS.map(s => [s.key, s]));
 export function specFor(key: string): EnvSpec | undefined {
     const s = ENV_BY_KEY.get(key);
     if (s) return s;
+    if (/^TTS_VOICE_[A-Z]{2,3}$/.test(key)) {
+        return { key, group: G.tts, type: "string", description: "Voice id used for text in this language", optional: true };
+    }
     if (/^JARVIS_PROVIDER_[A-Z0-9_]+_API_KEY$/.test(key)) {
         return { key, group: "Provider secrets", type: "secret", secret: true, description: "Provider API key" };
     }

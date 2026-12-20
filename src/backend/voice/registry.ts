@@ -226,7 +226,8 @@ export class VoiceRegistry {
             const engines: SttEngineInfo[] = [];
             for (const e of this.sttEngines) {
                 const status = await this.statusOf("stt", e);
-                engines.push({ id: e.id, label: e.label, kind: e.kind, streaming: e.streaming, available: status.available, reason: status.reason, default: e.id === defaultId, languages: [...e.languages], encodings: [...e.encodings] as SttEncoding[] });
+                const models = status.available && e.models ? await e.models().catch(() => []) : undefined;
+                engines.push({ id: e.id, label: e.label, kind: e.kind, streaming: e.streaming, available: status.available, reason: status.reason, default: e.id === defaultId, languages: [...e.languages], encodings: [...e.encodings] as SttEncoding[], ...(models ? { models } : {}) });
             }
             out.stt = { enabled: this.sttEnabled, default: defaultId, engines };
         }
@@ -236,7 +237,8 @@ export class VoiceRegistry {
             for (const e of this.ttsEngines) {
                 const status = await this.statusOf("tts", e);
                 const voices = status.available ? await e.voices().catch(() => []) : [];
-                engines.push({ id: e.id, label: e.label, kind: e.kind, streaming: e.streaming, available: status.available, reason: status.reason, default: e.id === defaultId, languages: [...e.languages], formats: [...e.formats], voices });
+                const spoken = [...new Set(voices.map(v => v.language).filter((l): l is string => !!l))].sort();
+                engines.push({ id: e.id, label: e.label, kind: e.kind, streaming: e.streaming, available: status.available, reason: status.reason, default: e.id === defaultId, languages: spoken.length ? spoken : [...e.languages], formats: [...e.formats], voices });
             }
             out.tts = { enabled: this.ttsEnabled, default: defaultId, engines };
         }

@@ -127,9 +127,18 @@ const VoiceEngineBaseShape = {
     languages: z.array(z.string()),
 };
 
+export const SttModelInfoSchema = z.object({
+    id: z.string(),
+    languages: z.array(z.string()),
+    streaming: z.boolean(),
+    partials: z.boolean(),
+    default: z.boolean(),
+});
+
 export const SttEngineInfoSchema = z.object({
     ...VoiceEngineBaseShape,
     encodings: z.array(SttEncodingSchema),
+    models: z.array(SttModelInfoSchema).optional(),
 });
 
 export const TtsVoiceInfoSchema = z.object({
