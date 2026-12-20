@@ -1,5 +1,8 @@
 export const WS_PATH = "/ws";
 
+export const WS_SUBPROTOCOL = "jarvis.v1";
+export const WS_BEARER_SUBPROTOCOL_PREFIX = "jarvis.bearer.";
+
 export const CLOSE_CODES = {
     MISSING_KEY: 4001,
     TOO_MANY_ATTEMPTS: 4002,

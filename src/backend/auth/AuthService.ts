@@ -20,7 +20,7 @@ class AuthService {
             return;
         }
         if (masterKey.length < 32) {
-            Log.warn("JARVIS_MASTER_KEY is shorter than 32 characters; use a long random secret (e.g. openssl rand -base64 36)");
+            Log.warn("JARVIS_MASTER_KEY is shorter than 32 characters; use a long random secret (e.g. openssl rand -hex 32)");
         }
         this.registerKey({
             name: "master",

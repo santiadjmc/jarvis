@@ -60,7 +60,7 @@ class MessageRouter {
         }
 
         Log.warn("Unhandled message type", { type: message.type, clientId: client.id });
-        this.sendError(client.ws, "UNKNOWN_TYPE", `No handler for message type: ${message.type}`);
+        this.sendError(client.ws, "UNKNOWN_TYPE", `No handler for message type: ${message.type}`, (message as any).id);
     }
 
     async routeBinary(client: AuthenticatedClient, messageId: string, data: Buffer): Promise<void> {

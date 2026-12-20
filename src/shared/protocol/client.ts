@@ -1,4 +1,5 @@
-import { CLOSE_CODES, WS_PATH } from "./constants";
+import { encodeBearerSubprotocol } from "./bearer";
+import { CLOSE_CODES, WS_PATH, WS_SUBPROTOCOL } from "./constants";
 import { validateServerMessage } from "./validate";
 import type {
     ClientMessage,
@@ -26,7 +27,18 @@ export interface SocketLike {
     addEventListener(type: "open" | "message" | "close" | "error", listener: (event: any) => void): void;
 }
 
-export type SocketFactory = (url: string, init: { headers: Record<string, string> }) => SocketLike | Promise<SocketLike>;
+export interface SocketInit {
+    headers: Record<string, string>;
+    protocols: string[];
+}
+
+export type SocketFactory = (url: string, init: SocketInit) => SocketLike | Promise<SocketLike>;
+
+export type AuthMode = "header" | "subprotocol";
+
+function hasHeaderCapability(): boolean {
+    return typeof process !== "undefined" && !!process.versions?.node;
+}
 
 export interface ReconnectOptions {
     initialDelayMs?: number;
@@ -39,6 +51,7 @@ export interface ReconnectOptions {
 export interface JarvisClientOptions {
     url: string;
     apiKey?: string;
+    authMode?: AuthMode;
     headers?: Record<string, string>;
     socketFactory?: SocketFactory;
     reconnect?: false | ReconnectOptions;
@@ -182,12 +195,12 @@ export const defaultSocketFactory: SocketFactory = async (url, init) => {
     if (typeof process !== "undefined" && process.versions?.node) {
         const mod: any = await import("ws");
         const Impl = mod.WebSocket ?? mod.default?.WebSocket ?? mod.default;
-        return new Impl(url, { headers: init.headers }) as SocketLike;
+        return new Impl(url, init.protocols, { headers: init.headers }) as SocketLike;
     }
     const Native = (globalThis as any).WebSocket;
     if (!Native) throw new Error("No WebSocket implementation available; pass a socketFactory");
-    if (init.headers.Authorization) throw new Error("Browsers cannot set the Authorization header on a WebSocket; pass a socketFactory");
-    return new Native(url) as SocketLike;
+    if (init.headers.Authorization) throw new Error("Browsers cannot set the Authorization header on a WebSocket; use authMode \"subprotocol\" or pass a socketFactory");
+    return (init.protocols.length ? new Native(url, init.protocols) : new Native(url)) as SocketLike;
 };
 
 interface Pending {
@@ -374,10 +387,24 @@ export class JarvisClient {
         }
     }
 
-    private headers(): Record<string, string> {
+    private authMode(): AuthMode {
+        if (this.options.authMode) return this.options.authMode;
+        if (this.options.socketFactory) return "header";
+        return hasHeaderCapability() ? "header" : "subprotocol";
+    }
+
+    private socketInit(): SocketInit {
         const headers: Record<string, string> = { ...(this.options.headers ?? {}) };
-        if (this.options.apiKey) headers.Authorization = `Bearer ${this.options.apiKey}`;
-        return headers;
+        const protocols: string[] = [];
+        const key = this.options.apiKey;
+        if (key) {
+            if (this.authMode() === "subprotocol") {
+                protocols.push(WS_SUBPROTOCOL, encodeBearerSubprotocol(key));
+            } else {
+                headers.Authorization = `Bearer ${key}`;
+            }
+        }
+        return { headers, protocols };
     }
 
     private async openSocket(): Promise<ConnectedMessage> {
@@ -385,7 +412,7 @@ export class JarvisClient {
         const factory = this.options.socketFactory ?? defaultSocketFactory;
         let socket: SocketLike;
         try {
-            socket = await factory(this.options.url, { headers: this.headers() });
+            socket = await factory(this.options.url, this.socketInit());
         } catch (err) {
             const error = err instanceof Error ? err : new Error(String(err));
             this.handleClose(1006, error.message);
