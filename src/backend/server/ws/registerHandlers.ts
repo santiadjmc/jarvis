@@ -1,0 +1,283 @@
+import { v4 as uuid } from "uuid";
+import aiOrchestrator from "../../ai";
+import conversationManager from "../../ai/ConversationManager";
+import modelManager from "../../ai/ModelManager";
+import llmClient from "../../ai/LLMClient";
+import messageRouter from "./MessageRouter";
+import connectionManager from "./ConnectionManager";
+import deviceRegistry from "./DeviceRegistry";
+import streamManager from "./StreamManager";
+import approvalBroker from "../../tools/ApprovalBroker";
+import resultBroker from "../../tools/ResultBroker";
+import authService from "../../auth/AuthService";
+import ttsService from "../../voice/TtsService";
+import { isAutoApproveEnabled, setAutoApprove } from "../../agent/runtimeConfig";
+import { issueConnectToken } from "../../agent/Google/googleAuth";
+import { subagentManager } from "../../agent/Subagent/subagentRunner";
+import { ModelsApi } from "./modelsApi";
+import type { AuthenticatedClient } from "../../types/ws";
+import Log from "../../Log";
+
+export function registerMessageHandlers(): void {
+    messageRouter.setAIHandler((client, message) => aiOrchestrator.handleChat(client, message));
+
+    messageRouter.register("speak", (client, message) => {
+        if (message.type !== "speak") return;
+        void (async () => {
+            try {
+                const synth = await ttsService.synthesize(message.text);
+                if (!synth) {
+                    connectionManager.send(client.id, JSON.stringify({
+                        type: "error",
+                        id: crypto.randomUUID(),
+                        code: "TTS_UNAVAILABLE",
+                        message: "Text-to-speech is not available.",
+                        requestId: message.id,
+                    }));
+                    return;
+                }
+                connectionManager.send(client.id, JSON.stringify({
+                    type: "voice",
+                    id: crypto.randomUUID(),
+                    requestId: message.id,
+                    seq: 1,
+                    final: true,
+                    audio: synth.audio.toString("base64"),
+                    format: synth.format,
+                    sampleRate: synth.sampleRate,
+                }));
+            } catch (err: any) {
+                Log.warn("Speak synthesis failed", { error: err.message });
+            }
+        })();
+    });
+
+    messageRouter.register("ping", (client, message) => {
+        if (message.type !== "ping") return;
+        connectionManager.send(client.id, JSON.stringify({
+            type: "pong",
+            id: message.id,
+            timestamp: message.timestamp,
+            serverTime: Date.now(),
+        }));
+    });
+
+    messageRouter.register("cancel", (client, message) => {
+        if (message.type === "cancel") {
+            if (aiOrchestrator.cancelQueued(message.requestId, client.id)) return;
+            const stream = streamManager.get(message.requestId);
+            if (stream && stream.clientId !== client.id) {
+                Log.warn("Cancel rejected: request belongs to another client", { clientId: client.id, requestId: message.requestId });
+                return;
+            }
+            aiOrchestrator.cancelStream(message.requestId);
+        }
+    });
+
+    messageRouter.register("subagent_cancel", (client, message) => {
+        if (message.type !== "subagent_cancel") return;
+        if (!authService.hasPermission(client.apiKeyId, "tools:execute")) {
+            Log.warn("Subagent cancel rejected: missing tools:execute permission", { clientId: client.id });
+            return;
+        }
+        if (!subagentManager.cancel(message.runId, "Cancelled by user")) {
+            Log.info("Subagent cancel ignored: run not active", { clientId: client.id, runId: message.runId });
+        }
+    });
+
+    messageRouter.register("subagent_list", (client, message) => {
+        if (message.type !== "subagent_list") return;
+        if (!authService.hasPermission(client.apiKeyId, "tools:execute")) return;
+        const runs = subagentManager.list({ status: message.status, limit: message.limit ?? 50 }).map(r => ({
+            runId: r.id, parentRunId: r.parentRunId ?? undefined, agent: r.agent, status: r.status, mode: r.mode,
+            model: r.model ?? undefined, task: r.task, result: r.result ?? undefined, error: r.error ?? undefined,
+            createdAt: r.createdAt, startedAt: r.startedAt ?? undefined, finishedAt: r.finishedAt ?? undefined,
+            usage: { promptTokens: r.promptTokens, completionTokens: r.completionTokens },
+        }));
+        connectionManager.send(client.id, JSON.stringify({ type: "subagent_list_response", id: uuid(), requestId: message.id, runs }));
+    });
+
+    const modelsApi = new ModelsApi({
+        getRegistry: () => llmClient.getRegistry(),
+        reload: () => { llmClient.reload(); modelManager.loadFromConfig(); },
+        hasPermission: (id, p) => authService.hasPermission(id, p),
+    });
+    for (const type of ["models_providers", "models_list", "models_roles", "model_select", "models_set_role"]) {
+        messageRouter.register(type, async (client, message) => {
+            const reply = await modelsApi.handle(message, client.apiKeyId);
+            if (reply) connectionManager.send(client.id, JSON.stringify(reply));
+        });
+    }
+
+    messageRouter.register("tool_response", (client, message) => {
+        if (message.type === "tool_response") {
+            if (!authService.hasPermission(client.apiKeyId, "tools:execute")) {
+                Log.warn("Tool response rejected: missing tools:execute permission", { clientId: client.id, role: client.role });
+                connectionManager.send(client.id, JSON.stringify({
+                    type: "error",
+                    id: crypto.randomUUID(),
+                    code: "PERMISSION_DENIED",
+                    message: "This API key is not allowed to approve tool executions.",
+                    requestId: message.id,
+                }));
+                return;
+            }
+            const outcome = approvalBroker.resolve(
+                message.requestId, message.callId, message.action,
+                client.id, client.apiKeyId, deviceRegistry.getDeviceId(client.id),
+            );
+            (outcome === "duplicate" ? Log.debug : Log.info).call(Log, "Tool response received", {
+                clientId: client.id,
+                requestId: message.requestId,
+                callId: message.callId,
+                action: message.action,
+                outcome,
+            });
+        }
+    });
+
+    messageRouter.register("device_hello", (client, message) => {
+        if (message.type !== "device_hello") return;
+        const accepted = deviceRegistry.upsert(client.id, {
+            deviceId: message.deviceId,
+            deviceName: message.deviceName || "",
+            deviceType: message.deviceType || "",
+            capabilities: message.capabilities || [],
+        }, client.apiKeyId);
+        if (!accepted) {
+            connectionManager.send(client.id, JSON.stringify({
+                type: "error",
+                id: crypto.randomUUID(),
+                code: "DEVICE_ID_CONFLICT",
+                message: "This device id is registered to a different API key.",
+                requestId: message.id,
+            }));
+            return;
+        }
+        client.metadata.deviceId = message.deviceId;
+        resultBroker.deviceReconnected(message.deviceId, client.apiKeyId);
+        client.metadata.deviceName = message.deviceName || message.deviceId.slice(0, 8);
+        client.metadata.deviceType = message.deviceType || "unknown";
+        client.metadata.capabilities = message.capabilities || [];
+        Log.info("Device hello", {
+            clientId: client.id,
+            deviceId: message.deviceId,
+            deviceName: client.metadata.deviceName,
+            deviceType: client.metadata.deviceType,
+            capabilityCount: (message.capabilities || []).length,
+        });
+    });
+
+    messageRouter.register("tool_execute_result", (client, message) => {
+        if (message.type !== "tool_execute_result") return;
+        const deviceId = deviceRegistry.getDeviceId(client.id);
+        const outcome = resultBroker.resolve(client.id, message.requestId, message.callId, {
+            success: message.success,
+            data: message.data,
+            error: message.error,
+            executionTimeMs: message.executionTimeMs,
+        }, deviceId, client.apiKeyId);
+        (outcome === "duplicate" ? Log.debug : Log.info).call(Log, "Device tool result received", {
+            clientId: client.id,
+            requestId: message.requestId,
+            callId: message.callId,
+            success: message.success,
+            outcome,
+        });
+    });
+
+    messageRouter.register("config", (client, message) => {
+        if (message.type === "config") {
+            handleConfigMessage(client, message);
+        }
+    });
+}
+
+function sendConfigError(client: AuthenticatedClient, messageId: string, code: string, text: string): void {
+    connectionManager.send(client.id, JSON.stringify({
+        type: "error",
+        id: crypto.randomUUID(),
+        code,
+        message: text,
+        requestId: messageId,
+    }));
+}
+
+function handleConfigMessage(client: AuthenticatedClient, message: { id: string; action: string; key: string; value?: unknown }): void {
+    if (message.action === "get") {
+        if (!authService.hasPermission(client.apiKeyId, "config:read")) {
+            Log.warn("Config get rejected: missing config:read permission", { clientId: client.id });
+            sendConfigError(client, message.id, "PERMISSION_DENIED", "This API key is not allowed to read config.");
+            return;
+        }
+        let value: unknown;
+        switch (message.key) {
+            case "model":
+                value = modelManager.getActive();
+                break;
+            case "models":
+                value = modelManager.list();
+                break;
+            case "sessions":
+                value = conversationManager.getStats();
+                break;
+            case "autoApprove":
+                value = isAutoApproveEnabled();
+                break;
+            case "googleConnectUrl":
+                if (!authService.hasPermission(client.apiKeyId, "config:write")) {
+                    sendConfigError(client, message.id, "PERMISSION_DENIED", "Connecting a Google account requires config:write.");
+                    return;
+                }
+                value = `/oauth/google/start?token=${issueConnectToken()}`;
+                break;
+            default:
+                sendConfigError(client, message.id, "UNKNOWN_CONFIG", `Unknown config key: ${message.key}`);
+                return;
+        }
+        connectionManager.send(client.id, JSON.stringify({
+            type: "config_response",
+            id: message.id,
+            key: message.key,
+            value,
+        }));
+    } else if (message.action === "set") {
+        if (!authService.hasPermission(client.apiKeyId, "config:write")) {
+            Log.warn("Config set rejected: missing config:write permission", { clientId: client.id, key: message.key });
+            sendConfigError(client, message.id, "PERMISSION_DENIED", "This API key is not allowed to change config.");
+            return;
+        }
+        if (message.key === "autoApprove") {
+            if (!authService.hasPermission(client.apiKeyId, "admin:*")) {
+                Log.warn("autoApprove change rejected: admin only", { clientId: client.id });
+                sendConfigError(client, message.id, "PERMISSION_DENIED", "Changing autoApprove requires an admin API key.");
+                return;
+            }
+            if (typeof message.value !== "boolean") {
+                sendConfigError(client, message.id, "INVALID_VALUE", "autoApprove must be a boolean.");
+                return;
+            }
+            setAutoApprove(message.value);
+            Log.info("Autonomous mode changed", { autoApprove: message.value, byClient: client.id });
+            connectionManager.broadcast(JSON.stringify({
+                type: "config_response",
+                id: message.id,
+                key: message.key,
+                value: message.value,
+            }));
+            return;
+        }
+        if (message.key === "model" && typeof message.value === "string") {
+            modelManager.set(message.value);
+            connectionManager.send(client.id, JSON.stringify({
+                type: "config_response",
+                id: message.id,
+                key: message.key,
+                value: message.value,
+            }));
+            return;
+        }
+        sendConfigError(client, message.id, "UNKNOWN_CONFIG", `Unknown or read-only config key: ${message.key}`);
+    }
+}
+
