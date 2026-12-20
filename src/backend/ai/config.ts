@@ -31,7 +31,7 @@ export function getAIConfig(): AIConfig {
     const explicitNative = process.env.OLLAMA_BASE_URL?.trim();
     const nativeBaseUrl = explicitNative ? trimTrailingSlash(explicitNative) : baseUrl.replace(/\/v1\/?$/, "");
 
-    const defaultModel = process.env.AI_MODEL?.trim() || process.env.OLLAMA_DEFAULT_MODEL?.trim() || "llama3.2";
+    const defaultModel = process.env.AI_MODEL?.trim() || process.env.OLLAMA_DEFAULT_MODEL?.trim() || "";
     const deepModel = process.env.AI_DEEP_MODEL?.trim() || process.env.OLLAMA_DEEP_MODEL?.trim() || defaultModel;
 
     return {
@@ -41,7 +41,7 @@ export function getAIConfig(): AIConfig {
         apiKey: process.env.AI_API_KEY?.trim() || "ollama",
         defaultModel,
         deepModel,
-        embeddingModel: process.env.OLLAMA_EMBEDDING_MODEL?.trim() || "nomic-embed-text",
+        embeddingModel: process.env.OLLAMA_EMBEDDING_MODEL?.trim() || "",
         timeoutMs: parseInt(process.env.AI_TIMEOUT || process.env.OLLAMA_TIMEOUT || "120000", 10),
     };
 }

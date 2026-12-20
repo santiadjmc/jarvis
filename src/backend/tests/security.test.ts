@@ -6,6 +6,7 @@ import net from "node:net";
 import wsServer from "../server/ws/WebSocketServer";
 import messageRouter from "../server/ws/MessageRouter";
 import authService from "../auth/AuthService";
+import { testKey } from "./authHelpers";
 import deviceRegistry from "../server/ws/DeviceRegistry";
 import resultBroker from "../tools/ResultBroker";
 import fileTools from "../tools/implementations/fs";
@@ -123,8 +124,8 @@ test("chat requires chat:send permission (M1)", async () => {
     let handled = 0;
     messageRouter.setAIHandler(async () => { handled++; });
     const fakeWs = { readyState: 1, send: (s: string) => sent.push(JSON.parse(s)) };
-    const noChat = authService.generateKey("no-chat", "user", ["voice:receive"]);
-    const withChat = authService.generateKey("with-chat", "user");
+    const noChat = testKey("no-chat", "user", ["voice:receive"]);
+    const withChat = testKey("with-chat", "user");
     const client = (keyId: string) => ({ id: crypto.randomUUID(), ws: fakeWs, apiKeyId: keyId, role: "user", metadata: {} }) as any;
     const msg = { type: "chat", id: crypto.randomUUID(), content: "hi" } as any;
 
@@ -400,7 +401,7 @@ test("WS auth lockout rejects before validating the key (dev M7 / sec L3)", () =
     for (let i = 0; i < 10; i++) ws.registerAuthFailure(ip);
     assert.equal(ws.isLockedOut(ip), true);
 
-    const good = authService.generateKey("lockout-test", "user");
+    const good = testKey("lockout-test", "user");
     let closedWith = 0;
     const fakeWs = { close: (code: number) => { closedWith = code; }, on: () => {}, readyState: 1, send: () => {} };
     ws.handleConnection(fakeWs, { url: "/ws", headers: { authorization: `Bearer ${good.key}` }, socket: { remoteAddress: ip } });
@@ -450,7 +451,7 @@ test("tool result serialization keeps __proto__ keys as data (sec I2)", () => {
 
 test("WS auth accepts only the Authorization Bearer header, not ?key= (sec L2)", () => {
     const ws = wsServer as any;
-    const good = authService.generateKey("query-auth-test", "user");
+    const good = testKey("query-auth-test", "user");
     assert.equal(ws.extractApiKey({ url: `/ws?key=${good.key}`, headers: {} }), null);
     assert.equal(ws.extractApiKey({ url: "/ws", headers: { authorization: `Bearer ${good.key}` } }), good.key);
 

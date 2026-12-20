@@ -37,6 +37,9 @@ No hosted Jarvis service. No telemetry. No account. Just your machine, your mode
 - 🛠️ **A real toolbox** — files, shell, code search, web search, HTTP, memory, scheduling, calendar, Git, Gmail, Google Calendar, Drive, YouTube, and a headless browser.
 - 📱 **Device superpowers** — SMS, calls, contacts, location, notifications, clipboard, app launching, and accessibility actions, gated by capability.
 - 🧰 **Memory, routines & subagents** — a local facts store with embedding recall, one-off and recurring tasks, and delegated subagents.
+- 🗂️ **Chat history** — conversations are stored locally, survive restarts, and can be listed, opened and resumed from the client.
+- 🖼️ **Images and files** — attach images and text files to a message; vision-capable models see the images, and browser screenshots come back as attachments.
+- 💻 **Linux, macOS and Windows** — the shell, process, file and system tools pick the right shell, opener and process listing for the host.
 - 🛡️ **Guardrails** — approval prompts for risky tools, file-access roots, SSRF protection, and provenance tracking for conversations that have read external content.
 - 🎨 **HUD-style client** — chat, settings, setup, and voice in a focused interface.
 
@@ -93,7 +96,7 @@ Enable or restrict tools with `JARVIS_TOOLS` and `JARVIS_DEVICE_TOOLS`. Device t
 | --- | --- | --- |
 | **Node.js 22.19+** | the server | `engines.node` is `>=22.19` (CI runs Node 24). |
 | A model endpoint | chat | Any OpenAI-compatible `/v1` API. [Ollama](https://ollama.com/) is the path of least resistance. |
-| Ollama + `nomic-embed-text` | memory recall (optional) | Embeddings use Ollama's native API. Without it, memory search falls back to substring matching. |
+| An embedding model (for example `nomic-embed-text` on Ollama) | memory recall (optional) | Set it as the `embedding` role. Without one, memory search is keyword-only, and `jarvis doctor` and the startup log warn about it. |
 | **Flutter** (stable, Dart SDK ≥ 3.13.2) | the client | Set by `environment.sdk` in `src/app/pubspec.yaml`. |
 | [SearXNG](https://docs.searxng.org/) with JSON output | `web_search` (optional) | Defaults to `http://127.0.0.1:8080`. |
 | [Piper](https://github.com/rhasspy/piper) + a voice model | server TTS (optional) | Off unless `TTS_ENABLED=true`. |
@@ -113,12 +116,14 @@ npm run jarvis -- setup
 
 The setup wizard creates `.env`, generates your master key (shown once; it's what you enter in the app), adds your first AI provider (Ollama, OpenAI-compatible, Anthropic or OpenAI), discovers and assigns models, and configures optional features. No hand-editing of `.env` needed. Later, `npm run jarvis` opens a menu for providers, models, settings, data and a `doctor` health check.
 
-For local models with Ollama, pull the defaults first:
+For local models with Ollama, pull what you want to use first, then pick it in the wizard (`jarvis models discover` lists what a provider offers). For example:
 
 ```bash
 ollama pull llama3.2
 ollama pull nomic-embed-text
 ```
+
+Nothing is assumed: if you set no model, Jarvis has none until you assign one with `jarvis models roles --fast <provider/model>`.
 
 Prefer to configure by hand? Copy `.env.example` to `.env` and see the [configuration section](#-configuration) below.
 
@@ -154,12 +159,37 @@ Open the chat and ask it something. Then try something useful: “What’s in my
 
 ## 🔑 Authentication
 
-- Clients authenticate with API keys. `JARVIS_MASTER_KEY` in `.env` is loaded as an admin key at startup, and it is the key you enter in the app. Keys are kept only as SHA-256 hashes in memory and compared in constant time.
+- Jarvis is a private, single-owner assistant: there is one shared admin key. `JARVIS_MASTER_KEY` in `.env` is loaded at startup, and it is the key you enter in the app on every device. It is kept only as a SHA-256 hash in memory and compared in constant time. There are no per-device keys or pairing; rotate the key with `jarvis config set JARVIS_MASTER_KEY --generate` and restart.
 - If `JARVIS_MASTER_KEY` still has the placeholder value from `.env.example`, the server logs an error and refuses to load it, so no client can connect until you set a real secret. Keys shorter than 32 characters log a warning.
-- WebSocket clients connect to `/ws` and send the key as an `Authorization: Bearer <key>` header on the upgrade request. Keys in the URL query (`?key=`) are rejected with an "outdated client" message.
+- WebSocket clients connect to `/ws` and send the key as an `Authorization: Bearer <key>` header on the upgrade request, or as a `jarvis.bearer.<key>` subprotocol next to `jarvis.v1` for clients that cannot set headers (browsers and webviews). Keys in the URL query (`?key=`) are rejected with an "outdated client" message.
 - The app connects over `wss://` by default. Use **Insecure LAN (ws://)** only on a network you trust, or terminate TLS at a reverse proxy.
-- Browser origins are checked for both the HTTP API and the WebSocket: `localhost`, `127.0.0.1` and `[::1]` on any port are always allowed, and `CORS_ORIGINS` adds more (`*` allows any origin).
+- Browser origins are checked for both the HTTP API and the WebSocket: `localhost`, `127.0.0.1`, `[::1]` on any port and the Tauri webview origins are always allowed, and `CORS_ORIGINS` adds more (`*` allows any origin).
+- Each connection is rate limited (`JARVIS_WS_RATE_PER_SEC`, `JARVIS_WS_RATE_BURST`): frames over the limit get a `RATE_LIMITED` error with a retry hint, a sustained flood closes the socket with code 4008, and `JARVIS_WS_MAX_TURNS` caps the chat turns one connection may have running or queued (`TOO_MANY_TURNS`).
 - Never commit your real `.env`.
+
+## 🧭 The `jarvis` CLI
+
+`npm run jarvis` (or `jarvis` once linked) manages the server's configuration and data without hand-editing files. With no command in a terminal it opens an interactive menu; every command also works non-interactively and takes `--json`.
+
+| Command | What it does |
+| --- | --- |
+| `setup` | First-run wizard: data directory, server settings, master key, provider, models, roles and optional features. |
+| `providers [list\|add\|edit\|remove\|test]` | Manage model providers. Secrets come from a masked prompt, `--api-key-stdin` or `--api-key-from-env NAME`. |
+| `models [list\|discover\|add\|alias\|remove\|roles]` | Register models and assign the `fast`, `deep`, `embedding` and `subagent` roles. |
+| `config [list\|get\|set\|unset\|edit\|path]` | Read and change any `.env` setting, validated, secrets masked, with an automatic backup. |
+| `data [stats\|memories\|conversations\|reembed\|export\|clear]` | Inspect, search, export and clear what Jarvis stored. `clear` always writes a backup first. |
+| `doctor` | Validate config, env, database, providers and embeddings (`--offline` skips network checks). |
+| `status` | Is the server answering `/health`, and what does the process manager say? |
+| `agents [list\|show\|create\|edit\|...]` | Manage subagent presets. |
+
+The CLI edits files on disk, so a running server picks up most changes only after a restart (changing a model role from the app reloads providers without one). The prompt library is only loaded for interactive use, so scripted calls need nothing extra.
+
+```bash
+npm run jarvis -- providers add --type anthropic --id claude --api-key-stdin <<< "$KEY"
+npm run jarvis -- models roles --fast claude/claude-sonnet-5-5 --embedding local/nomic-embed-text
+npm run jarvis -- data reembed --dry-run
+npm run jarvis -- status --json
+```
 
 ## 🔧 Configuration
 
@@ -176,7 +206,7 @@ All configuration lives in environment variables, loaded from `.env` in the repo
 | `TRUST_PROXY` | off | `1`/`true`/`yes`/`on` when running behind a reverse proxy: loopback requests are then never treated as local. |
 | `CORS_ORIGINS` | *(empty)* | Comma-separated extra browser origins for the HTTP API and WebSocket, on top of localhost on any port. `*` allows any origin. |
 | `JARVIS_MASTER_KEY` | *(none)* | Admin API key loaded at startup. The `.env.example` placeholder is refused. |
-| `API_KEY_PREFIX` | `jvs` | Prefix for generated API keys. |
+| `API_KEY_PREFIX` | `jvs` | Prefix for master keys generated by the CLI. |
 | `NODE_ENV` | — | `production` sets the log level to `info` and drops debug logs; otherwise `debug`. |
 
 ### Model backend
@@ -186,14 +216,16 @@ All configuration lives in environment variables, loaded from `.env` in the repo
 | `AI_BASE_URL` | `${OLLAMA_BASE_URL}/v1` → `http://127.0.0.1:11434/v1` | OpenAI-compatible API root (must expose `/v1/chat/completions`). |
 | `AI_PROVIDER` | `auto` | `auto`, `ollama` or `openai`. `auto` probes `<base>/api/version` once at startup (falls back to `openai` on failure). Non-Ollama providers never get Ollama-only params (`keep_alive`), `/api/*` calls, or the warm-up/keep-alive loop; embeddings use `/v1/embeddings`. |
 | `AI_API_KEY` | `ollama` | Bearer token for the model endpoint. Ollama ignores it. |
-| `AI_MODEL` | `llama3.2` | Fast, always-resident model. Falls back to the legacy `OLLAMA_DEFAULT_MODEL`. |
+| `AI_MODEL` | *(none)* | Fast, always-resident model. Falls back to the legacy `OLLAMA_DEFAULT_MODEL`. |
 | `AI_DEEP_MODEL` | same as `AI_MODEL` | Model for reasoning-heavy work. Falls back to the legacy `OLLAMA_DEEP_MODEL`. |
-| `JARVIS_ROUTING` | `auto` | `auto`, `always_fast`, or `always_deep`. |
+| `JARVIS_ROUTING` | `heuristic` | `heuristic` (no extra model call), `classifier` (the fast model decides, cached per session), `fast` or `deep`. The older `auto`, `always_fast` and `always_deep` still work. |
 | `AI_TIMEOUT` | `120000` | Model request timeout in ms. Falls back to the legacy `OLLAMA_TIMEOUT`. |
 | `OLLAMA_BASE_URL` | `AI_BASE_URL` without `/v1` | Native Ollama API, used for embeddings and model discovery. |
-| `OLLAMA_EMBEDDING_MODEL` | `nomic-embed-text` | Embedding model for memory recall. |
+| `OLLAMA_EMBEDDING_MODEL` | *(none)* | Embedding model for memory recall. Unset means no embedding role and keyword-only recall. |
 
-> **Multiple providers / models:** Anthropic (API key), OpenAI and any number of OpenAI-compatible endpoints can be configured side by side with `<provider>/<model>` refs. The `AI_*` variables above keep working when no config file exists.
+> **Multiple providers / models:** Anthropic (API key), OpenAI and any number of OpenAI-compatible endpoints can be configured side by side with `<provider>/<model>` refs. The `AI_*` variables above keep working when no config file exists; they only define the models you actually set.
+
+> **Changing the embedding model:** every memory vector is stored with the model that produced it, and recall only compares vectors from the current embedding model, so two models never mix. After the `embedding` role changes, Jarvis re-embeds in the background (rate limited, resumable, progress in the log). `jarvis data reembed` does the same from the CLI, and `--dry-run` shows what is pending.
 
 ### Agent, tools and chat
 
@@ -209,14 +241,15 @@ All configuration lives in environment variables, loaded from `.env` in the repo
 | `JARVIS_SUBAGENT_MAX_DEPTH` | `2` | Max nesting of subagents that start subagents (only agents with `canSpawn`). |
 | `JARVIS_SEARXNG_URL` | `http://127.0.0.1:8080` | SearXNG instance for `web_search` (enable the JSON format). |
 | `JARVIS_FETCH_ALLOW_PRIVATE` | off | `1` lets `fetch_url`, `http_request` (and redirects), `check_port` and the headless browser reach private/loopback addresses. |
-| `JARVIS_BROWSER_NO_SANDBOX` | off | `1` disables Chromium's sandbox. It is turned off automatically when running as root. |
-| `JARVIS_DATA_DIR` | `~/.local/share/jarvis` | Memory, tasks, calendar, agents, Google tokens, TTS cache and screenshots. |
+| `JARVIS_BROWSER_NO_SANDBOX` | off | `1` runs Chromium without its sandbox. Chromium refuses its sandbox as root, so run Jarvis as a regular user; set this only if you must run as root or on a host without user namespaces. A warning is logged at startup whenever the sandbox is off or cannot work. |
+| `JARVIS_SHELL` | PowerShell | Windows only: `cmd` makes `run_command` use `%ComSpec%` instead of PowerShell. Linux and macOS use bash (or `sh`). |
+| `JARVIS_DATA_DIR` | `~/.local/share/jarvis` | Memory, tasks, calendar, agents, Google tokens, TTS cache, screenshots, logs (`logs/`) and process manager state (`run/`). |
 | `JARVIS_DB_PATH` | `<data dir>/jarvis.db` | SQLite database (memories, chat history, tasks, calendar, subagent runs). Legacy `memory.json`/`tasks.json`/`calendar.json` are imported once on first start (backup in `<data dir>/backups/`). |
 | `JARVIS_HISTORY_PERSIST` | on | `0` stops saving chat history to the database. |
 | `JARVIS_JSON_MIGRATION` | on | `0` skips the one-time legacy JSON import. |
 | `JARVIS_MEMORY_MAX` | `2000` | Max stored memories (oldest, least important unpinned ones are evicted). |
 | `JARVIS_MEMORY_DEDUPE_SIM` | `0.93` | Embedding similarity at which `remember` merges into an existing memory. |
-| `JARVIS_FS_ROOTS` | `$HOME`, cwd, temp dir, `/var/log`, `/etc`, `/opt`, `/mnt` | Comma-separated roots the approval-free file tools may read. `/` allows everything. Secrets are always refused (see below). |
+| `JARVIS_FS_ROOTS` | `$HOME`, cwd, temp dir, plus `/var/log`, `/etc`, `/opt`, `/mnt` on Linux and `/etc`, `/var/log`, `/opt`, `/Volumes` on macOS | Comma-separated roots the approval-free file tools may read. `/` allows everything. Secrets are always refused (see below). |
 | `JARVIS_STREAM_IDLE_TIMEOUT_MS` | `180000` | Abort a chat request after this long without progress. Must exceed the 60 s approval and 90 s device-tool waits. |
 | `JARVIS_CHAT_QUEUE_MAX` | `5` | Messages that may wait behind the running one in a conversation; more get `CONVERSATION_BUSY`. `0` rejects any message while a reply runs. |
 | `JARVIS_NUM_CTX` | model's configured context (32000 if unknown) | Effective backend context window (e.g. Ollama `num_ctx`); caps compaction budgets. |
@@ -225,7 +258,20 @@ All configuration lives in environment variables, loaded from `.env` in the repo
 | `JARVIS_MEMORY_AUTOLOAD` | on | `0` stops auto-recalling memories at the start of each run. |
 | `JARVIS_MEMORY_TOP_K` | `3` | Memories recalled per run. |
 | `JARVIS_MEMORY_MIN_SCORE` | `0.4` | Minimum similarity for recall. |
+| `JARVIS_REEMBED_BATCH`, `JARVIS_REEMBED_DELAY_MS` | `16`, `500` | Memories re-embedded per batch, and the pause between batches, after the embedding model changes. |
+| `JARVIS_WS_RATE_PER_SEC`, `JARVIS_WS_RATE_BURST` | `20`, `60` | Per-connection WebSocket frame limit (sustained per second, and burst). `0` disables the limit. |
+| `JARVIS_WS_MAX_TURNS` | `4` | Chat turns (running or queued) one connection may have at once. `0` means no limit. |
 | `TZ` | system time zone | Time zone reported by `get_time`. |
+
+### Logs and retention
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `JARVIS_LOG_DIR` | `<data dir>/logs` | Where the rotating log files go. |
+| `JARVIS_LOG_RETENTION_DAYS`, `JARVIS_LOG_MAX_SIZE_MB` | `14`, `20` | Days of rotated logs kept and the size at which a file rotates. |
+| `JARVIS_LOG_CONSOLE` | on | `0` silences console output (the CLI does this itself). |
+| `JARVIS_HISTORY_RETENTION_DAYS` | `0` (keep) | Delete chat conversations untouched for this many days. |
+| `JARVIS_SUBAGENT_RETENTION_DAYS` | `30` | Delete finished subagent runs older than this. `0` keeps them. |
 
 ### Prompt-injection guardrails
 
@@ -248,6 +294,7 @@ All configuration lives in environment variables, loaded from `.env` in the repo
 | `TTS_SPEED` | `1.0` | Piper length scale. |
 | `TTS_PIPER_BIN` | first found of `~/.local/share/piper-venv/bin/piper`, `/usr/local/bin/piper`, `/usr/bin/piper`, else `piper` on `PATH` | Path to the Piper binary. |
 | `TTS_MODEL_DIR` | `~/.local/share/jarvis/piper` | Directory containing voice models. |
+| `TTS_CACHE_MAX_AGE_DAYS`, `TTS_CACHE_MAX_MB` | `30`, `200` | The speech cache in `<data dir>/tts` drops files older than this and the oldest files beyond this size. `0` disables a limit. |
 
 ### Integrations
 
@@ -263,6 +310,8 @@ All configuration lives in environment variables, loaded from `.env` in the repo
 | `REDIS_HOST`, `REDIS_PORT` | `127.0.0.1`, `6379` | Used when `REDIS_URL` is unset. |
 
 ### Process manager (`npm run start:managed`)
+
+It runs the server through the bundled `tsx` and keeps its pid, status and failure files in `<data dir>/run`, so it behaves the same from any working directory. `jarvis status` shows its state.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -324,7 +373,7 @@ JARVIS_API_KEY=<key> JARVIS_WS_SCHEME=wss node tool/e2e_ws.js jarvis.example.com
 - Risky tools require approval (a request times out after 60 s). Keep `JARVIS_AUTO_APPROVE=0` unless you fully trust the model and the prompts it receives.
 - The approval-free file tools (`read_file`, `list_dir`, `search_files`, `grep_files`) only read inside `JARVIS_FS_ROOTS`, and always refuse secrets: `.env` files, `~/.ssh`, `/etc/shadow`, `/etc/gshadow`, SSH host keys, TLS private keys, `.pem`/PEM key files, `JARVIS_DATA_DIR` and `/proc`.
 - **Prompt-injection guardrails.** A conversation that has read external content (mail, web pages, search, Drive, browser, device screen or clipboard) is marked *tainted*. Scheduled tasks and subagents created from it are capped and run with only `JARVIS_TAINTED_RUN_TOOLS` (offline, read-only); memories it saves are stored as untrusted and shown to the model as quoted notes, not instructions. Outbound calls (`fetch_url`, `http_request`, `browser_open`, `device_open_url`, `browser_type`) are blocked only if they would send secret-looking values or data read from local files, git, the clipboard or memory (an approved call is only checked for secrets). Secret-looking strings are redacted from tool results. Every guarded action is logged as `Provenance guard: ...`.
-- The headless browser keeps Chromium's sandbox on unless Jarvis runs as root or `JARVIS_BROWSER_NO_SANDBOX=1`.
+- The headless browser keeps Chromium's sandbox on. Opting out with `JARVIS_BROWSER_NO_SANDBOX=1` is explicit and logged at startup; run Jarvis as a non-root user instead where you can.
 
 Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
@@ -335,16 +384,20 @@ Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.m
 ├── src/backend/            TypeScript server
 │   ├── ai/                 orchestrator, model routing, conversation compaction
 │   ├── agent/              memory, scheduler, calendar, Google, subagents, browser
-│   ├── auth/               API keys
+│   ├── auth/               the admin API key
+│   ├── config/             config file, schema and .env helpers
+│   ├── db/                 SQLite schema, migrations and repositories
+│   ├── attachments/        image and file uploads
 │   ├── managers/           logging and cache (Redis or in-memory)
 │   ├── server/             Express (health, OAuth), CORS origins, WebSocket
 │   ├── tools/              tool registry, approval/result brokers, implementations
-│   ├── utils/              file, network, egress and provenance guards
+│   ├── utils/              file, network, egress and provenance guards, platform helpers, housekeeping
 │   ├── voice/              Piper TTS
 │   ├── tests/              backend tests
 │   ├── index.ts            server entry point (npm start / npm run dev)
 │   └── ProcessManager.ts   supervisor (npm run start:managed)
 ├── src/cli/                the `jarvis` configuration CLI (npm run jarvis)
+├── src/shared/protocol/    WebSocket message schemas and the typed client
 ├── src/app/                Flutter client
 │   ├── lib/chat/           chat state
 │   ├── lib/core/           app config and settings migration

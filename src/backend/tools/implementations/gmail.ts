@@ -106,7 +106,7 @@ const gmailReadMessage: ToolSpec = {
 
 const gmailSend: ToolSpec = {
     name: "gmail_send",
-    description: "Send an email from the user's connected Gmail account. Requires user approval.",
+    description: "Send an email from the user's connected Gmail account (send_email uses the server's SMTP account instead). Requires user approval.",
     category: "communication",
     requiresApproval: true,
     timeoutMs: 20000,

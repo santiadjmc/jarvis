@@ -276,6 +276,50 @@ test("data: stats, memory pin/search/delete and JSON output", async () => {
     });
 });
 
+function embeddingConfig(path: string, withRole: boolean): void {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({
+        version: 1,
+        providers: [{ id: "oa", type: "openai-compatible", baseUrl: "http://emb.test/v1", authMode: "none", flavor: "generic" }],
+        models: [{ ref: "oa/chat-m", capabilities: ["chat"] }, { ref: "oa/emb-m", capabilities: ["embedding"] }],
+        roles: { fast: "oa/chat-m", deep: "oa/chat-m", ...(withRole ? { embedding: "oa/emb-m" } : {}) },
+    }));
+}
+
+const embedFetch: FetchLike = async (_url, init) => {
+    const input = JSON.parse(String((init as any)?.body ?? "{}")).input as string[];
+    return { ok: true, status: 200, statusText: "OK", body: null, json: async () => ({ data: input.map((_t, index) => ({ index, embedding: [1, index + 1] })) }), text: async () => "" };
+};
+
+test("data reembed: refuses without an embedding role, dry-runs, then re-embeds every memory and resumes cleanly", async () => {
+    await sandbox(async s => {
+        seed();
+        repos().memories.insert({ id: "m3", content: "old vector", embedding: [9, 9], embeddingModel: "stale-model" });
+        embeddingConfig(s.config, false);
+        const none = await s.run(["data", "reembed", "--json"]);
+        assert.equal(none.code, 1);
+        assert.match(JSON.parse(none.out).error, /no embedding role/);
+
+        embeddingConfig(s.config, true);
+        const dryRun = await s.run(["data", "reembed", "--dry-run", "--json"]);
+        const dry = JSON.parse(dryRun.out);
+        assert.equal(dry.model, "oa/emb-m", dryRun.out + dryRun.err);
+        assert.equal(dry.pending, 3);
+        assert.equal(repos().memories.countNeedingEmbedding("oa/emb-m"), 3);
+
+        const run = await s.run(["data", "reembed", "--json", "--batch", "2", "--delay-ms", "0"], { base: { fetchImpl: embedFetch } });
+        assert.equal(run.code, 0, run.err);
+        const j = JSON.parse(run.out);
+        assert.equal(j.embedded, 3);
+        assert.equal(j.remaining, 0);
+        assert.deepEqual(repos().memories.embeddingModels(), [{ model: "oa/emb-m", count: 3 }]);
+
+        const again = JSON.parse((await s.run(["data", "reembed", "--json"], { base: { fetchImpl: embedFetch } })).out);
+        assert.equal(again.total, 0);
+        assert.match((await s.run(["--help"])).out, /reembed/);
+    });
+});
+
 test("data clear refuses without confirmation, then backs up before deleting", async () => {
     await sandbox(async s => {
         seed();
@@ -343,6 +387,24 @@ test("doctor flags the placeholder master key, then passes after setup", async (
         const good = JSON.parse((await s.run(["doctor", "--offline", "--json"])).out);
         assert.equal(good.checks.find((c: any) => c.id === "master-key").status, "ok");
         assert.equal(good.checks.find((c: any) => c.id === "database").status, "ok");
+    });
+});
+
+test("doctor warns when no embedding role is set and flags memories that still need re-embedding", async () => {
+    await sandbox(async s => {
+        embeddingConfig(s.config, false);
+        const warn = JSON.parse((await s.run(["doctor", "--offline", "--json"])).out).checks.find((c: any) => c.id === "embedding");
+        assert.equal(warn.status, "warn");
+        assert.match(warn.message, /No embedding role/);
+        embeddingConfig(s.config, true);
+        repos().memories.insert({ id: "old", content: "stale", embedding: [1], embeddingModel: "other" });
+        const stale = JSON.parse((await s.run(["doctor", "--offline", "--json"])).out).checks.find((c: any) => c.id === "embedding");
+        assert.equal(stale.status, "warn");
+        assert.match(stale.message, /1 memories/);
+        assert.match(stale.fix, /data reembed/);
+        repos().memories.setEmbedding("old", [1], "oa/emb-m");
+        const ok = JSON.parse((await s.run(["doctor", "--offline", "--json"])).out).checks.find((c: any) => c.id === "embedding");
+        assert.equal(ok.status, "ok");
     });
 });
 
@@ -419,4 +481,74 @@ test("setup wizard (scripted): server, key, provider, models, roles, features", 
         assert.equal(cfg.roles.fast, "lm/chat-a");
         assert.equal(cfg.defaultProvider, "lm");
     });
+});
+
+test("every setting the server reads is in the catalog, so `jarvis config` and doctor know it", () => {
+    const { readdirSync, statSync } = require("node:fs") as typeof import("node:fs");
+    const files: string[] = [];
+    const walk = (dir: string) => {
+        for (const name of readdirSync(dir)) {
+            const path = join(dir, name);
+            if (name === "tests" || name === "logs") continue;
+            if (statSync(path).isDirectory()) walk(path); else if (name.endsWith(".ts")) files.push(path);
+        }
+    };
+    walk(join(__dirname, ".."));
+    const found = new Set<string>();
+    for (const f of files) {
+        for (const m of readFileSync(f, "utf-8").matchAll(/["'`]((?:JARVIS|TTS|PM|AI|GOOGLE|SMTP|OLLAMA|REDIS)_[A-Z0-9_]+)["'`]/g)) found.add(m[1]);
+        for (const m of readFileSync(f, "utf-8").matchAll(/env\.((?:JARVIS|TTS|PM|AI|GOOGLE|SMTP|OLLAMA|REDIS)_[A-Z0-9_]+)/g)) found.add(m[1]);
+    }
+    const internal = new Set(["AI_ERROR", "TTS_UNAVAILABLE"]);
+    const missing = [...found].filter(k => !specFor(k) && !internal.has(k) && !k.endsWith("_"));
+    assert.deepEqual(missing, [], `add these to src/cli/envCatalog.ts: ${missing.join(", ")}`);
+});
+
+test("status reports a reachable server, an unreachable one and the supervisor state", async () => {
+    await sandbox(async s => {
+        let asked = "";
+        const up: FetchLike = async url => { asked = url; return { ok: true, status: 200, statusText: "OK", body: null, json: async () => ({ status: "ok", uptime: 42.4, connections: 2 }), text: async () => "" }; };
+        const ok = await s.run(["status", "--json"], { base: { fetchImpl: up } });
+        assert.equal(ok.code, 0);
+        assert.equal(asked, "http://127.0.0.1:3000/health");
+        assert.deepEqual({ running: JSON.parse(ok.out).running, up: JSON.parse(ok.out).uptimeSeconds, c: JSON.parse(ok.out).connections }, { running: true, up: 42, c: 2 });
+
+        writeFileSync(s.env, "PORT=4100\nHOST=192.168.1.5\n");
+        await s.run(["status"], { base: { fetchImpl: up } });
+        assert.equal(asked, "http://192.168.1.5:4100/health");
+
+        const down = await s.run(["status"], { base: { fetchImpl: failingFetch } });
+        assert.equal(down.code, 1);
+        assert.match(down.out, /not reachable/);
+        assert.match(down.out, /Process manager: not running/);
+
+        mkdirSync(join(s.dir, "data", "run"), { recursive: true });
+        writeFileSync(join(s.dir, "data", "run", "pm.status.json"), JSON.stringify({ pid: process.pid, state: "running", restartCount: 3 }));
+        const sup = JSON.parse((await s.run(["status", "--json"], { base: { fetchImpl: failingFetch } })).out).supervisor;
+        assert.deepEqual(sup, { pid: process.pid, state: "running", alive: true, restartCount: 3 });
+        assert.match((await s.run(["--help"])).out, /status /);
+    });
+});
+
+test("the prompt library is only imported lazily, and only types are imported at the top", () => {
+    const sources = ["ui.ts", "index.ts", join("commands", "menu.ts"), join("commands", "setup.ts")].map(f => readFileSync(join(__dirname, "..", "..", "cli", f), "utf-8"));
+    for (const src of sources) assert.doesNotMatch(src, /^import (?!type)[^\n]*from "@clack\/prompts"/m);
+    assert.match(sources[0], /await import\("@clack\/prompts"\)/);
+});
+
+test("non-interactive commands never load the prompt library", () => {
+    const { spawnSync } = require("node:child_process") as typeof import("node:child_process");
+    const dir = mkdtempSync(join(tmpdir(), "jarvis-noclack-"));
+    const blocker = join(dir, "block.cjs");
+    writeFileSync(blocker, `const M = require("node:module"); const load = M._load; M._load = function (request, ...rest) { if (request.startsWith("@clack/")) throw new Error("clack was loaded"); return load.call(this, request, ...rest); };`);
+    const entry = join(__dirname, "..", "..", "cli", "index.ts");
+    const tsx = require.resolve("tsx/cli");
+    const env = { ...process.env, JARVIS_DATA_DIR: join(dir, "data"), JARVIS_ENV_PATH: join(dir, ".env"), JARVIS_CONFIG_PATH: join(dir, "cfg.json") };
+    const run = (...args: string[]) => spawnSync(process.execPath, ["--require", blocker, tsx, entry, ...args], { env, encoding: "utf-8", timeout: 60000 });
+    const help = run("--help");
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /Usage: jarvis/);
+    const listed = run("config", "list", "--json");
+    assert.equal(listed.status, 0, listed.stderr);
+    assert.ok(Array.isArray(JSON.parse(listed.stdout).settings ?? JSON.parse(listed.stdout)) || typeof JSON.parse(listed.stdout) === "object");
 });

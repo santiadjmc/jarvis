@@ -40,8 +40,8 @@ class ModelManager {
         const { roles, models } = reg.config;
         const previous = this.models;
         this.models = new Map(this.discovered);
-        this.activeModel = reg.canonicalId(roles.fast);
-        this.deepModel = reg.canonicalId(roles.deep);
+        this.activeModel = roles.fast ? reg.canonicalId(roles.fast) : "";
+        this.deepModel = roles.deep ? reg.canonicalId(roles.deep) : this.activeModel;
         this.subagentModel = roles.subagent ? reg.canonicalId(roles.subagent) : undefined;
         for (const m of models) {
             const id = reg.canonicalId(m.ref);

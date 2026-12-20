@@ -256,6 +256,10 @@ export class ConversationRepository {
         return this.db.prepare("DELETE FROM conversations WHERE id = ?").run(id).changes > 0;
     }
 
+    pruneOlderThan(before: number): number {
+        return Number(this.db.prepare("DELETE FROM conversations WHERE updated_at < ?").run(before).changes);
+    }
+
     deleteAll(): number {
         return Number(this.db.prepare("DELETE FROM conversations").run().changes);
     }

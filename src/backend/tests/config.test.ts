@@ -81,13 +81,24 @@ test("back-compat: pure defaults and legacy OLLAMA_* vars", () => {
     assert.equal(c.providers[0].baseUrl, "http://127.0.0.1:11434/v1");
     assert.equal(c.providers[0].flavor, "auto");
     assert.equal(c.providers[0].authMode, "none");
-    assert.equal(c.roles.fast, "default/llama3.2");
-    assert.equal(c.roles.deep, "default/llama3.2");
-    assert.equal(c.roles.embedding, "default/nomic-embed-text");
+    assert.deepEqual(c.roles, {});
+    assert.deepEqual(c.models, []);
     const l = synthesizeConfigFromEnv({ OLLAMA_BASE_URL: "http://h:1234", OLLAMA_DEFAULT_MODEL: "a", OLLAMA_DEEP_MODEL: "b" });
     assert.equal(l.providers[0].baseUrl, "http://h:1234/v1");
     assert.equal(l.providers[0].nativeBaseUrl, "http://h:1234");
     assert.deepEqual([l.roles.fast, l.roles.deep], ["default/a", "default/b"]);
+});
+
+test("env fallback only uses the model values that are actually set", () => {
+    const onlyFast = synthesizeConfigFromEnv({ AI_MODEL: "m1" });
+    assert.deepEqual(onlyFast.roles, { fast: "default/m1", deep: "default/m1" });
+    assert.deepEqual(onlyFast.models.map(m => m.ref), ["default/m1"]);
+    const withEmbedding = synthesizeConfigFromEnv({ AI_MODEL: "m1", AI_DEEP_MODEL: "m2", OLLAMA_EMBEDDING_MODEL: "e1" });
+    assert.deepEqual(withEmbedding.roles, { fast: "default/m1", deep: "default/m2", embedding: "default/e1" });
+    assert.equal(withEmbedding.models.length, 3);
+    const none = synthesizeConfigFromEnv({});
+    assert.equal(none.roles.embedding, undefined);
+    assert.throws(() => new ProviderRegistry(none, {}).resolve(), /No model is configured/);
 });
 
 test("load: invalid JSON and invalid schema give readable errors; save is atomic and validated", () => {

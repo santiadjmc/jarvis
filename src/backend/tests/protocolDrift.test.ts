@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { ERROR_CODES } from "../../shared/protocol";
+
+function sources(dir: string): string[] {
+    const out: string[] = [];
+    for (const name of readdirSync(dir)) {
+        const path = join(dir, name);
+        if (name === "tests" || name === "logs" || name === "node_modules") continue;
+        if (statSync(path).isDirectory()) out.push(...sources(path));
+        else if (name.endsWith(".ts")) out.push(readFileSync(path, "utf8"));
+    }
+    return out;
+}
+
+const backend = sources(join(__dirname, ".."));
+const text = backend.join("\n");
+
+test("every error code the server sends over the socket is part of the shared ERROR_CODES list", () => {
+    const known = new Set<string>(ERROR_CODES);
+    const sent = new Set<string>();
+    for (const m of text.matchAll(/sendError\(\s*[^,()]+(?:\([^)]*\))?,\s*"([A-Z][A-Z_]+)"/g)) sent.add(m[1]);
+    for (const m of text.matchAll(/type:\s*"error",\s*id:[^,]+,\s*code:\s*"([A-Z][A-Z_]+)"/g)) sent.add(m[1]);
+    assert.ok(sent.size >= 15, `only found ${sent.size} codes`);
+    assert.deepEqual([...sent].filter(c => !known.has(c)), []);
+});
+
+test("no code in ERROR_CODES is stale: each one still appears in the server source", () => {
+    const missing = ERROR_CODES.filter(code => !text.includes(`"${code}"`));
+    assert.deepEqual(missing, []);
+});
+
+test("every WebSocket close code the server uses is declared in the shared constants", () => {
+    const server = readFileSync(join(__dirname, "..", "server", "ws", "WebSocketServer.ts"), "utf8");
+    for (const m of server.matchAll(/ws\.close\((\d{4})/g)) {
+        assert.ok(Object.values({ a: 4001, b: 4002, c: 4003, d: 4008 }).includes(Number(m[1])), `close code ${m[1]} is not in CLOSE_CODES`);
+    }
+    const constants = readFileSync(join(__dirname, "..", "..", "shared", "protocol", "constants.ts"), "utf8");
+    for (const code of [4001, 4002, 4003, 4008]) assert.match(constants, new RegExp(`: ${code},`));
+});

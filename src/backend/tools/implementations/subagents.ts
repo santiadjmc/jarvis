@@ -6,6 +6,7 @@ import type { ToolContext, ToolResult, ToolSpec } from "../types";
 /** Largest report handed back to the calling model in one tool result (the full text stays in the database). */
 const MAX_REPORT_CHARS = 20_000;
 const MAX_WAIT_SECONDS = 300;
+const SYNC_WAIT_SECONDS = MAX_WAIT_SECONDS;
 
 function report(run: RunInfo, full = true) {
     const text = run.result ?? "";
@@ -49,12 +50,11 @@ const delegateTask: ToolSpec = {
     name: "delegate_task",
     get description(): string {
         const presets = listAgents().map(a => `${a.id} (${a.name}: ${a.description})`).join("; ");
-        return `Hand a self-contained task to an independent subagent that runs its own tool-calling loop with no memory of this conversation (put all needed context in the instructions). Two modes: "background" (default) returns a run id immediately, you keep talking to the user, and the finished report is delivered to the user on every connected device; "sync" waits for the subagent and returns its report to you so you can use it in your answer. Prefer background for slow, multi-step, or tangential work; use sync when you need the result to continue, and run several background tasks in parallel for independent sub-tasks (up to the server's concurrency limit; extra ones queue). Check on a background run with get_subagent_result/get_subagent_status, stop it with cancel_subagent. Subagents can only use tools that need no user approval. Optional agent presets (each sets model, tools, limits): ${presets || "none configured"}.`;
+        return `Hand a self-contained task to an independent subagent that runs its own tool-calling loop with no memory of this conversation (put all needed context in the instructions). Two modes: "background" (default) returns a run id immediately, you keep talking to the user, and the finished report is delivered to the user on every connected device; "sync" waits for the subagent and returns its report to you so you can use it in your answer. Prefer background for slow, multi-step, or tangential work; use sync when you need the result to continue (it waits at most 5 minutes, then hands back the run id to keep waiting with get_subagent_result), and run several background tasks in parallel for independent sub-tasks (up to the server's concurrency limit; extra ones queue). Check on a background run with get_subagent_result/get_subagent_status, stop it with cancel_subagent. Subagents can only use tools that need no user approval. Optional agent presets (each sets model, tools, limits): ${presets || "none configured"}.`;
     },
-    category: "schedule",
+    category: "agent",
     requiresApproval: false,
-    // Sync mode blocks until the run ends; the run itself has its own (shorter by default) timeout.
-    timeoutMs: 3_660_000,
+    timeoutMs: (SYNC_WAIT_SECONDS + 10) * 1000,
     parameters: {
         type: "object",
         properties: {
@@ -130,8 +130,17 @@ const delegateTask: ToolSpec = {
             };
         }
 
-        const done = await subagentManager.wait(run.id, { releaseSlotOf: ctx.subagentRunId });
+        const done = await subagentManager.wait(run.id, { releaseSlotOf: ctx.subagentRunId, timeoutMs: SYNC_WAIT_SECONDS * 1000 });
         if (!done) return { success: false, data: null, error: "Subagent run disappeared" };
+        if (!isTerminal(done.status)) {
+            return {
+                success: true,
+                data: {
+                    runId: run.id, taskId: run.id, status: done.status, mode, stillRunning: true,
+                    note: `The subagent is still running after ${SYNC_WAIT_SECONDS} seconds. Tell the user, or call get_subagent_result with this runId to keep waiting.`,
+                },
+            };
+        }
         const data = report(done);
         return done.status === "succeeded"
             ? { success: true, data }
@@ -142,7 +151,7 @@ const delegateTask: ToolSpec = {
 const listAgentsTool: ToolSpec = {
     name: "list_agents",
     description: "List the specialized subagent presets available for delegate_task (id, what each is good at, its model, tool restrictions, limits).",
-    category: "schedule",
+    category: "agent",
     requiresApproval: false,
     timeoutMs: 5000,
     parameters: { type: "object", properties: {} },
@@ -154,7 +163,7 @@ const listAgentsTool: ToolSpec = {
 const getSubagentResult: ToolSpec = {
     name: "get_subagent_result",
     description: "Get the status and, once finished, the final report of a subagent run started with delegate_task (use the runId it returned). Set wait_seconds to block until it finishes (up to 300s) instead of polling.",
-    category: "schedule",
+    category: "agent",
     requiresApproval: false,
     timeoutMs: (MAX_WAIT_SECONDS + 10) * 1000,
     parameters: {
@@ -181,7 +190,7 @@ const getSubagentResult: ToolSpec = {
 const getSubagentStatus: ToolSpec = {
     name: "get_subagent_status",
     description: "Status of one subagent run (run_id) or, without run_id, a list of recent runs (optionally filtered by status). Does not include the full report; use get_subagent_result for that.",
-    category: "schedule",
+    category: "agent",
     requiresApproval: false,
     timeoutMs: 5000,
     parameters: {
@@ -208,7 +217,7 @@ const getSubagentStatus: ToolSpec = {
 const cancelSubagent: ToolSpec = {
     name: "cancel_subagent",
     description: "Cancel a queued or running subagent run (and any subagents it started). Use when the task is no longer needed or is taking too long.",
-    category: "schedule",
+    category: "agent",
     requiresApproval: false,
     timeoutMs: 5000,
     parameters: {

@@ -50,6 +50,7 @@ export interface HybridSearchOptions {
     minScore?: number;
     trustedOnly?: boolean;
     now?: number;
+    embeddingModel?: string;
 }
 
 function toRecord(r: Row): MemoryRecord {
@@ -193,10 +194,10 @@ export class MemoryRepository {
     }
 
     /** Nearest neighbour among same-dimension embeddings (used for dedupe). */
-    nearest(vec: ArrayLike<number>, untrusted: boolean): { memory: MemoryRecord; similarity: number } | null {
+    nearest(vec: ArrayLike<number>, untrusted: boolean, model: string): { memory: MemoryRecord; similarity: number } | null {
         let best: { id: string; similarity: number } | null = null;
-        const rows = this.db.prepare(`SELECT e.memory_id AS id, e.vector AS vector FROM memory_embeddings e JOIN memories m ON m.id = e.memory_id WHERE e.dim = ? AND m.untrusted = ?`)
-            .all(vec.length, untrusted ? 1 : 0) as Row[];
+        const rows = this.db.prepare(`SELECT e.memory_id AS id, e.vector AS vector FROM memory_embeddings e JOIN memories m ON m.id = e.memory_id WHERE e.model = ? AND e.dim = ? AND m.untrusted = ?`)
+            .all(model, vec.length, untrusted ? 1 : 0) as Row[];
         for (const r of rows) {
             const s = cosine(vec, fromBlob(r.vector));
             if (!best || s > best.similarity) best = { id: r.id, similarity: s };
@@ -229,10 +230,11 @@ export class MemoryRepository {
         const ftsRank = new Map(ftsIds.map((id, i) => [id, i]));
 
         const sims = new Map<string, number>();
-        if (queryVec && queryVec.length > 0) {
+        const semantic = !!queryVec && queryVec.length > 0 && !!opts.embeddingModel;
+        if (semantic) {
             const rows = this.db.prepare(`SELECT e.memory_id AS id, e.vector AS vector FROM memory_embeddings e JOIN memories m ON m.id = e.memory_id
-                WHERE e.dim = ? ${opts.trustedOnly ? "AND m.untrusted = 0" : ""}`).all(queryVec.length) as Row[];
-            for (const r of rows) sims.set(r.id, cosine(queryVec, fromBlob(r.vector)));
+                WHERE e.model = ? AND e.dim = ? ${opts.trustedOnly ? "AND m.untrusted = 0" : ""}`).all(opts.embeddingModel!, queryVec!.length) as Row[];
+            for (const r of rows) sims.set(r.id, cosine(queryVec!, fromBlob(r.vector)));
         }
 
         const ids = new Set<string>([...ftsRank.keys(), ...sims.keys()]);
@@ -255,7 +257,7 @@ export class MemoryRepository {
             hits.push({ memory, similarity, coverage, score: Math.min(1, relevance(cand)), rank: rankScore(cand, now) });
         }
 
-        if (hits.length === 0 && !queryVec) {
+        if (hits.length === 0 && !semantic) {
             // FTS found nothing and there are no embeddings: last-resort substring scan.
             const q = query.trim().toLowerCase();
             if (q) {
@@ -266,6 +268,25 @@ export class MemoryRepository {
 
         hits.sort((a, b) => b.rank - a.rank || b.memory.createdAt - a.memory.createdAt);
         return hits.slice(0, limit).map(({ rank: _rank, ...h }) => h);
+    }
+
+    adoptLegacyEmbeddings(legacyName: string, model: string): number {
+        if (!legacyName || !model || legacyName === model) return 0;
+        return Number(this.db.prepare("UPDATE memory_embeddings SET model = ? WHERE model = ?").run(model, legacyName).changes);
+    }
+
+    countNeedingEmbedding(model: string): number {
+        const r = this.db.prepare(`SELECT COUNT(*) AS n FROM memories m LEFT JOIN memory_embeddings e ON e.memory_id = m.id AND e.model = ? WHERE e.memory_id IS NULL`).get(model) as Row;
+        return r.n;
+    }
+
+    listNeedingEmbedding(model: string, limit: number, afterSeq = 0): Array<{ id: string; content: string; seq: number }> {
+        return this.db.prepare(`SELECT m.id AS id, m.content AS content, m.seq AS seq FROM memories m LEFT JOIN memory_embeddings e ON e.memory_id = m.id AND e.model = ?
+            WHERE e.memory_id IS NULL AND m.seq > ? ORDER BY m.seq ASC LIMIT ?`).all(model, afterSeq, limit) as Array<{ id: string; content: string; seq: number }>;
+    }
+
+    embeddingModels(): Array<{ model: string; count: number }> {
+        return (this.db.prepare("SELECT model, COUNT(*) AS count FROM memory_embeddings GROUP BY model ORDER BY count DESC").all() as Row[]).map(r => ({ model: r.model, count: r.count }));
     }
 
     stats(): { total: number; trusted: number; untrusted: number; pinned: number; embedded: number } {

@@ -1,3 +1,4 @@
+import { memoryReembedder, warnIfNoEmbeddingRole } from "../../agent/Memory/reembed";
 import { v4 as uuid } from "uuid";
 import aiOrchestrator from "../../ai";
 import conversationManager from "../../ai/ConversationManager";
@@ -25,6 +26,17 @@ export function registerMessageHandlers(): void {
 
     messageRouter.register("speak", (client, message) => {
         if (message.type !== "speak") return;
+        if (!authService.hasPermission(client.apiKeyId, "voice:receive")) {
+            Log.warn("Speak rejected: missing voice:receive permission", { clientId: client.id, role: client.role });
+            connectionManager.send(client.id, JSON.stringify({
+                type: "error",
+                id: crypto.randomUUID(),
+                code: "PERMISSION_DENIED",
+                message: "This API key is not allowed to request speech.",
+                requestId: message.id,
+            }));
+            return;
+        }
         void (async () => {
             try {
                 const synth = await ttsService.synthesize(message.text);
@@ -50,6 +62,13 @@ export function registerMessageHandlers(): void {
                 }));
             } catch (err: any) {
                 Log.warn("Speak synthesis failed", { error: err.message });
+                connectionManager.send(client.id, JSON.stringify({
+                    type: "error",
+                    id: crypto.randomUUID(),
+                    code: "VOICE_ERROR",
+                    message: "Speech synthesis failed.",
+                    requestId: message.id,
+                }));
             }
         })();
     });
@@ -101,7 +120,15 @@ export function registerMessageHandlers(): void {
 
     const modelsApi = new ModelsApi({
         getRegistry: () => llmClient.getRegistry(),
-        reload: () => { llmClient.reload(); modelManager.loadFromConfig(); },
+        reload: () => {
+            const before = llmClient.getEmbeddingId();
+            llmClient.reload();
+            modelManager.loadFromConfig();
+            if (llmClient.getEmbeddingId() !== before) {
+                if (!llmClient.getEmbeddingId()) warnIfNoEmbeddingRole();
+                else void memoryReembedder.trigger("embedding-role-changed");
+            }
+        },
         hasPermission: (id, p) => authService.hasPermission(id, p),
         setSessionModel: (apiKeyId, sessionId, model) => conversationManager.setModelOverride(apiKeyId, sessionId, model),
         onDiscovered: (providerId, models) => modelManager.registerDiscovered(providerId, models),

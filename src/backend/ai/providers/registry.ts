@@ -25,7 +25,7 @@ export class ProviderRegistry {
     ) {}
 
     get defaultProviderId(): string {
-        return this.config.defaultProvider ?? this.config.roles.fast.split("/")[0];
+        return this.config.defaultProvider ?? this.config.roles.fast?.split("/")[0] ?? this.config.providers.find(p => p.enabled)?.id ?? this.config.providers[0]?.id ?? "default";
     }
 
     providerIds(): string[] {
@@ -57,6 +57,7 @@ export class ProviderRegistry {
 
     resolve(ref?: string): ResolvedModel {
         const target = ref || this.config.roles.fast;
+        if (!target) throw new Error("No model is configured. Set AI_MODEL or run `jarvis models roles --fast <provider/model>`.");
         const { providerId, model } = this.split(target);
         return { adapter: this.getAdapter(providerId), provider: this.getProvider(providerId), model, ref: `${providerId}/${model}` };
     }

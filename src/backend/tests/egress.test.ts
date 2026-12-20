@@ -8,6 +8,7 @@ import conversationManager from "../ai/ConversationManager";
 import connectionManager from "../server/ws/ConnectionManager";
 import toolRegistry from "../tools/registry";
 import authService from "../auth/AuthService";
+import { testKey } from "./authHelpers";
 import approvalBroker from "../tools/ApprovalBroker";
 
 const FILE_TEXT = "db_host=10.0.0.5\nThe quarterly numbers for project Bluebird are 4.2M revenue and 1.1M loss.";
@@ -197,7 +198,7 @@ test("decodedVariants recovers URI, base64 and hex payloads", () => {
 
 test("end-to-end: read_file → gmail → fetch_url exfil is blocked and results are redacted (sec H1)", async () => {
     const orch = aiOrchestrator as any;
-    const key = authService.generateKey("egress-test", "admin");
+    const key = testKey("egress-test", "admin");
     const client = { id: crypto.randomUUID(), apiKeyId: key.id, metadata: {} } as any;
     const conv = conversationManager.create(client.id, `egress-${crypto.randomUUID()}`, "sys", "m");
     const originalExecute = toolRegistry.execute.bind(toolRegistry);
@@ -234,7 +235,7 @@ test("end-to-end: read_file → gmail → fetch_url exfil is blocked and results
 
 test("end-to-end: a call the user approves isn't overridden by the egress check, unless it carries secrets", async () => {
     const orch = aiOrchestrator as any;
-    const key = authService.generateKey("egress-approve-test", "admin");
+    const key = testKey("egress-approve-test", "admin");
     const client = { id: crypto.randomUUID(), apiKeyId: key.id, metadata: {} } as any;
     const conv = conversationManager.create(client.id, `egress-${crypto.randomUUID()}`, "sys", "m");
     const originalExecute = toolRegistry.execute.bind(toolRegistry);

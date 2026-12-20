@@ -51,6 +51,8 @@ async function getBrowser(): Promise<Browser> {
             pages.clear();
         });
         return browser;
+    }, (err) => {
+        throw explainLaunchError(err);
     });
     browserPromise = launching;
     launching.catch(() => {
@@ -74,21 +76,39 @@ export async function closeBrowser(): Promise<void> {
     } catch {}
 }
 
-/**
- * Chromium's sandbox stays on unless we run as root (Chrome refuses to start
- * as root with it enabled) or JARVIS_BROWSER_NO_SANDBOX=1 is set for hosts
- * without user namespaces. Running Jarvis as a non-root user is recommended.
- */
-function launchArgs(): string[] {
+export interface SandboxPlan {
+    args: string[];
+    sandboxed: boolean;
+    warning: string | null;
+}
+
+export function sandboxPlan(env: NodeJS.ProcessEnv = process.env, isRoot: boolean = typeof process.getuid === "function" && process.getuid() === 0): SandboxPlan {
     const args = ["--disable-dev-shm-usage"];
-    const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
-    if (isRoot || process.env.JARVIS_BROWSER_NO_SANDBOX === "1") {
-        Log.warn("Launching headless browser without the Chromium sandbox", {
-            reason: isRoot ? "running as root" : "JARVIS_BROWSER_NO_SANDBOX=1",
-        });
+    if (env.JARVIS_BROWSER_NO_SANDBOX === "1") {
         args.push("--no-sandbox", "--disable-setuid-sandbox");
+        return { args, sandboxed: false, warning: "The Chromium sandbox is disabled by JARVIS_BROWSER_NO_SANDBOX=1; pages the browser tools open run without isolation." };
     }
-    return args;
+    return {
+        args,
+        sandboxed: true,
+        warning: isRoot ? "Jarvis runs as root and Chromium refuses to use its sandbox as root: browser tools will fail. Run Jarvis as a non-root user, or set JARVIS_BROWSER_NO_SANDBOX=1 to accept running Chromium without a sandbox." : null,
+    };
+}
+
+export function warnAboutBrowserSandbox(): boolean {
+    const plan = sandboxPlan();
+    if (plan.warning) Log.warn(plan.warning);
+    return plan.warning !== null;
+}
+
+function launchArgs(): string[] {
+    return sandboxPlan().args;
+}
+
+export function explainLaunchError(err: unknown, plan: SandboxPlan = sandboxPlan()): Error {
+    const message = err instanceof Error ? err.message : String(err);
+    if (plan.sandboxed && plan.warning && /sandbox|root/i.test(message)) return new Error(`${message}\n${plan.warning}`);
+    return err instanceof Error ? err : new Error(message);
 }
 
 /** Returns an error message when a browser request must be blocked, else null. */

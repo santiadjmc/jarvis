@@ -1,7 +1,8 @@
-import { execFile, spawn } from "child_process";
+import { execFile } from "child_process";
 import { promisify } from "util";
 import { homedir } from "os";
 import type { ToolContext, ToolResult, ToolSpec } from "../types";
+import { isPathLike, launchDetached, notSupported, openerFor, shellFor } from "../../utils/platform";
 
 const execFileAsync = promisify(execFile);
 const MAX_OUTPUT_CHARS = 12000;
@@ -9,7 +10,7 @@ const MAX_COMMAND_TIMEOUT = 30000;
 
 const runCommand: ToolSpec = {
     name: "run_command",
-    description: "Run a shell command (bash -lc) on this machine. Returns exit code, stdout and stderr. Requires user approval.",
+    description: `Run a shell command (${shellFor("", process.platform).label}) on this machine. Returns exit code, stdout and stderr. Requires user approval.`,
     category: "code",
     requiresApproval: true,
     timeoutMs: MAX_COMMAND_TIMEOUT + 5000,
@@ -29,8 +30,11 @@ const runCommand: ToolSpec = {
         const timeoutMs = Math.min(MAX_COMMAND_TIMEOUT, Math.round(Number(params.timeoutMs ?? 15000)));
 
         try {
-            const { stdout, stderr } = await execFileAsync("/bin/bash", ["-lc", command], {
+            const shell = shellFor(command);
+            const { stdout, stderr } = await execFileAsync(shell.file, shell.args, {
                 cwd,
+                windowsHide: true,
+                windowsVerbatimArguments: shell.windowsVerbatimArguments,
                 timeout: timeoutMs,
                 maxBuffer: 2 * 1024 * 1024,
             });
@@ -64,7 +68,7 @@ const runCommand: ToolSpec = {
 
 const launchApp: ToolSpec = {
     name: "launch_app",
-    description: "Launch an application or open a file/URL using xdg-open. Requires user approval.",
+    description: "Launch an application or open a file/URL with the system opener (xdg-open on Linux, open on macOS, explorer on Windows). Requires user approval.",
     category: "system",
     requiresApproval: true,
     timeoutMs: 15000,
@@ -83,22 +87,18 @@ const launchApp: ToolSpec = {
 
         try {
             if (/^https?:\/\//i.test(target) || isPathLike(target)) {
-                const child = spawn("xdg-open", [target, ...args], { detached: true, stdio: "ignore" });
-                child.unref();
-                return { success: true, data: { opened: target, via: "xdg-open", pid: child.pid } };
+                const opener = openerFor(target, args);
+                if (!opener) return notSupported("launch_app");
+                const pid = await launchDetached(opener.file, opener.args);
+                return { success: true, data: { opened: target, via: opener.via, pid } };
             }
-            const child = spawn(target, args, { detached: true, stdio: "ignore" });
-            child.unref();
-            return { success: true, data: { opened: target, via: "exec", pid: child.pid } };
+            const pid = await launchDetached(target, args);
+            return { success: true, data: { opened: target, via: "exec", pid } };
         } catch (err: any) {
-            return { success: false, data: null, error: err.message };
+            return { success: false, data: null, error: err.code === "ENOENT" ? `Could not start "${target}": command not found` : err.message };
         }
     },
 };
-
-function isPathLike(value: string): boolean {
-    return value.includes("/") && !/\s/.test(value);
-}
 
 function truncate(text: string): string {
     if (text.length <= MAX_OUTPUT_CHARS) return text;

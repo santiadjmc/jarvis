@@ -50,13 +50,21 @@ function dedupeSimilarity(): number {
     return Number.isFinite(n) && n > 0 && n <= 1 ? n : 0.93;
 }
 
-function embeddingModelId(): string {
-    try { return llmClient.getEmbeddingModel(); } catch { return "unknown"; }
-}
+let warnedNoEmbedding = false;
 
-async function embed(text: string): Promise<number[] | null> {
+async function embed(text: string): Promise<{ vector: number[]; model: string } | null> {
+    const model = llmClient.getEmbeddingId();
+    if (!model) {
+        if (!warnedNoEmbedding) {
+            warnedNoEmbedding = true;
+            Log.warn("No embedding role is set; memories are stored and recalled by keyword only");
+        }
+        return null;
+    }
     try {
-        return await llmClient.embedSingle(text);
+        const vector = await llmClient.embedSingle(text);
+        if (llmClient.getEmbeddingId() !== model) return null;
+        return { vector, model };
     } catch (err: any) {
         Log.warn("Memory embedding failed", { error: err.message });
         return null;
@@ -74,8 +82,9 @@ function toResult(m: MemoryRecord, score: number): MemorySearchResult {
  * memories are never merged with each other, so provenance can't be laundered.
  */
 export async function addMemoryDetailed(content: string, type: "fact" | "note" = "fact", origin?: MemoryOrigin, opts: AddMemoryOptions = {}): Promise<AddMemoryResult> {
-    const embedding = await embed(content);
-    const model = embeddingModelId();
+    const embedded = await embed(content);
+    const embedding = embedded?.vector ?? null;
+    const model = embedded?.model ?? null;
     const untrusted = !!origin?.untrusted;
     const { memories } = repos();
 
@@ -84,8 +93,8 @@ export async function addMemoryDetailed(content: string, type: "fact" | "note" =
         memories.update(exact.id, { importance: Math.max(exact.importance, opts.importance ?? 0), pinned: exact.pinned || !!opts.pinned });
         return { id: exact.id, deduplicated: true, merged: false };
     }
-    if (embedding) {
-        const near = memories.nearest(embedding, untrusted);
+    if (embedding && model) {
+        const near = memories.nearest(embedding, untrusted, model);
         if (near && near.similarity >= dedupeSimilarity()) {
             memories.update(near.memory.id, {
                 content, embedding, embeddingModel: model,
@@ -119,8 +128,8 @@ export async function addMemory(content: string, type: "fact" | "note" = "fact",
 export async function searchMemory(query: string, k = 5, minScore = 0.35, opts: { trustedOnly?: boolean } = {}): Promise<MemorySearchResult[]> {
     const { memories } = repos();
     if (memories.count() === 0) return [];
-    const queryVec = await embed(query);
-    const hits = memories.searchHybrid(query, queryVec, { limit: k, minScore, trustedOnly: opts.trustedOnly });
+    const queryEmbedding = await embed(query);
+    const hits = memories.searchHybrid(query, queryEmbedding?.vector ?? null, { limit: k, minScore, trustedOnly: opts.trustedOnly, embeddingModel: queryEmbedding?.model });
     memories.markAccessed(hits.map(h => h.memory.id));
     return hits.map(h => toResult(h.memory, h.score));
 }

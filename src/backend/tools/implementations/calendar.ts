@@ -14,7 +14,7 @@ function serializeEvent(e: { id: string; title: string; description: string | nu
 
 const createEvent: ToolSpec = {
     name: "create_event",
-    description: "Add an event or appointment to Jarvis's calendar, for the user to review or ask about later (use schedule_task instead if Jarvis itself needs to proactively act or speak at that time).",
+    description: "Add an event or appointment to Jarvis's own local calendar, for the user to review or ask about later. This is not the user's Google Calendar (use google_calendar_create_event for that), and it does not remind anyone (use schedule_task if Jarvis itself needs to proactively act or speak at that time).",
     category: "schedule",
     requiresApproval: false,
     timeoutMs: 10000,
@@ -50,7 +50,7 @@ const createEvent: ToolSpec = {
 
 const listEventsTool: ToolSpec = {
     name: "list_events",
-    description: "List calendar events in a date range. Defaults to the next 7 days if no range is given.",
+    description: "List events in Jarvis's own local calendar in a date range (the user's Google Calendar is google_calendar_list_events). Defaults to the next 7 days if no range is given.",
     category: "schedule",
     requiresApproval: false,
     timeoutMs: 10000,
@@ -81,7 +81,7 @@ const listEventsTool: ToolSpec = {
 
 const deleteEvent: ToolSpec = {
     name: "delete_event",
-    description: "Remove a calendar event by id (see list_events for ids).",
+    description: "Remove an event from Jarvis's own local calendar by id (see list_events for ids). Does not touch Google Calendar.",
     category: "schedule",
     requiresApproval: false,
     timeoutMs: 10000,

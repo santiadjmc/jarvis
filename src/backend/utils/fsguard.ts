@@ -1,6 +1,7 @@
 import { open, realpath } from "fs/promises";
 import { homedir, tmpdir } from "os";
-import { basename, join, resolve, sep } from "path";
+import nodePath from "path";
+import { osOf } from "./platform";
 
 /**
  * Guards the approval-free file tools (read_file, list_dir, search_files,
@@ -13,7 +14,7 @@ import { basename, join, resolve, sep } from "path";
  * deny-list below still applies.
  */
 
-const DENIED_DIR_NAMES = new Set([".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store", ".gcloud"]);
+const DENIED_DIR_NAMES = new Set([".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store", ".gcloud", "keychains"]);
 const DENIED_FILE_NAMES = new Set([
     ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".pgpass", ".my.cnf",
     "credentials", "credentials.json", "google_tokens.json",
@@ -32,33 +33,74 @@ const DENIED_PREFIXES = [
     "/etc/krb5.keytab", "/etc/security/opasswd", "/etc/ppp/chap-secrets", "/etc/ppp/pap-secrets",
     "/etc/openvpn", "/etc/docker/key.json", "/etc/rancher", "/etc/kubernetes/pki", "/etc/cups/ssl",
 ];
-const DEFAULT_SYSTEM_ROOTS = ["/var/log", "/etc", "/opt", "/mnt"];
+const POSIX_SYSTEM_ROOTS = ["/var/log", "/etc", "/opt", "/mnt"];
+const MAC_SYSTEM_ROOTS = ["/var/log", "/private/var/log", "/etc", "/private/etc", "/opt", "/Volumes"];
+const MAC_DENIED_PREFIXES = ["/Library/Keychains", "/System/Library/Keychains"];
 
-function dataDir(): string {
-    return process.env.JARVIS_DATA_DIR || join(homedir(), ".local", "share", "jarvis");
+function pathApi(): typeof nodePath.posix {
+    return osOf() === "win32" ? nodePath.win32 : nodePath.posix;
 }
 
-function within(path: string, root: string): boolean {
-    if (root === sep) return true;
-    return path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
+function windowsDeniedPrefixes(): string[] {
+    const sysRoot = process.env.SystemRoot || process.env.windir || "C:\\Windows";
+    const programData = process.env.ProgramData || "C:\\ProgramData";
+    const home = homedir();
+    return [
+        nodePath.win32.join(sysRoot, "System32", "config"),
+        nodePath.win32.join(programData, "Microsoft", "Crypto"),
+        ...["Credentials", "Protect", "Vault", "SystemCertificates"].map(d => nodePath.win32.join(home, "AppData", "Roaming", "Microsoft", d)),
+        ...["Credentials", "Vault"].map(d => nodePath.win32.join(home, "AppData", "Local", "Microsoft", d)),
+    ];
+}
+
+export function systemDeniedPrefixes(): string[] {
+    switch (osOf()) {
+        case "win32": return windowsDeniedPrefixes();
+        case "darwin": {
+            const mirrored = DENIED_PREFIXES.filter(p => p.startsWith("/etc") || p.startsWith("/var")).map(p => `/private${p}`);
+            return [...DENIED_PREFIXES, ...mirrored, ...MAC_DENIED_PREFIXES, nodePath.posix.join(homedir(), "Library", "Keychains")];
+        }
+        default: return DENIED_PREFIXES;
+    }
+}
+
+function defaultSystemRoots(): string[] {
+    switch (osOf()) {
+        case "win32": return [];
+        case "darwin": return MAC_SYSTEM_ROOTS;
+        default: return POSIX_SYSTEM_ROOTS;
+    }
+}
+
+function dataDir(): string {
+    return process.env.JARVIS_DATA_DIR || pathApi().join(homedir(), ".local", "share", "jarvis");
+}
+
+function within(target: string, root: string): boolean {
+    const p = pathApi();
+    const fold = (v: string) => (osOf() === "win32" ? v.toLowerCase() : v);
+    const t = fold(target);
+    const r = fold(root);
+    if (r === p.sep || (osOf() === "win32" && /^[a-z]:\\?$/.test(r) && t.startsWith(r.slice(0, 2)))) return true;
+    return t === r || t.startsWith(r.endsWith(p.sep) ? r : r + p.sep);
 }
 
 export function allowedRoots(): string[] {
     const raw = (process.env.JARVIS_FS_ROOTS || "").split(",").map(s => s.trim()).filter(Boolean);
-    const roots = raw.length > 0 ? raw : [homedir(), process.cwd(), tmpdir(), ...DEFAULT_SYSTEM_ROOTS];
-    return roots.map(r => resolve(r));
+    const roots = raw.length > 0 ? raw : [homedir(), process.cwd(), tmpdir(), ...defaultSystemRoots()];
+    return roots.map(r => pathApi().resolve(r));
 }
 
 /** Returns a reason string when the (already resolved, real) path is denied. */
 export function deniedReason(path: string): string | null {
-    for (const prefix of [...DENIED_PREFIXES, resolve(dataDir())]) {
+    for (const prefix of [...systemDeniedPrefixes(), pathApi().resolve(dataDir())]) {
         if (within(path, prefix)) return `access to ${prefix} is not allowed`;
     }
-    const parts = path.split(sep);
+    const parts = path.split(pathApi().sep);
     for (const part of parts) {
-        if (DENIED_DIR_NAMES.has(part)) return `access to ${part} directories is not allowed`;
+        if (DENIED_DIR_NAMES.has(part.toLowerCase())) return `access to ${part} directories is not allowed`;
     }
-    const name = basename(path).toLowerCase();
+    const name = pathApi().basename(path).toLowerCase();
     if (DENIED_FILE_NAMES.has(name)) return `${name} may contain credentials`;
     if ((name === ".env" || name.startsWith(".env.")) && !ALLOWED_ENV_TEMPLATES.has(name)) return `${name} may contain secrets`;
     if (/^id_(rsa|dsa|ecdsa|ed25519)/.test(name)) return `${name} looks like a private key`;
@@ -75,7 +117,7 @@ export function deniedReason(path: string): string | null {
  * exist) and checks the result. Returns the real path, or throws with a reason.
  */
 export async function assertReadablePath(path: string): Promise<string> {
-    const lexical = resolve(path);
+    const lexical = pathApi().resolve(path);
     let real = lexical;
     try {
         real = await realpath(lexical);
@@ -95,7 +137,7 @@ async function keyContentReason(path: string): Promise<string | null> {
         handle = await open(path, "r");
         const buffer = Buffer.alloc(4096);
         const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-        return PEM_PRIVATE_KEY.test(buffer.subarray(0, bytesRead).toString("latin1")) ? `${basename(path)} contains a private key` : null;
+        return PEM_PRIVATE_KEY.test(buffer.subarray(0, bytesRead).toString("latin1")) ? `${pathApi().basename(path)} contains a private key` : null;
     } catch {
         return null; // not a readable file (directory, missing): the caller's fs call decides
     } finally {

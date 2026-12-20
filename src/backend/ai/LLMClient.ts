@@ -117,12 +117,19 @@ class LLMClient {
     }
 
     getDefaultModel(): string {
-        return this.registry.resolve(this.registry.config.roles.fast).model;
+        const fast = this.registry.config.roles.fast;
+        return fast ? this.registry.resolve(fast).model : "";
     }
 
     getEmbeddingModel(): string {
         const ref = this.registry.config.roles.embedding;
         return ref ? this.registry.resolve(ref).model : "";
+    }
+
+    getEmbeddingId(): string {
+        const ref = this.registry.config.roles.embedding;
+        if (!ref) return "";
+        try { return this.registry.resolve(ref).ref; } catch { return ""; }
     }
 
     getBaseUrl(): string {

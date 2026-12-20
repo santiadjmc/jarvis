@@ -9,6 +9,7 @@ import { configCommand } from "./commands/config";
 import { dataCommand } from "./commands/data";
 import { doctorCommand } from "./commands/doctor";
 import { agentsCommand } from "./commands/agents";
+import { statusCommand } from "./commands/status";
 import { setupCommand } from "./commands/setup";
 import { mainMenu } from "./commands/menu";
 
@@ -21,8 +22,9 @@ Commands:
   providers [list|add|edit|remove|test]
   models    [list|discover|add|alias|remove|roles]
   config    [list|get|set|unset|edit|path]   any .env setting, validated; secrets masked
-  data      [stats|memories|conversations|export|clear]
+  data      [stats|memories|conversations|reembed|export|clear]
   doctor                     validate config, env, database and providers
+  status                     is the server running? (health check and process manager state)
   agents    [list|show|create|edit|duplicate|delete|validate|runs|settings]   subagents ("subagents" is an alias)
 
 Global options:
@@ -41,7 +43,7 @@ Examples:
 `;
 
 const COMMANDS: Record<string, (ctx: Ctx) => Promise<number>> = {
-    setup: setupCommand, providers: providersCommand, models: modelsCommand, config: configCommand, data: dataCommand, doctor: doctorCommand, agents: agentsCommand, subagents: agentsCommand,
+    setup: setupCommand, providers: providersCommand, models: modelsCommand, config: configCommand, data: dataCommand, doctor: doctorCommand, status: statusCommand, agents: agentsCommand, subagents: agentsCommand,
 };
 
 export interface MainOptions { ui?: Prompter | null; base?: Partial<Ctx>; stdout?: (s: string) => void; stderr?: (s: string) => void }
@@ -60,7 +62,7 @@ export async function main(argv: string[], opts: MainOptions = {}): Promise<numb
         if (!opts.base?.env) require("dotenv").config({ path: envPath, quiet: true });
 
         const interactive = opts.ui !== undefined ? opts.ui !== null : !!(process.stdin.isTTY && process.stdout.isTTY) && !json;
-        const ui = opts.ui === undefined ? (interactive ? createClackPrompter() : undefined) : (opts.ui ?? undefined);
+        const ui = opts.ui === undefined ? (interactive ? await createClackPrompter() : undefined) : (opts.ui ?? undefined);
         const ctx = makeCtx(args, { ...opts.base, envPath, ui, stdout: out, stderr: err });
 
         if (!cmd) {

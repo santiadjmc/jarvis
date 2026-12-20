@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import type { OllamaTool } from "../types/ai";
-import type { ToolCategory } from "../types/agent";
+import { TOOL_CATEGORIES, type ToolCategory } from "../types/agent";
+import { status as googleStatus } from "../agent/Google/googleAuth";
 import Log from "../Log";
 import deviceRegistry from "../server/ws/DeviceRegistry";
 import systemTools from "./implementations/system";
@@ -26,6 +27,7 @@ import deviceTools from "./deviceTools";
 import type { ToolContext, ToolResult, ToolResultMessagePayload, ToolSpec } from "./types";
 
 const MAX_RESULT_CHARS = 8000;
+const GOOGLE_TOOL_PREFIX = /^(gmail_|google_calendar_|google_drive_|youtube_)/;
 
 class ToolRegistry {
     private specs = new Map<string, ToolSpec>();
@@ -60,10 +62,20 @@ class ToolRegistry {
         return raw.split(",").map(s => s.trim().toLowerCase()).includes(name.toLowerCase());
     }
 
+    private googleHidden(name: string): boolean {
+        if (!GOOGLE_TOOL_PREFIX.test(name)) return false;
+        try {
+            return !googleStatus().connected;
+        } catch {
+            return true;
+        }
+    }
+
     advertised(name: string): boolean {
         this.init();
         const spec = this.specs.get(name);
         if (!spec || !this.enabled(name)) return false;
+        if (this.googleHidden(name)) return false;
         if (spec.runtime !== "device") return true;
         return this.deviceToolAllowed(name) && deviceRegistry.hasCapability(spec.capability);
     }
@@ -93,7 +105,7 @@ class ToolRegistry {
 
     categories(): Record<ToolCategory, string[]> {
         this.init();
-        const out = { system: [], web: [], file: [], code: [], memory: [], utility: [], schedule: [], communication: [] } as Record<ToolCategory, string[]>;
+        const out = Object.fromEntries(TOOL_CATEGORIES.map(c => [c, [] as string[]])) as Record<ToolCategory, string[]>;
         for (const name of this.list()) {
             const spec = this.get(name);
             if (spec) out[spec.category].push(name);

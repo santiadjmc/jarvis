@@ -87,6 +87,7 @@ export const ErrorMessageSchema = z.object({
     code: z.string(),
     message: z.string(),
     requestId: z.string().optional(),
+    retryAfterMs: z.number().optional(),
 });
 
 export const PongMessageSchema = z.object({

@@ -3,6 +3,8 @@ import { dirname } from "node:path";
 import { loadConfig, dataDir } from "../../backend/config/jarvisConfig";
 import { testProvider, getConfig } from "../../backend/config/admin";
 import { readEnvFile } from "../../backend/config/envFile";
+import { ProviderRegistry } from "../../backend/ai/providers/registry";
+import { pendingEmbeddings, registryEmbedder } from "../../backend/agent/Memory/reembed";
 import { getStats } from "../../backend/db/dataApi";
 import { closeDb } from "../../backend/db/connection";
 import { ENV_SPECS, PLACEHOLDER_MASTER_KEY, specFor, validateEnvValue } from "../envCatalog";
@@ -108,6 +110,13 @@ export async function runDoctor(ctx: Ctx, opts: { offline?: boolean } = {}): Pro
         const missing = Object.entries(cfg.roles).filter(([, r]) => r && !refs.has(r)).map(([role, r]) => `${role} → ${r}`);
         add("roles", missing.length ? "warn" : "ok", missing.length ? `Roles pointing at unregistered models: ${missing.join(", ")}` : `Roles: fast=${cfg.roles.fast}, deep=${cfg.roles.deep}${cfg.roles.embedding ? `, embedding=${cfg.roles.embedding}` : ""}`, missing.length ? "Run `jarvis models discover` or `jarvis models add <ref>`." : undefined);
         if (!cfg.roles.embedding) add("embedding", "warn", "No embedding role: memory search falls back to keywords", "`jarvis models roles --embedding <ref>`");
+        else {
+            try {
+                const pending = pendingEmbeddings(registryEmbedder(new ProviderRegistry(cfg, ctx.env)));
+                add("embedding", pending ? "warn" : "ok", pending ? `${pending} memories have no vector for ${cfg.roles.embedding} and are recalled by keyword only` : `Embedding role ${cfg.roles.embedding}: all memories embedded`, pending ? "Run `jarvis data reembed`." : undefined);
+            } catch (e: any) { add("embedding", "warn", `Could not check embeddings: ${e.message}`); }
+            finally { closeDb(); }
+        }
     }
 
     // SearXNG (best effort, network)

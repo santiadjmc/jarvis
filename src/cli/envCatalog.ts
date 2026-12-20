@@ -46,6 +46,9 @@ export const ENV_SPECS: EnvSpec[] = [
     { key: "AI_MODEL", group: G.ai, type: "string", description: "Fast model", default: "llama3.2" },
     { key: "AI_DEEP_MODEL", group: G.ai, type: "string", description: "Deep/reasoning model", default: "llama3.2" },
     { key: "AI_TIMEOUT", group: G.ai, type: "int", min: 1000, description: "Request timeout in ms", default: "120000" },
+    { key: "OLLAMA_DEFAULT_MODEL", group: G.ai, type: "string", description: "Legacy alias of AI_MODEL", optional: true },
+    { key: "OLLAMA_DEEP_MODEL", group: G.ai, type: "string", description: "Legacy alias of AI_DEEP_MODEL", optional: true },
+    i("OLLAMA_TIMEOUT", G.ai, "Legacy alias of AI_TIMEOUT (ms)", undefined, 1, undefined, true),
     { key: "OLLAMA_BASE_URL", group: G.ai, type: "url", description: "Ollama native API root (embeddings)", default: "http://127.0.0.1:11434" },
     { key: "OLLAMA_EMBEDDING_MODEL", group: G.ai, type: "string", description: "Embedding model", default: "nomic-embed-text" },
     // Routing / agent
@@ -70,7 +73,8 @@ export const ENV_SPECS: EnvSpec[] = [
     // Tools & safety
     { key: "JARVIS_SEARXNG_URL", group: G.tools, type: "url", description: "SearXNG instance for web_search (JSON format enabled)", default: "http://127.0.0.1:8080" },
     b("JARVIS_FETCH_ALLOW_PRIVATE", G.tools, "Let network tools reach private/loopback addresses (SSRF risk)", "0"),
-    b("JARVIS_BROWSER_NO_SANDBOX", G.tools, "Disable Chromium sandbox (only where user namespaces are unavailable)", "0"),
+    b("JARVIS_BROWSER_NO_SANDBOX", G.tools, "Run Chromium without its sandbox. Needed when Jarvis runs as root or where user namespaces are unavailable; logs a warning at startup. Prefer running as a non-root user", "0"),
+    { key: "JARVIS_SHELL", group: G.tools, type: "enum", options: ["powershell", "cmd"], description: "Windows only: shell used by run_command (blank = PowerShell)", optional: true },
     { key: "JARVIS_FS_ROOTS", group: G.tools, type: "csv", description: "Roots the approval-free file tools may read (blank = defaults)", optional: true },
     i("JARVIS_STREAM_IDLE_TIMEOUT_MS", G.tools, "Abort a chat request after this many ms without progress", "180000", 1000),
     i("JARVIS_PROACTIVE_TIMEOUT_MS", G.tools, "Wall-clock limit for one scheduled task run in ms (model call and tool loop)", "120000", 1000),
@@ -78,6 +82,9 @@ export const ENV_SPECS: EnvSpec[] = [
     { key: "JARVIS_PROACTIVE_BACKOFF_MS", group: G.tools, type: "csv", description: "Delays in ms before each retry of a failing scheduled task", default: "60000,300000,900000" },
     i("JARVIS_PROACTIVE_RETENTION_DAYS", G.tools, "Days a scheduled-task result is kept for replay before it is dropped", "30", 1),
     i("JARVIS_PROACTIVE_CONCURRENCY", G.tools, "Scheduled tasks that may run at the same time", "2", 1),
+    i("JARVIS_WS_RATE_PER_SEC", G.server, "Sustained WebSocket frames per second allowed per connection (0 = no limit)", "20", 0),
+    i("JARVIS_WS_RATE_BURST", G.server, "WebSocket frames a connection may send in a burst", "60", 0),
+    i("JARVIS_WS_MAX_TURNS", G.server, "Chat turns (running or queued) allowed at once per connection (0 = no limit)", "4", 0),
     i("JARVIS_CHAT_QUEUE_MAX", G.tools, "Extra chat messages that may queue per conversation", "5", 0),
     b("JARVIS_PROVENANCE_GUARDS", G.tools, "Prompt-injection guardrails for conversations that read external content", "1"),
     i("JARVIS_TAINTED_TASK_MAX", G.tools, "Max 'external' scheduled tasks from tainted conversations", "3", 0),
@@ -92,6 +99,18 @@ export const ENV_SPECS: EnvSpec[] = [
     b("JARVIS_MEMORY_AUTOLOAD", G.ctx, "Auto-recall memories at the start of each run", "1"),
     i("JARVIS_MEMORY_TOP_K", G.ctx, "Memories recalled per run", "3", 0),
     { key: "JARVIS_MEMORY_MIN_SCORE", group: G.ctx, type: "float", min: 0, max: 1, description: "Minimum recall score", default: "0.4" },
+    i("JARVIS_MEMORY_MAX", G.ctx, "Maximum stored memories; the oldest, least important unpinned ones are evicted", "2000", 1),
+    { key: "JARVIS_MEMORY_DEDUPE_SIM", group: G.ctx, type: "float", min: 0.01, max: 1, description: "Embedding similarity at which a new memory is merged into an existing one", default: "0.93" },
+    b("JARVIS_HISTORY_PERSIST", G.ctx, "Save chat history to the database (0 stops saving)", "1"),
+    b("JARVIS_JSON_MIGRATION", G.ctx, "Import legacy JSON stores once on first start (0 skips it)", "1"),
+    i("JARVIS_REEMBED_BATCH", G.ctx, "Memories re-embedded per batch when the embedding model changes", "16", 1, 256),
+    i("JARVIS_REEMBED_DELAY_MS", G.ctx, "Pause between re-embed batches (ms)", "500", 0),
+    { key: "JARVIS_LOG_DIR", group: G.paths, type: "path", description: "Log directory (blank = <data dir>/logs)", optional: true },
+    i("JARVIS_LOG_RETENTION_DAYS", G.paths, "Days of rotated logs to keep", "14", 1),
+    i("JARVIS_LOG_MAX_SIZE_MB", G.paths, "Max size of one log file before it rotates (MB)", "20", 1),
+    b("JARVIS_LOG_CONSOLE", G.paths, "Print log lines to the console (the CLI turns this off)", "1"),
+    i("JARVIS_HISTORY_RETENTION_DAYS", G.ctx, "Delete chat conversations not touched for this many days (0 = keep forever)", "0", 0),
+    i("JARVIS_SUBAGENT_RETENTION_DAYS", G.subagents, "Delete finished subagent runs older than this many days (0 = keep forever)", "30", 0),
     // Redis
     { key: "REDIS_URL", group: G.redis, type: "url", description: "Redis URL (optional cache)", default: "redis://127.0.0.1:6379" },
     { key: "REDIS_HOST", group: G.redis, type: "string", description: "Redis host", default: "127.0.0.1" },
@@ -102,6 +121,8 @@ export const ENV_SPECS: EnvSpec[] = [
     { key: "TTS_VOICE", group: G.tts, type: "string", description: "Piper voice name", default: "en_US-ryan-high" },
     { key: "TTS_SPEED", group: G.tts, type: "float", min: 0.25, max: 4, description: "Speech speed", default: "1.0" },
     { key: "TTS_PIPER_BIN", group: G.tts, type: "path", description: "Path to the piper binary when not on PATH", optional: true },
+    i("TTS_CACHE_MAX_AGE_DAYS", G.tts, "Delete cached speech older than this many days (0 = no age limit)", "30", 0),
+    i("TTS_CACHE_MAX_MB", G.tts, "Maximum size of the speech cache in MB; oldest files go first (0 = no limit)", "200", 0),
     { key: "TTS_MODEL_DIR", group: G.tts, type: "path", description: "Directory containing <voice>.onnx models", optional: true },
     // Google
     i("GOOGLE_REFRESH_TOKEN_DAYS", G.google, "Refresh-token lifetime hint (7 for 'Testing' apps)", undefined, 1, undefined, true),
@@ -123,6 +144,7 @@ export const ENV_SPECS: EnvSpec[] = [
     // Paths
     { key: "JARVIS_DATA_DIR", group: G.paths, type: "path", description: "Data directory (default ~/.local/share/jarvis)", optional: true },
     { key: "JARVIS_DB_PATH", group: G.paths, type: "path", description: "SQLite file (default <data dir>/jarvis.db)", optional: true },
+    { key: "JARVIS_ENV_PATH", group: G.paths, type: "path", description: "Location of the .env file the CLI reads and writes", optional: true },
     { key: "JARVIS_CONFIG_PATH", group: G.paths, type: "path", description: "jarvis.config.json location", optional: true },
 ];
 

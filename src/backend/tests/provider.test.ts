@@ -6,6 +6,7 @@ import { parseProvider } from "../ai/config";
 async function freshClient(provider: string | undefined) {
     if (provider === undefined) delete process.env.AI_PROVIDER; else process.env.AI_PROVIDER = provider;
     process.env.AI_BASE_URL = "http://relay.test/v1";
+    process.env.AI_MODEL ||= "test-fast";
     delete process.env.OLLAMA_BASE_URL;
     const mod = await import(`../ai/LLMClient?${Math.random()}`);
     return mod;

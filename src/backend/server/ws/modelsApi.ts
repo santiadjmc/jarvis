@@ -198,7 +198,7 @@ export class ModelsApi {
 
     private currentRoles(): RoleAssignments {
         const r = this.registry.config.roles;
-        return { fast: r.fast, deep: r.deep, ...(r.embedding ? { embedding: r.embedding } : {}), ...(r.subagent ? { subagent: r.subagent } : {}) };
+        return { fast: r.fast ?? "", deep: r.deep ?? r.fast ?? "", ...(r.embedding ? { embedding: r.embedding } : {}), ...(r.subagent ? { subagent: r.subagent } : {}) };
     }
 
     canEdit(apiKeyId: string): boolean {

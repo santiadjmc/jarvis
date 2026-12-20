@@ -4,6 +4,7 @@ import { promisify } from "util";
 import { statfs } from "fs/promises";
 import type { ToolContext, ToolResult, ToolSpec } from "../types";
 import deviceRegistry from "../../server/ws/DeviceRegistry";
+import { checkSignal, notSupported, processListCommand, protectedPid, rootPath, osOf } from "../../utils/platform";
 
 const execFileAsync = promisify(execFile);
 
@@ -37,7 +38,7 @@ function serverTimezone(): string {
 
 const getSystemInfo: ToolSpec = {
     name: "get_system_info",
-    description: "Read-only system overview: hostname, OS, kernel, uptime, CPU count/load, memory, and disk space for /.",
+    description: "Read-only system overview: hostname, OS, kernel, uptime, CPU count/load, memory, and disk space for the system drive.",
     category: "system",
     requiresApproval: false,
     timeoutMs: 10000,
@@ -48,7 +49,7 @@ const getSystemInfo: ToolSpec = {
     async execute(_params: Record<string, unknown>, _ctx: ToolContext): Promise<ToolResult> {
         let disk: Record<string, unknown> | undefined;
         try {
-            const s = await statfs("/");
+            const s = await statfs(rootPath());
             const total = s.blocks * s.bsize;
             const free = s.bavail * s.bsize;
             disk = { totalBytes: total, freeBytes: free, usedBytes: total - free };
@@ -66,7 +67,7 @@ const getSystemInfo: ToolSpec = {
                 release: os.release(),
                 arch: os.arch(),
                 cpus: os.cpus().length,
-                loadavg: os.loadavg(),
+                loadavg: osOf() === "win32" ? null : os.loadavg(),
                 uptimeSeconds: Math.floor(os.uptime()),
                 memory: { totalBytes: total, freeBytes: free, usedBytes: total - free },
                 disk,
@@ -145,18 +146,13 @@ const listProcesses: ToolSpec = {
     async execute(params: Record<string, unknown>, _ctx: ToolContext): Promise<ToolResult> {
         const limit = Math.max(1, Math.min(200, Number(params.limit ?? 25)));
         const query = typeof params.query === "string" ? params.query.toLowerCase() : "";
+        const cmd = processListCommand();
+        if (!cmd) return notSupported("list_processes");
         try {
-            const { stdout } = await execFileAsync("ps", ["-eo", "pid,pcpu,pmem,comm,args", "--no-headers"], { maxBuffer: 2 * 1024 * 1024 });
-            const rows = stdout.split("\n")
-                .filter(Boolean)
-                .map(line => {
-                    const m = line.match(/^\s*(\d+)\s+([\d.]+)\s+([\d.]+)\s+(.+)$/);
-                    if (!m) return null;
-                    return { pid: Number(m[1]), cpu: Number(m[2]), mem: Number(m[3]), name: m[4].split(" ")[0], cmd: m[4].trim() };
-                })
-                .filter((p): p is NonNullable<typeof p> => p !== null)
+            const { stdout } = await execFileAsync(cmd.file, cmd.args, { maxBuffer: 8 * 1024 * 1024, windowsHide: true });
+            const rows = cmd.parse(stdout, os.totalmem())
                 .filter(r => !query || `${r.name} ${r.cmd}`.toLowerCase().includes(query))
-                .sort((a, b) => b.cpu - a.cpu)
+                .sort((a, b) => (b.cpu ?? -1) - (a.cpu ?? -1) || b.mem - a.mem)
                 .slice(0, limit);
             return { success: true, data: rows };
         } catch (err: any) {
@@ -183,6 +179,8 @@ const killProcess: ToolSpec = {
         const pid = Number(params.pid);
         const signal = typeof params.signal === "string" ? params.signal : "SIGTERM";
         if (!Number.isInteger(pid) || pid <= 0) return { success: false, data: null, error: "pid must be a positive integer" };
+        const blocked = protectedPid(pid) ?? checkSignal(signal);
+        if (blocked) return { success: false, data: null, error: blocked };
         try {
             process.kill(pid, signal);
             return { success: true, data: { pid, signal } };

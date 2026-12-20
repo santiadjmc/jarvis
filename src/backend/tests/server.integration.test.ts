@@ -27,6 +27,8 @@ import modelManager from "../ai/ModelManager";
 import { ProviderRegistry } from "../ai/providers/registry";
 import { loadConfig } from "../config/jarvisConfig";
 import authService from "../auth/AuthService";
+import { testKey } from "./authHelpers";
+import ttsService from "../voice/TtsService";
 import connectionManager from "../server/ws/ConnectionManager";
 import conversationManager from "../ai/ConversationManager";
 import aiOrchestrator from "../ai";
@@ -434,7 +436,7 @@ test("device_hello registers capabilities and tool_execute_result completes a de
 });
 
 test("device_hello with a device id owned by another key is refused with DEVICE_ID_CONFLICT", async () => {
-    const other = authService.generateKey("itest-other", "user", ["chat:send"]);
+    const other = testKey("itest-other", "user", ["chat:send"]);
     const deviceId = `dev-${crypto.randomUUID()}`;
     const a = await open();
     a.client.send({ type: "device_hello", deviceId, capabilities: [] });
@@ -483,6 +485,26 @@ test("speak without a TTS engine answers TTS_UNAVAILABLE for the same request", 
     s.close();
 });
 
+test("speak: a key without voice:receive is refused with PERMISSION_DENIED for that request", async () => {
+    const limited = testKey("itest-nospeak", "user", ["chat:send"]);
+    const s = await open(limited.key);
+    await assert.rejects(s.client.request({ type: "speak", text: "Hello." }), (err: unknown) => err instanceof ServerError && err.code === "PERMISSION_DENIED" && !!err.requestId);
+    s.close();
+});
+
+test("speak: a synthesis failure is reported to the client instead of leaving it waiting", async () => {
+    const tts = ttsService;
+    const original = tts.synthesize;
+    (tts as any).synthesize = async () => { throw new Error("piper crashed"); };
+    try {
+        const s = await open();
+        await assert.rejects(s.client.request({ type: "speak", text: "Hello." }), (err: unknown) => err instanceof ServerError && err.code === "VOICE_ERROR" && !!err.requestId && !/piper crashed/.test(err.message));
+        s.close();
+    } finally {
+        (tts as any).synthesize = original;
+    }
+});
+
 test("the voice client message is accepted by the schema but has no handler yet", async () => {
     const s = await open();
     const sent = s.client.send({ type: "voice" });
@@ -526,7 +548,7 @@ test("config: set autoApprove is broadcast to every connected client", async () 
 });
 
 test("config: a key without config permissions gets PERMISSION_DENIED", async () => {
-    const limited = authService.generateKey("itest-limited", "user", ["chat:send"]);
+    const limited = testKey("itest-limited", "user", ["chat:send"]);
     const s = await open(limited.key!);
     await assert.rejects(s.client.request({ type: "config", action: "get", key: "model" }), (e: unknown) => e instanceof ServerError && e.code === "PERMISSION_DENIED");
     await assert.rejects(s.client.request({ type: "config", action: "set", key: "model", value: "x" }), (e: unknown) => e instanceof ServerError && e.code === "PERMISSION_DENIED");
@@ -582,7 +604,7 @@ test("models: providers, list, roles, select and set_role round-trip", async () 
 });
 
 test("models: a key without models permissions gets PERMISSION_DENIED and cannot edit roles", async () => {
-    const limited = authService.generateKey("itest-models", "user", ["chat:send"]);
+    const limited = testKey("itest-models", "user", ["chat:send"]);
     const s = await open(limited.key!);
     const roles = await s.client.request({ type: "models_roles" });
     assert.equal(roles.canEdit, false);
@@ -622,7 +644,7 @@ test("google_account_status broadcasts validate against the shared schema", asyn
 
 test("ERROR_CODES lists every code asserted in this file", () => {
     const known = new Set<string>(ERROR_CODES);
-    for (const code of ["PARSE_ERROR", "VALIDATION_ERROR", "INVALID_BINARY", "UNKNOWN_TYPE", "PERMISSION_DENIED", "TTS_UNAVAILABLE", "DEVICE_ID_CONFLICT", "UNKNOWN_CONFIG", "INVALID_VALUE", "DUPLICATE_REQUEST"]) {
+    for (const code of ["RATE_LIMITED", "TOO_MANY_TURNS", "PARSE_ERROR", "VALIDATION_ERROR", "INVALID_BINARY", "UNKNOWN_TYPE", "PERMISSION_DENIED", "TTS_UNAVAILABLE", "DEVICE_ID_CONFLICT", "UNKNOWN_CONFIG", "INVALID_VALUE", "DUPLICATE_REQUEST"]) {
         assert.ok(known.has(code), code);
     }
 });
@@ -1643,6 +1665,67 @@ test("chat: the persona name is configurable through the environment", async () 
         else process.env.JARVIS_PERSONA_NAME = previous;
     }
 });
+
+async function withEnv<T>(env: Record<string, string>, fn: () => Promise<T>): Promise<T> {
+    const saved = Object.fromEntries(Object.keys(env).map(k => [k, process.env[k]]));
+    Object.assign(process.env, env);
+    try { return await fn(); } finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+}
+
+function floodSocket(): Promise<{ ws: WebSocket; frames: any[]; closed: Promise<number> }> {
+    return new Promise((resolve, reject) => {
+        const ws = new WebSocket(harness.url, { headers: { Authorization: `Bearer ${MASTER_KEY}` } });
+        const frames: any[] = [];
+        const closed = new Promise<number>(r => ws.on("close", code => r(code)));
+        ws.on("message", d => frames.push(JSON.parse(d.toString())));
+        ws.on("open", () => resolve({ ws, frames, closed }));
+        ws.on("error", reject);
+    });
+}
+
+test("flood control: frames over the per-connection rate get RATE_LIMITED with a retry hint, pings still work", () => withEnv({ JARVIS_WS_RATE_PER_SEC: "2", JARVIS_WS_RATE_BURST: "10" }, async () => {
+    const { ws, frames, closed } = await floodSocket();
+    for (let i = 0; i < 15; i++) ws.send(JSON.stringify({ type: "models_roles", id: `flood-${i}` }));
+    await new Promise(r => setTimeout(r, 300));
+    const limited = frames.filter(f => f.type === "error" && f.code === "RATE_LIMITED");
+    assert.ok(limited.length >= 1, "at least one rate limit error");
+    assert.equal(validateServerMessage(limited[0]).success, true);
+    assert.ok(limited[0].retryAfterMs > 0);
+    assert.match(limited[0].requestId, /^flood-/);
+    assert.ok(limited.length <= 2, "errors are throttled, not one per dropped frame");
+    ws.send(JSON.stringify({ type: "ping", id: crypto.randomUUID(), timestamp: Date.now() }));
+    await new Promise(r => setTimeout(r, 200));
+    assert.ok(frames.some(f => f.type === "pong"));
+    ws.close();
+    await closed;
+}));
+
+test("flood control: a sustained flood closes the socket with 4008 and other sockets are unaffected", () => withEnv({ JARVIS_WS_RATE_PER_SEC: "2", JARVIS_WS_RATE_BURST: "5" }, async () => {
+    const bystander = await open();
+    const { ws, closed } = await floodSocket();
+    for (let i = 0; i < 40; i++) ws.send(JSON.stringify({ type: "models_roles", id: `storm-${i}` }));
+    assert.equal(await closed, CLOSE_CODES.RATE_LIMITED);
+    const roles = await bystander.client.request({ type: "models_roles" });
+    assert.equal(roles.type, "models_roles_response");
+    bystander.close();
+}));
+
+test("flood control: concurrent chat turns per socket are capped with TOO_MANY_TURNS and free up again", () => withEnv({ JARVIS_WS_MAX_TURNS: "2" }, async () => {
+    const s = await open();
+    const first = s.client.request({ type: "chat", content: "slow one", sessionId: `cap-a-${crypto.randomUUID()}` }).catch(() => undefined);
+    const second = s.client.request({ type: "chat", content: "slow two", sessionId: `cap-b-${crypto.randomUUID()}` }).catch(() => undefined);
+    await new Promise(r => setTimeout(r, 300));
+    await assert.rejects(
+        s.client.request({ type: "chat", content: "slow three", sessionId: `cap-c-${crypto.randomUUID()}` }),
+        (e: unknown) => e instanceof ServerError && e.code === "TOO_MANY_TURNS",
+    );
+    const other = await open();
+    const ok = await other.client.request({ type: "chat", content: "hello from another socket", sessionId: `cap-d-${crypto.randomUUID()}` });
+    assert.equal(ok.type, "stream_end");
+    other.close();
+    s.client.close();
+    await Promise.all([first, second]);
+}));
 
 test("lockout: repeated bad keys end in close code 4002", async () => {
     let code = 0;

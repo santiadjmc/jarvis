@@ -10,6 +10,7 @@ import { ProviderRegistry } from "../ai/providers/registry";
 import { validateConfig } from "../config/schema";
 import { loadConfig } from "../config/jarvisConfig";
 import authService from "../auth/AuthService";
+import { testKey } from "./authHelpers";
 import type { FetchLike } from "../ai/providers/types";
 
 const SECRET = "sk-ant-SUPERSECRETKEYVALUE1234567890";
@@ -214,8 +215,8 @@ test("handle(): permission denial for non-chat keys, null for foreign types, rea
     assert.equal(denied.code, "PERMISSION_DENIED");
     assert.equal(await t.api.handle({ type: "ping", id: uuid(), timestamp: 1 }, "k"), null);
 
-    const user = authService.generateKey("u", "user");
-    const admin = authService.generateKey("a", "admin");
+    const user = testKey("u", "user");
+    const admin = testKey("a", "admin");
     assert.ok(authService.hasPermission(user.id, "chat:send"));
     assert.ok(!authService.hasPermission(user.id, "config:write"));
     assert.ok(authService.hasPermission(admin.id, "models:switch") && authService.hasPermission(admin.id, "config:write"));

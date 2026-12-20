@@ -1,17 +1,27 @@
 import chalk from 'chalk';
 import winston from 'winston';
 import DailyRotateFile from 'winston-daily-rotate-file';
-import path from 'path';
 import fs from 'fs';
 import Table from 'cli-table3';
 import moment from 'moment';
 import figlet from 'figlet';
+import { logDir } from '../config/jarvisConfig';
 import type { LogMeta } from "../types/logging";
 
-const LOG_DIR = path.join(__dirname, '..', 'logs');
+export interface LogSettings {
+    dir: string;
+    maxFiles: string;
+    maxSize: string;
+}
 
-if (!fs.existsSync(LOG_DIR)) {
-    fs.mkdirSync(LOG_DIR, { recursive: true });
+export function logSettings(env: NodeJS.ProcessEnv = process.env): LogSettings {
+    const days = parseInt(env.JARVIS_LOG_RETENTION_DAYS || '', 10);
+    const size = parseInt(env.JARVIS_LOG_MAX_SIZE_MB || '', 10);
+    return {
+        dir: logDir(env),
+        maxFiles: `${Number.isFinite(days) && days > 0 ? days : 14}d`,
+        maxSize: `${Number.isFinite(size) && size > 0 ? size : 20}m`
+    };
 }
 
 const logSymbols = {
@@ -53,6 +63,8 @@ export default class LogManager {
     }
 
     private initLogger(): void {
+        const settings = logSettings();
+        fs.mkdirSync(settings.dir, { recursive: true });
         const logFormat = winston.format.printf(({ level, message, timestamp, ...meta }) => {
             const color = level === 'error' ? unknownColors.error :
                          level === 'warn' ? unknownColors.warning :
@@ -107,21 +119,23 @@ export default class LogManager {
                     silent: process.env.JARVIS_LOG_CONSOLE === '0'
                 }),
                 new DailyRotateFile({
-                    dirname: LOG_DIR,
+                    dirname: settings.dir,
                     filename: 'application-%DATE%.log',
                     datePattern: 'YYYY-MM-DD',
-                    maxFiles: '14d',
+                    maxFiles: settings.maxFiles,
+                    maxSize: settings.maxSize,
                     format: winston.format.combine(
                         winston.format.timestamp(),
                         winston.format.json()
                     )
                 }),
                 new DailyRotateFile({
-                    dirname: LOG_DIR,
+                    dirname: settings.dir,
                     filename: 'error-%DATE%.log',
                     datePattern: 'YYYY-MM-DD',
                     level: 'error',
-                    maxFiles: '14d',
+                    maxFiles: settings.maxFiles,
+                    maxSize: settings.maxSize,
                     format: winston.format.combine(
                         winston.format.timestamp(),
                         winston.format.json()

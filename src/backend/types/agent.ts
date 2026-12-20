@@ -7,7 +7,8 @@ export interface ToolDefinition {
     sandboxed: boolean;
 }
 
-export type ToolCategory = "system" | "web" | "file" | "code" | "memory" | "utility" | "schedule" | "communication";
+export const TOOL_CATEGORIES = ["system", "web", "file", "code", "memory", "utility", "schedule", "communication", "agent"] as const;
+export type ToolCategory = typeof TOOL_CATEGORIES[number];
 
 export type Permission = "tools:execute";
 

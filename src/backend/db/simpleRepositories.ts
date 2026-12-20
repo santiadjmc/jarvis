@@ -214,6 +214,10 @@ export interface SubagentFinish {
 export class SubagentRunRepository {
     constructor(private db: DatabaseSync) {}
 
+    pruneFinishedBefore(before: number): number {
+        return Number(this.db.prepare("DELETE FROM subagent_runs WHERE status IN ('succeeded','failed','cancelled','timeout') AND COALESCE(finished_at, created_at) < ?").run(before).changes);
+    }
+
     private map(r: Row): SubagentRunRecord {
         let taintSources: string[] = [];
         try { taintSources = r.taint_sources ? JSON.parse(r.taint_sources) : []; } catch { /* ignore corrupt */ }
