@@ -20,6 +20,8 @@ writeFileSync(configFile, JSON.stringify({
     models: [
         { ref: "fake/fake-fast", capabilities: ["chat", "tools"] },
         { ref: "fake/fake-deep", capabilities: ["chat", "tools"] },
+        { ref: "fake/fake-extra", capabilities: ["chat", "tools"] },
+        { ref: "fake/fake-notools", capabilities: ["chat"] },
     ],
     roles: { fast: "fake/fake-fast", deep: "fake/fake-deep" },
     defaultProvider: "fake",

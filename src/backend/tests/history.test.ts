@@ -193,10 +193,26 @@ test("migration v5 removes only orphaned scheduler run conversations", () => {
     for (const id of ["tmp1", "tmp2", "keep-session", "keep-lookalike", "keep-other"]) {
         db.prepare("INSERT INTO messages (conversation_id, seq, role, content, created_at) VALUES (?, 1, 'user', 'x', 1)").run(id);
     }
-    assert.deepEqual(runMigrations(db), [5]);
+    assert.deepEqual(runMigrations(db, MIGRATIONS.filter(m => m.version <= 5)), [5]);
     const ids = (db.prepare("SELECT id FROM conversations ORDER BY id").all() as any[]).map(r => r.id);
     assert.deepEqual(ids, ["keep-lookalike", "keep-other", "keep-session"]);
     const messages = (db.prepare("SELECT conversation_id FROM messages ORDER BY conversation_id").all() as any[]).map(r => r.conversation_id);
     assert.deepEqual(messages, ["keep-lookalike", "keep-other", "keep-session"]);
+    assert.deepEqual(runMigrations(db, MIGRATIONS.filter(m => m.version <= 5)), []);
+});
+
+test("migration v6 adds the session model override and keeps existing conversations", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db, MIGRATIONS.filter(m => m.version <= 5));
+    db.prepare("INSERT INTO conversations (id, session_id, client_id, model, created_at, updated_at, message_count) VALUES ('c1', 's1', 'key-1', 'fast', 1, 1, 0)").run();
+    assert.deepEqual(runMigrations(db), [6]);
+    const row = db.prepare("SELECT model, model_override FROM conversations WHERE id = 'c1'").get() as any;
+    assert.equal(row.model, "fast");
+    assert.equal(row.model_override, null);
+    const store = createRepositories(db).conversations;
+    assert.equal(store.setModelOverride("c1", "fake/extra"), true);
+    assert.equal(store.getConversation("c1")!.modelOverride, "fake/extra");
+    assert.equal(store.setModelOverride("c1", null), true);
+    assert.equal(store.getConversation("c1")!.modelOverride, null);
     assert.deepEqual(runMigrations(db), []);
 });

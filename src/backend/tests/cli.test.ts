@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, copyFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, copyFileSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { main } from "../../cli/index";
 import { parseCli, UsageError } from "../../cli/args";
@@ -345,6 +345,33 @@ test("doctor reports provider failures with a fix and a non-zero exit", async ()
         assert.equal(lm.status, "fail");
         assert.ok(lm.fix);
     });
+});
+
+test("doctor explains how to add a model when none is configured", async () => {
+    await sandbox(async s => {
+        await s.run(["config", "set", "JARVIS_MASTER_KEY", "--generate"]);
+        mkdirSync(dirname(s.config), { recursive: true });
+        writeFileSync(s.config, JSON.stringify({
+            version: 1,
+            providers: [{ id: "lm", type: "openai-compatible", baseUrl: "http://127.0.0.1:1234/v1", authMode: "none", flavor: "generic" }],
+            models: [],
+            roles: { fast: "lm/a", deep: "lm/b" },
+            defaultProvider: "lm",
+        }));
+        const checks = JSON.parse((await s.run(["doctor", "--offline", "--json"])).out).checks;
+        const models = checks.find((c: any) => c.id === "models");
+        assert.equal(models.status, "warn");
+        assert.match(models.fix, /jarvis models add/);
+        assert.match(models.fix, /jarvis models discover/);
+    });
+});
+
+test("the env catalog knows the routing modes and the persona keys", () => {
+    for (const mode of ["heuristic", "classifier", "fast", "deep"]) assert.equal(validateEnvValue(specFor("JARVIS_ROUTING")!, mode), undefined, mode);
+    assert.equal(specFor("JARVIS_ROUTING")!.default, "heuristic");
+    assert.equal(specFor("JARVIS_PERSONA_NAME")!.default, "Jarvis");
+    assert.equal(specFor("JARVIS_USER_TITLE")!.default, "sir");
+    assert.equal(validateEnvValue(specFor("JARVIS_USER_TITLE")!, ""), undefined);
 });
 
 test("setup wizard (scripted): server, key, provider, models, roles, features", async () => {
