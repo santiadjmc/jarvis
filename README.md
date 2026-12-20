@@ -154,6 +154,19 @@ In the app, enter the server address shown in the server log (for example `192.1
 
 On Linux, the app stores the API key with libsecret. Building needs `libsecret-1-dev` (`sudo apt install libsecret-1-dev` on Debian/Ubuntu), and running needs `libsecret-1-0` plus a keyring such as GNOME Keyring or KWallet. If the keyring is locked or missing, the app falls back to its regular preferences file after a short timeout.
 
+### Desktop app (preview)
+
+The desktop app (Tauri 2, React and TypeScript for Windows, macOS and Linux) lives in `src/desktop`. It is a work in progress; the Flutter app above remains the mobile client.
+
+```bash
+cd src/desktop && npm ci && cd ../..
+npm run desktop:dev      # run the app with hot reload
+npm run desktop:build    # build an installable bundle
+npm run desktop:test     # typecheck, lint, unit tests and Rust tests
+```
+
+You need Node.js and a stable [Rust toolchain](https://rustup.rs). On Debian and Ubuntu, install the Tauri build libraries first: `sudo apt install build-essential curl wget file libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`. On first launch, enter the server address and your API key; the key is stored in the system keychain (Windows Credential Manager, macOS Keychain or the Linux Secret Service).
+
 ### 3. Say hello
 
 Open the chat and ask it something. Then try something useful: “What’s in my Downloads folder?”, “Remind me at 6pm to call Alex”, or “Summarize the top story on Hacker News.”
@@ -414,6 +427,7 @@ Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.m
 │   └── ProcessManager.ts   supervisor (npm run start:managed)
 ├── src/cli/                the `jarvis` configuration CLI (npm run jarvis)
 ├── src/shared/protocol/    WebSocket message schemas and the typed client
+├── src/desktop/            Tauri desktop app (React, TypeScript, Rust)
 ├── src/app/                Flutter client
 │   ├── lib/chat/           chat state
 │   ├── lib/core/           app config and settings migration
