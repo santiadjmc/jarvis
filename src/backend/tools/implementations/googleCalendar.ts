@@ -57,7 +57,7 @@ const googleCalendarListEvents: ToolSpec = {
 
 const googleCalendarCreateEvent: ToolSpec = {
     name: "google_calendar_create_event",
-    description: "Create an event on the user's real Google Calendar. Requires user approval.",
+    description: "Create an event on the user's real Google Calendar (create_event only writes to Jarvis's own local calendar). Requires user approval.",
     category: "schedule",
     requiresApproval: true,
     timeoutMs: 20000,

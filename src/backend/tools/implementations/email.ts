@@ -16,7 +16,7 @@ function buildTransport() {
 
 const sendEmail: ToolSpec = {
     name: "send_email",
-    description: "Send an email on the user's behalf via the configured SMTP account. Requires user approval.",
+    description: "Send an email through the SMTP account configured on the Jarvis server. If the user asks to send from their Gmail account, use gmail_send instead. Requires user approval.",
     category: "communication",
     requiresApproval: true,
     timeoutMs: 20000,

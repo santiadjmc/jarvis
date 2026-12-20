@@ -209,9 +209,9 @@ const deviceListContacts: ToolSpec = {
 
 const deviceLaunchApp: ToolSpec = {
     name: "device_launch_app",
-    description: "Open/launch another app on the client device by name or package name (see device_list_installed_apps).",
+    description: "Open/launch another app on the client device by name or package name (see device_list_installed_apps). Requires user approval.",
     category: "system",
-    requiresApproval: false,
+    requiresApproval: true,
     timeoutMs: 20000,
     runtime: "device",
     capability: "device:launch_app",
@@ -252,7 +252,7 @@ const devicePlayMusic: ToolSpec = {
     name: "device_play_music",
     description: "Open a music app on the client device and search for/play something (e.g. a song, artist, or playlist). Tries Spotify first, falls back to YouTube Music.",
     category: "utility",
-    requiresApproval: false,
+    requiresApproval: true,
     timeoutMs: 20000,
     runtime: "device",
     capability: "device:play_music",
