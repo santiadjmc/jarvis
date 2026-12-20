@@ -28,8 +28,6 @@ flutter test
 - `lib/services` — WebSocket, voice, device tools, automation, and background services.
 - `lib/ui` — screens and the HUD theme (`theme/` holds colour, spacing, radius and type tokens); `lib/ui/chat` holds the chat widgets.
 
-See [`docs/ux-audit.md`](docs/ux-audit.md) for the UX audit.
-
 ## License
 
 AGPL-3.0-only. See the repository [LICENSE](../../LICENSE).

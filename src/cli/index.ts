@@ -38,7 +38,6 @@ Examples:
   npm run jarvis -- providers add --type anthropic --id claude --api-key-stdin <<< "$KEY"
   npm run jarvis -- config set PORT 4000
   npm run jarvis -- data clear memories --yes
-Docs: docs/cli.md
 `;
 
 const COMMANDS: Record<string, (ctx: Ctx) => Promise<number>> = {
