@@ -103,10 +103,10 @@ export class ProactiveMessageRepository {
         };
     }
 
-    insert(m: { id?: string; owner: string; taskId: string | null; title: string; firedAt: number; status: "ok" | "failed"; content: string; createdAt?: number; readAt?: number | null }): ProactiveMessageRecord {
+    insert(m: { id?: string; owner: string; taskId: string | null; title: string; firedAt: number; status: "ok" | "failed"; content: string; createdAt?: number }): ProactiveMessageRecord {
         const id = m.id ?? uuid();
         this.db.prepare("INSERT INTO proactive_messages (id, owner, task_id, title, fired_at, status, content, created_at, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-            .run(id, m.owner, m.taskId, m.title, m.firedAt, m.status, m.content, m.createdAt ?? Date.now(), m.readAt ?? null);
+            .run(id, m.owner, m.taskId, m.title, m.firedAt, m.status, m.content, m.createdAt ?? Date.now(), null);
         return this.get(id)!;
     }
     get(id: string): ProactiveMessageRecord | null {
@@ -122,8 +122,8 @@ export class ProactiveMessageRepository {
         for (const id of ids) changed += Number(stmt.run(at, id, owner).changes);
         return changed;
     }
-    pruneRead(before: number): number {
-        return Number(this.db.prepare("DELETE FROM proactive_messages WHERE read_at IS NOT NULL AND read_at < ?").run(before).changes);
+    pruneOlderThan(before: number): number {
+        return Number(this.db.prepare("DELETE FROM proactive_messages WHERE created_at < ?").run(before).changes);
     }
 }
 

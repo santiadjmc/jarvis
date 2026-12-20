@@ -6,7 +6,12 @@ import Log from "../../Log";
 export const PROACTIVE_SESSION_ID = "jarvis-proactive";
 export const PROACTIVE_SESSION_TITLE = "Jarvis";
 export const PENDING_LIMIT = 50;
-const READ_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function proactiveRetentionMs(): number {
+    const parsed = parseInt(process.env.JARVIS_PROACTIVE_RETENTION_DAYS ?? "", 10);
+    const days = Number.isFinite(parsed) && parsed >= 1 ? parsed : 30;
+    return days * 24 * 60 * 60 * 1000;
+}
 
 export interface ProactiveEntryInput {
     taskId: string | null;
@@ -14,7 +19,6 @@ export interface ProactiveEntryInput {
     firedAt: number;
     status: "ok" | "failed";
     content: string;
-    delivered?: boolean;
 }
 
 export interface SessionContext {
@@ -32,10 +36,9 @@ export function recordProactive(owner: string, input: ProactiveEntryInput, sessi
         status: input.status,
         content: input.content,
         createdAt: now,
-        readAt: input.delivered ? now : null,
     });
     try {
-        proactive.pruneRead(now - READ_RETENTION_MS);
+        proactive.pruneOlderThan(now - proactiveRetentionMs());
         const conversation = conversationManager.getOrCreate(owner, PROACTIVE_SESSION_ID, session.systemPrompt, session.model);
         if (!conversation.title) {
             conversations.setTitle(conversation.id, PROACTIVE_SESSION_TITLE);
@@ -53,7 +56,8 @@ export function recordProactive(owner: string, input: ProactiveEntryInput, sessi
     return entry;
 }
 
-export function pendingFor(owner: string): ProactiveMessageRecord[] {
+export function pendingFor(owner: string, now: number = Date.now()): ProactiveMessageRecord[] {
+    repos().proactive.pruneOlderThan(now - proactiveRetentionMs());
     return repos().proactive.listUnread(owner, PENDING_LIMIT);
 }
 

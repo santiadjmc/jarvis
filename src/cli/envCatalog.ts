@@ -67,6 +67,7 @@ export const ENV_SPECS: EnvSpec[] = [
     i("JARVIS_PROACTIVE_TIMEOUT_MS", G.tools, "Wall-clock limit for one scheduled task run in ms (model call and tool loop)", "120000", 1000),
     i("JARVIS_PROACTIVE_MAX_ATTEMPTS", G.tools, "Attempts for a failing scheduled task before it is marked failed", "3", 1),
     { key: "JARVIS_PROACTIVE_BACKOFF_MS", group: G.tools, type: "csv", description: "Delays in ms before each retry of a failing scheduled task", default: "60000,300000,900000" },
+    i("JARVIS_PROACTIVE_RETENTION_DAYS", G.tools, "Days a scheduled-task result is kept for replay before it is dropped", "30", 1),
     i("JARVIS_PROACTIVE_CONCURRENCY", G.tools, "Scheduled tasks that may run at the same time", "2", 1),
     i("JARVIS_CHAT_QUEUE_MAX", G.tools, "Extra chat messages that may queue per conversation", "5", 0),
     b("JARVIS_PROVENANCE_GUARDS", G.tools, "Prompt-injection guardrails for conversations that read external content", "1"),
