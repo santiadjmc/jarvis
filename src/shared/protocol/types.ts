@@ -57,6 +57,7 @@ export type HistoryResultMessage = z.infer<typeof S.HistoryResultMessageSchema>;
 export type SessionRenameResultMessage = z.infer<typeof S.SessionRenameResultMessageSchema>;
 export type SessionDeleteResultMessage = z.infer<typeof S.SessionDeleteResultMessageSchema>;
 export type SessionUpdatedMessage = z.infer<typeof S.SessionUpdatedMessageSchema>;
+export type SessionDeletedMessage = z.infer<typeof S.SessionDeletedMessageSchema>;
 
 export type SessionSummary = z.infer<typeof S.SessionSummarySchema>;
 export type HistoryMessage = z.infer<typeof S.HistoryMessageSchema>;

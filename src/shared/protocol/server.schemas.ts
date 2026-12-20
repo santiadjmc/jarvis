@@ -304,6 +304,12 @@ export const SessionUpdatedMessageSchema = z.object({
     messageCount: z.number(),
 });
 
+export const SessionDeletedMessageSchema = z.object({
+    type: z.literal("session_deleted"),
+    id: z.string(),
+    sessionId: z.string(),
+});
+
 export const ServerMessageSchema = z.discriminatedUnion("type", [
     ConnectedMessageSchema,
     TokenMessageSchema,
@@ -328,4 +334,5 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     SessionRenameResultMessageSchema,
     SessionDeleteResultMessageSchema,
     SessionUpdatedMessageSchema,
+    SessionDeletedMessageSchema,
 ]);

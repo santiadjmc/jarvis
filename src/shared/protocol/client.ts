@@ -198,6 +198,7 @@ export function correlationId(message: ServerMessage): string | undefined {
         case "google_account_status":
         case "subagent_event":
         case "session_updated":
+        case "session_deleted":
             return undefined;
         default:
             return message.requestId;

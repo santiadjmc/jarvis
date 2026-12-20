@@ -134,25 +134,33 @@ function handleRename(client: AuthenticatedClient, message: Extract<ValidatedCli
 
 function handleDelete(client: AuthenticatedClient, message: Extract<ValidatedClientMessage, { type: "session_delete" }>): void {
     if (!allowed(client, "sessions:manage", message.id)) return;
+    const stopped = aiOrchestrator.cancelSessionTurns(client.apiKeyId, message.sessionId);
     const { removed, conversationIds } = conversationManager.removeSession(client.apiKeyId, message.sessionId);
-    if (!removed) {
+    for (const turn of stopped) endDeletedTurn(turn.clientId, turn.requestId);
+    if (!removed && stopped.length === 0) {
         fail(client, message.id, "CONVERSATION_NOT_FOUND", `No session ${message.sessionId}.`);
         return;
     }
     const doomed = new Set(conversationIds);
     for (const stream of streamManager.getAll()) {
         if (!doomed.has(stream.sessionId)) continue;
-        if (aiOrchestrator.cancelStream(stream.requestId)) {
-            connectionManager.send(stream.clientId, JSON.stringify({
-                type: "error",
-                id: uuid(),
-                code: "CONVERSATION_NOT_FOUND",
-                message: "This session was deleted.",
-                requestId: stream.requestId,
-            }));
-        }
+        if (aiOrchestrator.cancelStream(stream.requestId)) endDeletedTurn(stream.clientId, stream.requestId);
     }
     send(client, { type: "session_delete_result", id: uuid(), requestId: message.id, sessionId: message.sessionId, deleted: true });
+    const pushed = JSON.stringify({ type: "session_deleted", id: uuid(), sessionId: message.sessionId } satisfies ServerMessage);
+    for (const other of connectionManager.getAll()) {
+        if (other.apiKeyId === client.apiKeyId) connectionManager.send(other.id, pushed);
+    }
+}
+
+function endDeletedTurn(clientId: string, requestId: string): void {
+    connectionManager.send(clientId, JSON.stringify({
+        type: "error",
+        id: uuid(),
+        code: "CONVERSATION_NOT_FOUND",
+        message: "This session was deleted.",
+        requestId,
+    } satisfies ServerMessage));
 }
 
 function broadcastUpdate(snapshot: SessionSnapshot): void {
