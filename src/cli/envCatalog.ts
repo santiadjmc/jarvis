@@ -70,7 +70,7 @@ export const ENV_SPECS: EnvSpec[] = [
     // Tools & safety
     { key: "JARVIS_SEARXNG_URL", group: G.tools, type: "url", description: "SearXNG instance for web_search (JSON format enabled)", default: "http://127.0.0.1:8080" },
     b("JARVIS_FETCH_ALLOW_PRIVATE", G.tools, "Let network tools reach private/loopback addresses (SSRF risk)", "0"),
-    b("JARVIS_BROWSER_NO_SANDBOX", G.tools, "Disable Chromium sandbox (only where user namespaces are unavailable)", "0"),
+    b("JARVIS_BROWSER_NO_SANDBOX", G.tools, "Run Chromium without its sandbox. Needed when Jarvis runs as root or where user namespaces are unavailable; logs a warning at startup. Prefer running as a non-root user", "0"),
     { key: "JARVIS_SHELL", group: G.tools, type: "enum", options: ["powershell", "cmd"], description: "Windows only: shell used by run_command (blank = PowerShell)", optional: true },
     { key: "JARVIS_FS_ROOTS", group: G.tools, type: "csv", description: "Roots the approval-free file tools may read (blank = defaults)", optional: true },
     i("JARVIS_STREAM_IDLE_TIMEOUT_MS", G.tools, "Abort a chat request after this many ms without progress", "180000", 1000),

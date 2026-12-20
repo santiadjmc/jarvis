@@ -14,7 +14,7 @@ import { listDueTasks, proactiveConcurrency } from "./agent/Scheduler/taskStore"
 import { ProactiveScheduler } from "./agent/Scheduler/scheduler";
 import { status as googleStatus, isConfigured as googleConfigured } from "./agent/Google/googleAuth";
 import { getLocalAddresses } from "./utils/network";
-import { closeBrowser } from "./agent/Browser/browserSession";
+import { closeBrowser, warnAboutBrowserSandbox } from "./agent/Browser/browserSession";
 import Log from "./Log";
 import { v4 as uuid } from "uuid";
 import { installCrashHandlers } from "./utils/crashHandlers";
@@ -61,6 +61,7 @@ async function boot(): Promise<void> {
     startAttachmentRetention();
     startGoogleAuthWatchdog();
 
+    warnAboutBrowserSandbox();
     if (!warnIfNoEmbeddingRole()) void memoryReembedder.trigger("startup");
 
     const aiConfig = getAIConfig();
