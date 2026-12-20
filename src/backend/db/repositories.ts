@@ -2,13 +2,14 @@ import type { DatabaseSync } from "node:sqlite";
 import { getDb } from "./connection";
 import { ConversationRepository } from "./conversationRepository";
 import { MemoryRepository } from "./memoryRepository";
-import { CalendarRepository, KvRepository, SubagentRunRepository, TaskRepository } from "./simpleRepositories";
+import { CalendarRepository, KvRepository, ProactiveMessageRepository, SubagentRunRepository, TaskRepository } from "./simpleRepositories";
 
 export interface Repositories {
     db: DatabaseSync;
     memories: MemoryRepository;
     conversations: ConversationRepository;
     tasks: TaskRepository;
+    proactive: ProactiveMessageRepository;
     calendar: CalendarRepository;
     subagentRuns: SubagentRunRepository;
     kv: KvRepository;
@@ -20,6 +21,7 @@ export function createRepositories(db: DatabaseSync): Repositories {
         memories: new MemoryRepository(db),
         conversations: new ConversationRepository(db),
         tasks: new TaskRepository(db),
+        proactive: new ProactiveMessageRepository(db),
         calendar: new CalendarRepository(db),
         subagentRuns: new SubagentRunRepository(db),
         kv: new KvRepository(db),

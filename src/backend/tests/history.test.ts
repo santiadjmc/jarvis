@@ -147,10 +147,35 @@ test("migration v3 keeps existing history and adds titles, image refs and restor
     db.prepare("INSERT INTO conversations (id, session_id, client_id, created_at, updated_at, message_count) VALUES ('old', 's', 'c', 1, 1, 1)").run();
     db.prepare("INSERT INTO messages (conversation_id, seq, role, content, created_at) VALUES ('old', 1, 'user', 'legacy text', 1)").run();
     db.prepare("INSERT INTO compactions (conversation_id, summary, messages_summarized, created_at) VALUES ('old', 'legacy summary', 1, 1)").run();
-    assert.deepEqual(runMigrations(db), [3]);
+    assert.deepEqual(runMigrations(db, MIGRATIONS.filter(m => m.version <= 3)), [3]);
     const repo = createRepositories(db).conversations;
     assert.equal(repo.getConversation("old")!.title, null);
     assert.equal(repo.messages("old")[0].imageRef, null);
     assert.equal(repo.compactions("old")[0].keptFromSeq, null);
+    assert.deepEqual(runMigrations(db, MIGRATIONS.filter(m => m.version <= 3)), []);
+});
+
+test("migration v4 upgrades v3 data: tasks keep their rows with retry defaults and the proactive inbox appears", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db, MIGRATIONS.filter(m => m.version <= 3));
+    db.prepare("INSERT INTO scheduled_tasks (id, instructions, due_at, recurring_every_ms, created_at, origin, origin_sources) VALUES ('t1', 'water', 5, 60000, 1, 'external', '[\"web\"]')").run();
+    assert.deepEqual(runMigrations(db), [4]);
+    const r = createRepositories(db);
+    const task = r.tasks.get("t1")!;
+    assert.equal(task.instructions, "water");
+    assert.equal(task.origin, "external");
+    assert.deepEqual(task.originSources, ["web"]);
+    assert.equal(task.status, "pending");
+    assert.equal(task.attempts, 0);
+    assert.equal(task.lastError, null);
+    assert.equal(task.owner, null);
+    assert.equal(task.modelRole, null);
+    assert.equal(r.tasks.listDue(10).length, 1);
+    const entry = r.proactive.insert({ owner: "k", taskId: "t1", title: "water", firedAt: 7, status: "ok", content: "drink" });
+    assert.equal(entry.readAt, null);
+    assert.equal(r.proactive.listUnread("k", 10).length, 1);
+    assert.equal(r.proactive.markRead("k", [entry.id, "missing"], 9), 1);
+    assert.equal(r.proactive.markRead("other", [entry.id], 9), 0);
+    assert.equal(r.proactive.listUnread("k", 10).length, 0);
     assert.deepEqual(runMigrations(db), []);
 });
