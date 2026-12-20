@@ -95,6 +95,10 @@ export const ENV_SPECS: EnvSpec[] = [
     { key: "JARVIS_MEMORY_MIN_SCORE", group: G.ctx, type: "float", min: 0, max: 1, description: "Minimum recall score", default: "0.4" },
     i("JARVIS_REEMBED_BATCH", G.ctx, "Memories re-embedded per batch when the embedding model changes", "16", 1, 256),
     i("JARVIS_REEMBED_DELAY_MS", G.ctx, "Pause between re-embed batches (ms)", "500", 0),
+    { key: "JARVIS_LOG_DIR", group: G.paths, type: "path", description: "Log directory (blank = <data dir>/logs)", optional: true },
+    i("JARVIS_LOG_RETENTION_DAYS", G.paths, "Days of rotated logs to keep", "14", 1),
+    i("JARVIS_LOG_MAX_SIZE_MB", G.paths, "Max size of one log file before it rotates (MB)", "20", 1),
+    b("JARVIS_LOG_CONSOLE", G.paths, "Print log lines to the console (the CLI turns this off)", "1"),
     // Redis
     { key: "REDIS_URL", group: G.redis, type: "url", description: "Redis URL (optional cache)", default: "redis://127.0.0.1:6379" },
     { key: "REDIS_HOST", group: G.redis, type: "string", description: "Redis host", default: "127.0.0.1" },
