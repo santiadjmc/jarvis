@@ -6,7 +6,7 @@ import type { AuthenticatedClient } from "../../types/ws";
 import connectionManager from "./ConnectionManager";
 import deviceRegistry from "./DeviceRegistry";
 import streamManager from "./StreamManager";
-import { validateMessage, WS_SUBPROTOCOL, WS_BEARER_SUBPROTOCOL_PREFIX } from "../../../shared/protocol";
+import { validateMessage, decodeBearerSubprotocol, WS_SUBPROTOCOL, WS_BEARER_SUBPROTOCOL_PREFIX } from "../../../shared/protocol";
 import MessageRouter from "./MessageRouter";
 import authService from "../../auth/AuthService";
 import Log from "../../Log";
@@ -14,6 +14,8 @@ import { originAllowed } from "../origins";
 
 /** Close reason (max 123 bytes) for clients that still send ?key=. */
 export const LEGACY_QUERY_KEY_MESSAGE = "Outdated client: ?key= is no longer accepted. Update the app so it sends Authorization: Bearer <key>.";
+
+const MALFORMED_SUBPROTOCOL_KEY = "\u0000malformed-subprotocol-key";
 
 export const SERVER_FEATURES = ["models", "subagents"];
 
@@ -214,10 +216,7 @@ class JarvisWebSocketServer {
             const tokens = offered.split(",").map(t => t.trim());
             if (tokens.includes(WS_SUBPROTOCOL)) {
                 const bearer = tokens.find(t => t.startsWith(WS_BEARER_SUBPROTOCOL_PREFIX));
-                if (bearer) {
-                    const key = bearer.slice(WS_BEARER_SUBPROTOCOL_PREFIX.length);
-                    if (key) return key;
-                }
+                if (bearer) return decodeBearerSubprotocol(bearer) ?? MALFORMED_SUBPROTOCOL_KEY;
             }
         }
 

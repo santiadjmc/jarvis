@@ -1,4 +1,5 @@
-import { CLOSE_CODES, WS_BEARER_SUBPROTOCOL_PREFIX, WS_PATH, WS_SUBPROTOCOL } from "./constants";
+import { encodeBearerSubprotocol } from "./bearer";
+import { CLOSE_CODES, WS_PATH, WS_SUBPROTOCOL } from "./constants";
 import { validateServerMessage } from "./validate";
 import type {
     ClientMessage,
@@ -398,7 +399,7 @@ export class JarvisClient {
         const key = this.options.apiKey;
         if (key) {
             if (this.authMode() === "subprotocol") {
-                protocols.push(WS_SUBPROTOCOL, `${WS_BEARER_SUBPROTOCOL_PREFIX}${key}`);
+                protocols.push(WS_SUBPROTOCOL, encodeBearerSubprotocol(key));
             } else {
                 headers.Authorization = `Bearer ${key}`;
             }
