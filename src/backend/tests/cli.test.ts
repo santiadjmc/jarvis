@@ -242,6 +242,17 @@ test("models discover/add/alias/roles/remove round trip", async () => {
     });
 });
 
+test("models roles refuses the embedding role on an Anthropic provider", async () => {
+    await sandbox(async s => {
+        await s.run(["providers", "add", "--type", "anthropic", "--id", "claude", "--no-key", "--offline"]);
+        const r = await s.run(["models", "roles", "--embedding", "claude/claude-sonnet-5-5"]);
+        assert.equal(r.code, 1);
+        assert.match(r.err, /embeddings/);
+        const roles = JSON.parse((await s.run(["models", "roles", "--json"])).out).roles;
+        assert.notEqual(roles.embedding, "claude/claude-sonnet-5-5");
+    });
+});
+
 // ---- data ----
 
 function seed(): void {

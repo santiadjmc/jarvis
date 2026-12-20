@@ -144,6 +144,18 @@ test("select: validates against configured/discovered models; aliases resolve; e
     await t.api.models(uuid(), undefined, true);
     assert.equal(t.api.select(uuid(), "s1", "local/llama3.2").ok, true);
 });
+test("set role: the embedding role is refused for a provider that cannot embed, and the file stays untouched", () => {
+    const t = setup({ perms: ["chat:send", "config:write", "models:switch"] });
+    const before = readFileSync(t.configPath, "utf-8");
+    const r = t.api.setRole(uuid(), "k", "embedding", "claude/claude-sonnet-5-5");
+    assert.equal(r.ok, false);
+    assert.equal(r.code, "INVALID");
+    assert.match(r.error!, /embeddings/);
+    assert.equal(readFileSync(t.configPath, "utf-8"), before);
+    assert.equal(t.reloads, 0);
+    assert.equal(t.api.setRole(uuid(), "k", "embedding", "local/nomic-embed-text").ok, true);
+});
+
 function pick(r: any) { return { ok: r.ok, model: r.model }; }
 
 test("roles: current assignments + canEdit reflects permissions", async () => {
