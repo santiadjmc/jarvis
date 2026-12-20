@@ -62,7 +62,7 @@ export async function main(argv: string[], opts: MainOptions = {}): Promise<numb
         if (!opts.base?.env) require("dotenv").config({ path: envPath, quiet: true });
 
         const interactive = opts.ui !== undefined ? opts.ui !== null : !!(process.stdin.isTTY && process.stdout.isTTY) && !json;
-        const ui = opts.ui === undefined ? (interactive ? createClackPrompter() : undefined) : (opts.ui ?? undefined);
+        const ui = opts.ui === undefined ? (interactive ? await createClackPrompter() : undefined) : (opts.ui ?? undefined);
         const ctx = makeCtx(args, { ...opts.base, envPath, ui, stdout: out, stderr: err });
 
         if (!cmd) {

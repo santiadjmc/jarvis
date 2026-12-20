@@ -529,3 +529,26 @@ test("status reports a reachable server, an unreachable one and the supervisor s
         assert.match((await s.run(["--help"])).out, /status /);
     });
 });
+
+test("the prompt library is only imported lazily, and only types are imported at the top", () => {
+    const sources = ["ui.ts", "index.ts", join("commands", "menu.ts"), join("commands", "setup.ts")].map(f => readFileSync(join(__dirname, "..", "..", "cli", f), "utf-8"));
+    for (const src of sources) assert.doesNotMatch(src, /^import (?!type)[^\n]*from "@clack\/prompts"/m);
+    assert.match(sources[0], /await import\("@clack\/prompts"\)/);
+});
+
+test("non-interactive commands never load the prompt library", () => {
+    const { spawnSync } = require("node:child_process") as typeof import("node:child_process");
+    const dir = mkdtempSync(join(tmpdir(), "jarvis-noclack-"));
+    const blocker = join(dir, "block.cjs");
+    writeFileSync(blocker, `const M = require("node:module"); const load = M._load; M._load = function (request, ...rest) { if (request.startsWith("@clack/")) throw new Error("clack was loaded"); return load.call(this, request, ...rest); };`);
+    const entry = join(__dirname, "..", "..", "cli", "index.ts");
+    const tsx = require.resolve("tsx/cli");
+    const env = { ...process.env, JARVIS_DATA_DIR: join(dir, "data"), JARVIS_ENV_PATH: join(dir, ".env"), JARVIS_CONFIG_PATH: join(dir, "cfg.json") };
+    const run = (...args: string[]) => spawnSync(process.execPath, ["--require", blocker, tsx, entry, ...args], { env, encoding: "utf-8", timeout: 60000 });
+    const help = run("--help");
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /Usage: jarvis/);
+    const listed = run("config", "list", "--json");
+    assert.equal(listed.status, 0, listed.stderr);
+    assert.ok(Array.isArray(JSON.parse(listed.stdout).settings ?? JSON.parse(listed.stdout)) || typeof JSON.parse(listed.stdout) === "object");
+});

@@ -1,4 +1,4 @@
-import * as clack from "@clack/prompts";
+import type * as ClackModule from "@clack/prompts";
 
 /** Thrown when the user cancels a prompt (Ctrl+C / Esc). */
 export class CancelError extends Error {
@@ -26,12 +26,12 @@ export interface Prompter {
     spinner<R>(message: string, work: () => Promise<R>): Promise<R>;
 }
 
-function unwrap(v: unknown): any {
-    if (clack.isCancel(v)) throw new CancelError();
-    return v;
-}
-
-export function createClackPrompter(): Prompter {
+export async function createClackPrompter(): Promise<Prompter> {
+    const clack: typeof ClackModule = await import("@clack/prompts");
+    const unwrap = (v: unknown): any => {
+        if (clack.isCancel(v)) throw new CancelError();
+        return v;
+    };
     return {
         intro: t => clack.intro(t),
         outro: m => clack.outro(m),
