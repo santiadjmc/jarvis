@@ -12,6 +12,8 @@ import {
     CLOSE_CODES,
     WS_SUBPROTOCOL,
     WS_BEARER_SUBPROTOCOL_PREFIX,
+    encodeBearerSubprotocol,
+    decodeBearerSubprotocol,
     ServerMessageSchema,
     validateServerMessage,
     type ConnectedMessage,
@@ -571,7 +573,7 @@ const TAURI_ORIGINS = ["tauri://localhost", "http://tauri.localhost", "https://t
 
 function subprotocolConnect(key: string, origin?: string): Promise<{ frames: unknown[]; code: number; reason: string; protocol: string }> {
     return new Promise((resolve, reject) => {
-        const ws = new WebSocket(harness.url, [WS_SUBPROTOCOL, `${WS_BEARER_SUBPROTOCOL_PREFIX}${key}`], origin ? { headers: { Origin: origin } } : undefined);
+        const ws = new WebSocket(harness.url, [WS_SUBPROTOCOL, encodeBearerSubprotocol(key)], origin ? { headers: { Origin: origin } } : undefined);
         const frames: unknown[] = [];
         let protocol = "";
         ws.on("open", () => { protocol = ws.protocol; });
@@ -598,7 +600,7 @@ test("subprotocol auth: a bad key is closed with 4003", async () => {
 
 test("subprotocol auth: a key without jarvis.v1 is not accepted", async () => {
     const r = await new Promise<number>((resolve) => {
-        const ws = new WebSocket(harness.url, [`${WS_BEARER_SUBPROTOCOL_PREFIX}${MASTER_KEY}`]);
+        const ws = new WebSocket(harness.url, [encodeBearerSubprotocol(MASTER_KEY)]);
         ws.on("close", code => resolve(code));
         ws.on("error", () => resolve(-1));
     });
@@ -656,6 +658,52 @@ test("JarvisClient.request() rejects immediately on an error frame for its reque
     );
     assert.ok(Date.now() - started < 2000);
     s.close();
+});
+
+test("subprotocol auth: a key shaped like openssl base64 output authenticates and every offered protocol is a valid token", async () => {
+    const key = "Zm9v+YmFy/YmF6cXV4+cXV1eA/Zm9vYmFyYmF6cXV4cXV1eA==";
+    assert.match(key, /[+/=]/);
+    (authService as any).registerKey({ name: "itest-b64", key, role: "user", permissions: ["chat:send"] });
+    const token = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+    const offered = [WS_SUBPROTOCOL, encodeBearerSubprotocol(key)];
+    for (const p of offered) assert.match(p, token);
+    assert.equal(decodeBearerSubprotocol(offered[1]), key);
+    const r = await subprotocolConnect(key, TAURI_ORIGINS[0]);
+    assert.equal(r.protocol, WS_SUBPROTOCOL);
+    assert.equal(assertValid(r.frames[0]).type, "connected");
+    const client = new JarvisClient({ url: harness.url, apiKey: key, authMode: "subprotocol", reconnect: false });
+    assert.ok((await client.connect()).clientId);
+    client.close();
+});
+
+test("subprotocol auth: an undecodable bearer value is closed with 4003 and never logged", async () => {
+    const captured: string[] = [];
+    const out = process.stdout.write.bind(process.stdout);
+    const grab = ((chunk: any, ...rest: any[]) => { captured.push(String(chunk)); return (out as any)(chunk, ...rest); }) as typeof out;
+    process.stdout.write = grab;
+    const junk = "!!not*base64!!";
+    try {
+        const r = await new Promise<{ code: number; protocol: string }>((resolve, reject) => {
+            const ws = new WebSocket(harness.url, [WS_SUBPROTOCOL, `${WS_BEARER_SUBPROTOCOL_PREFIX}${junk}`]);
+            let protocol = "";
+            ws.on("open", () => { protocol = ws.protocol; });
+            ws.on("close", code => resolve({ code, protocol }));
+            ws.on("error", reject);
+        });
+        assert.equal(r.code, CLOSE_CODES.FORBIDDEN);
+    } finally {
+        process.stdout.write = out;
+    }
+    assert.ok(!captured.join("").includes(junk));
+});
+
+test("bearer subprotocol encoding round-trips arbitrary keys", () => {
+    for (const key of ["plain", "a+b/c==", "ключ-ü-密钥", "x".repeat(300)]) {
+        assert.equal(decodeBearerSubprotocol(encodeBearerSubprotocol(key)), key);
+    }
+    assert.equal(decodeBearerSubprotocol(`${WS_BEARER_SUBPROTOCOL_PREFIX}`), null);
+    assert.equal(decodeBearerSubprotocol(`${WS_BEARER_SUBPROTOCOL_PREFIX}a`), null);
+    assert.equal(decodeBearerSubprotocol(`${WS_BEARER_SUBPROTOCOL_PREFIX}a/b=`), null);
 });
 
 test("lockout: repeated bad keys end in close code 4002", async () => {
