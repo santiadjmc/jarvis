@@ -3,6 +3,7 @@ import type { Conversation, ConversationMessage } from "../types/ai";
 import { deriveTitle } from "../utils/sessionTitle";
 import type { MessageRecord } from "./conversationRepository";
 import { repos } from "./repositories";
+import { decodeImageRefs, encodeImageRefs } from "../attachments/refs";
 
 export interface SessionSnapshot {
     id: string;
@@ -77,7 +78,7 @@ export function persistMessage(conv: Conversation, message: ConversationMessage)
             toolCallId: message.tool_call_id ?? null,
             promptTokens: message.usage?.promptTokens ?? null,
             completionTokens: message.usage?.completionTokens ?? null,
-            imageRef: message.imageRef ?? null,
+            imageRef: encodeImageRefs(message.images),
         });
         if (conv.provenance?.tainted) conversations.markTainted(conv.id);
         if (message.role === "user" && !conv.title) {
@@ -106,7 +107,8 @@ function toConversationMessage(r: MessageRecord): ConversationMessage {
     if (r.toolResults) message.toolResults = r.toolResults;
     if (r.toolName) message.tool_name = r.toolName;
     if (r.toolCallId) message.tool_call_id = r.toolCallId;
-    if (r.imageRef) message.imageRef = r.imageRef;
+    const images = decodeImageRefs(r.imageRef);
+    if (images.length > 0) message.images = images;
     if (r.promptTokens !== null && r.completionTokens !== null) message.usage = { promptTokens: r.promptTokens, completionTokens: r.completionTokens };
     return message;
 }

@@ -32,6 +32,12 @@ import {
     taintedRunTools, type ProvenanceState,
 } from "../utils/provenance";
 import { checkOutbound, isLocalDataSource, recordLocalData, redactSecrets } from "../utils/egressGuard";
+import { AttachmentError, prepareAttachments, renderTextAttachments, storePreparedImages, type PreparedAttachments } from "../attachments/prepare";
+import { loadImageContext } from "../attachments/context";
+import { getAttachmentMeta, isValidRef } from "../attachments/store";
+import { thinkingRequest } from "./thinking";
+import { formatBytes, providerImageLimit } from "../attachments/limits";
+import type { ImageRef, ThinkingBlock } from "../types/ai";
 
 const APPROVAL_TIMEOUT_MS = 60000;
 const DEVICE_TOOL_TIMEOUT_MS = 90000;
@@ -92,6 +98,17 @@ class AIOrchestrator {
             return;
         }
 
+        let prepared: PreparedAttachments = { images: [], texts: [] };
+        try {
+            if (message.attachments?.length) prepared = await prepareAttachments(message.attachments);
+        } catch (err: any) {
+            if (err instanceof AttachmentError) {
+                this.sendError(client.id, err.code, err.message, requestId);
+                return;
+            }
+            throw err;
+        }
+
         // One turn at a time per conversation, in arrival order (dev M10).
         let waited = false;
         const outcome = this.chatQueue.enqueue(this.laneKey(identity, sessionKey), requestId, client.id, async () => {
@@ -99,7 +116,7 @@ class AIOrchestrator {
                 Log.info("Dropping queued chat: client disconnected", { clientId: client.id, requestId });
                 return;
             }
-            await this.runChatTurn(client, message, identity, sessionKey);
+            await this.runChatTurn(client, message, identity, sessionKey, prepared);
         });
         if (outcome.status === "full") {
             Log.warn("Chat rejected: conversation queue full", { clientId: client.id, requestId, limit: outcome.limit });
@@ -151,7 +168,7 @@ class AIOrchestrator {
         return false;
     }
 
-    private async runChatTurn(client: AuthenticatedClient, message: any, identity: string, sessionKey: string): Promise<void> {
+    private async runChatTurn(client: AuthenticatedClient, message: any, identity: string, sessionKey: string, prepared: PreparedAttachments): Promise<void> {
         const requestId = message.id as string;
         const abort = new AbortController();
         streamManager.create(client.id, "", message.model || "", abort, requestId);
@@ -177,6 +194,31 @@ class AIOrchestrator {
             return;
         }
         const model = route.model;
+        if (prepared.images.length > 0 && !modelManager.supports(model, "vision")) {
+            streamManager.complete(requestId);
+            this.sendError(client.id, "MODEL_NO_VISION", `Model ${model} does not accept images. Pick a vision-capable model or remove the image.`, requestId);
+            return;
+        }
+        const imageLimit = providerImageLimit(this.providerTypeOf(model));
+        const oversize = prepared.images.find(img => img.size > imageLimit);
+        if (oversize) {
+            streamManager.complete(requestId);
+            this.sendError(client.id, "ATTACHMENT_TOO_LARGE", `"${oversize.name}" is ${formatBytes(oversize.size)}, over the ${formatBytes(imageLimit)} image limit of ${model}'s provider.`, requestId);
+            return;
+        }
+        let images: ImageRef[] = [];
+        try {
+            images = await storePreparedImages(prepared.images);
+        } catch (err: any) {
+            streamManager.complete(requestId);
+            Log.error("Storing attachments failed", err);
+            this.sendError(client.id, "HANDLER_ERROR", "Could not store the attachment on the server.", requestId);
+            return;
+        }
+        const typed: string = message.content || "";
+        const userContent = prepared.texts.length > 0
+            ? (typed ? `${typed}\n\n` : "") + renderTextAttachments(prepared.texts)
+            : typed;
         const keepAlive = route.tier === "deep" ? 0 : -1;
         const systemPrompt = composeSystemPrompt(message.systemPrompt);
 
@@ -192,9 +234,10 @@ class AIOrchestrator {
 
         conversationManager.addMessage(conversation.id, {
             role: "user",
-            content: message.content,
+            content: userContent,
             timestamp: Date.now(),
             model,
+            ...(images.length > 0 ? { images } : {}),
         });
 
         if (message.voice === true) this.voiceRequests.add(requestId);
@@ -206,7 +249,7 @@ class AIOrchestrator {
         }
 
         this.sendStatus(client.id, "thinking", requestId, undefined, { tier: route.tier, model });
-        await this.runAgent(client, conversation.id, model, keepAlive, route.tier, requestId, abort, message.stream !== false);
+        await this.runAgent(client, conversation.id, model, keepAlive, route.tier, requestId, abort, message.stream !== false, message.thinking === true);
     }
 
     private async runAgent(
@@ -218,6 +261,7 @@ class AIOrchestrator {
         existingStreamId?: string,
         existingAbort?: AbortController,
         streaming = true,
+        thinkingFlag = false,
     ): Promise<void> {
         const abortController = existingAbort ?? new AbortController();
         const streamId = existingStreamId ?? streamManager.create(client.id, conversationId, model, abortController);
@@ -270,11 +314,13 @@ class AIOrchestrator {
                     }
                 }
 
-                const messages = promptBuilder.buildAgentMessages(conversation.messages, toolDefs, systemPrompt);
+                const imageContext = await loadImageContext(conversation.messages, modelManager.supports(model, "vision"), providerImageLimit(this.providerTypeOf(model)));
+                const messages = promptBuilder.buildAgentMessages(conversation.messages, toolDefs, systemPrompt, imageContext);
 
                 let assistantContent = "";
                 let sawToolCalls = false;
                 let toolCalls: OllamaToolCall[] = [];
+                let thinkingBlocks: ThinkingBlock[] | undefined;
 
                 const tokenStream = llmClient.chatStream({
                     model,
@@ -283,6 +329,7 @@ class AIOrchestrator {
                     signal: abortController.signal,
                     keepAlive,
                     tools: toolDefs,
+                    thinking: thinkingRequest(model, tier === "deep", thinkingFlag),
                 });
 
                 for await (const chunk of tokenStream) {
@@ -318,6 +365,7 @@ class AIOrchestrator {
                         sawToolCalls = true;
                         toolCalls = chunk.toolCalls as OllamaToolCall[];
                     }
+                    if (chunk.thinkingBlocks?.length) thinkingBlocks = chunk.thinkingBlocks;
                 }
 
                 if (abortController.signal.aborted) {
@@ -333,6 +381,7 @@ class AIOrchestrator {
                         timestamp: Date.now(),
                         model,
                         toolCalls,
+                        ...(thinkingBlocks ? { thinkingBlocks } : {}),
                     });
 
                     this.sendStatus(client.id, "tool_calling", streamId);
@@ -360,7 +409,7 @@ class AIOrchestrator {
                 const fallback = modelManager.getFallback();
                 if (fallback && fallback !== model) {
                     Log.info("Retrying with fallback model", { fallback, original: model });
-                    return this.runAgent(client, conversationId, fallback, -1, tier, streamId, abortController, streaming);
+                    return this.runAgent(client, conversationId, fallback, -1, tier, streamId, abortController, streaming, thinkingFlag);
                 }
             }
 
@@ -490,14 +539,32 @@ class AIOrchestrator {
             const payload = toolRegistry.sendable(name, result, { requestId, callId });
             connectionManager.send(client.id, JSON.stringify(payload));
 
+            const toolImages = await this.toolResultImages(result);
             conversationManager.addMessage(conversationId, {
                 role: "tool",
                 content: this.toolResultForModel(conversationId, name, result),
                 timestamp: Date.now(),
                 tool_name: name,
                 tool_call_id: callId,
+                ...(toolImages.length > 0 ? { images: toolImages } : {}),
             });
         }
+    }
+
+    private providerTypeOf(model: string): string {
+        try {
+            return llmClient.getRegistry().resolve(model).adapter.type;
+        } catch {
+            return "openai-compatible";
+        }
+    }
+
+    private async toolResultImages(result: ToolResult): Promise<ImageRef[]> {
+        const data = result.data as { ref?: unknown; name?: unknown; mime?: unknown } | null | undefined;
+        if (!result.success || !data || typeof data !== "object" || !isValidRef(data.ref)) return [];
+        const meta = await getAttachmentMeta(data.ref);
+        if (!meta || !meta.mime.startsWith("image/")) return [];
+        return [{ ref: meta.ref, name: meta.name, mime: meta.mime }];
     }
 
     private async executeDeviceTool(

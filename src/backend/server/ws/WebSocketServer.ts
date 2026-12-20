@@ -12,6 +12,7 @@ import MessageRouter from "./MessageRouter";
 import authService from "../../auth/AuthService";
 import Log from "../../Log";
 import { originAllowed } from "../origins";
+import { wsMaxPayloadBytes } from "../../attachments/limits";
 
 /** Close reason (max 123 bytes) for clients that still send ?key=. */
 export const LEGACY_QUERY_KEY_MESSAGE = "Outdated client: ?key= is no longer accepted. Update the app so it sends Authorization: Bearer <key>.";
@@ -22,7 +23,7 @@ export const SERVER_FEATURES = ["history", "models", "subagents", "proactive"];
 
 class JarvisWebSocketServer {
     private wss: WSServer | null = null;
-    private readonly MAX_PAYLOAD = 4 * 1024 * 1024;
+    private readonly MAX_PAYLOAD = wsMaxPayloadBytes();
     private readonly MAX_AUTH_FAILURES = 10;
     private readonly AUTH_FAILURE_WINDOW_MS = 60000;
     private authFailures = new Map<string, { count: number; resetAt: number }>();
@@ -32,9 +33,13 @@ class JarvisWebSocketServer {
         return originAllowed(origin);
     }
 
-    private isLockedOut(ip: string): boolean {
+    isLockedOut(ip: string): boolean {
         const entry = this.authFailures.get(ip);
         return !!entry && Date.now() < entry.resetAt && entry.count >= this.MAX_AUTH_FAILURES;
+    }
+
+    clearAuthFailures(ip: string): void {
+        this.authFailures.delete(ip);
     }
 
     private pruneAuthFailures(now: number): void {
@@ -43,7 +48,7 @@ class JarvisWebSocketServer {
         }
     }
 
-    private registerAuthFailure(ip: string): boolean {
+    registerAuthFailure(ip: string): boolean {
         const now = Date.now();
         if (this.authFailures.size > 1000) this.pruneAuthFailures(now);
         const entry = this.authFailures.get(ip);

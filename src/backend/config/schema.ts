@@ -2,6 +2,16 @@ import { z } from "zod";
 
 export const PROVIDER_TYPES = ["anthropic", "openai", "openai-compatible"] as const;
 export type ProviderType = (typeof PROVIDER_TYPES)[number];
+export const PROVIDER_CAPABILITIES: Record<ProviderType, { embeddings: boolean }> = {
+    anthropic: { embeddings: false },
+    openai: { embeddings: true },
+    "openai-compatible": { embeddings: true },
+};
+
+export function providerSupportsEmbeddings(type: ProviderType): boolean {
+    return PROVIDER_CAPABILITIES[type].embeddings;
+}
+
 export const AUTH_MODES = ["api-key", "none"] as const;
 export type AuthMode = (typeof AUTH_MODES)[number];
 export const CAPABILITIES = ["chat", "tools", "vision", "reasoning", "embedding"] as const;
@@ -82,12 +92,11 @@ export const JarvisConfigSchema = z.object({
     if (cfg.defaultProvider && !ids.has(cfg.defaultProvider)) {
         ctx.addIssue({ code: "custom", path: ["defaultProvider"], message: `unknown provider "${cfg.defaultProvider}"` });
     }
-    // Anthropic has no embeddings API.
     const emb = cfg.roles.embedding;
     if (emb) {
         const p = cfg.providers.find(x => x.id === emb.split("/")[0]);
-        if (p?.type === "anthropic") {
-            ctx.addIssue({ code: "custom", path: ["roles", "embedding"], message: "Anthropic has no embeddings API; point the embedding role at an openai or openai-compatible provider" });
+        if (p && !providerSupportsEmbeddings(p.type)) {
+            ctx.addIssue({ code: "custom", path: ["roles", "embedding"], message: `Provider "${p.id}" (${p.type}) has no embeddings API; point the embedding role at an openai or openai-compatible provider` });
         }
     }
 });

@@ -75,8 +75,9 @@ test("anthropic: conversation always starts with a user turn; tools use input_sc
     assert.equal(messages[0].role, "user");
     assert.deepEqual(toAnthropicTools(TOOLS), [{ name: "get_time", description: "Current time", input_schema: TOOLS[0].function.parameters }]);
     assert.equal(toAnthropicTools([{ type: "function", function: { name: "x", description: "", parameters: {} } }])[0].input_schema.type, "object");
-    const img = toAnthropicMessages([{ role: "user", content: "see", images: ["/9j/AAAA"] }]).messages[0].content[0] as any;
+    const img = toAnthropicMessages([{ role: "user", content: "see", images: [{ mime: "image/jpeg", data: "/9j/AAAA" }] }]).messages[0].content[0] as any;
     assert.equal(img.source.media_type, "image/jpeg");
+    assert.equal(img.source.data, "/9j/AAAA");
 });
 
 test("anthropic: request body (max_tokens required, top-level system, stop_sequences) and API-key headers", async () => {
@@ -91,7 +92,7 @@ test("anthropic: request body (max_tokens required, top-level system, stop_seque
     assert.equal(c.headers.Authorization, undefined);
     assert.equal(c.headers["anthropic-beta"], undefined);
     assert.equal(c.headers["User-Agent"], "Jarvis");
-    assert.equal(c.body.system, "S");
+    assert.deepEqual(c.body.system, [{ type: "text", text: "S", cache_control: { type: "ephemeral" } }]);
     assert.equal(c.body.max_tokens, 8192);
     assert.equal(c.body.stream, false);
     assert.equal(c.body.temperature, 0.2);
@@ -158,7 +159,7 @@ test("anthropic: api key is sent as x-api-key with honest identity, no system-pr
     assert.equal(h.Authorization, undefined);
     assert.equal(h["User-Agent"], "Jarvis");
     assert.deepEqual(Object.keys(h).filter(k => /claude|client/i.test(k)), []);
-    assert.equal(calls[0].body.system, "S", "system prompt is passed through untouched");
+    assert.deepEqual(calls[0].body.system, [{ type: "text", text: "S", cache_control: { type: "ephemeral" } }], "system prompt text is passed through untouched");
     const k = new AnthropicAdapter({ id: "c" }, { apiKey: "sk-ant-api03-k" });
     assert.deepEqual(Object.keys(k.headers()).sort(), ["User-Agent", "anthropic-version", "x-api-key"]);
 });

@@ -4,18 +4,29 @@ export const SubagentStatusSchema = z.enum(["queued", "running", "succeeded", "f
 
 export const ModelRoleSchema = z.enum(["fast", "deep", "embedding", "subagent"]);
 
+export const MAX_CHAT_ATTACHMENTS = 8;
+
+export const AttachmentSchema = z.object({
+    name: z.string().min(1).max(255),
+    mime: z.string().min(1).max(127),
+    data: z.string().min(1).optional(),
+    ref: z.string().min(1).max(128).optional(),
+}).refine(a => (a.data === undefined) !== (a.ref === undefined), { message: "an attachment needs exactly one of data or ref" });
+
 export const ChatMessageSchema = z.object({
     type: z.literal("chat"),
     id: z.string().uuid(),
-    content: z.string().min(1).max(32000),
+    content: z.string().max(32000).default(""),
     sessionId: z.string().optional(),
     model: z.string().optional(),
     systemPrompt: z.string().max(8000).optional(),
     tier: z.enum(["auto", "fast", "deep"]).optional(),
+    thinking: z.boolean().optional(),
+    attachments: z.array(AttachmentSchema).max(MAX_CHAT_ATTACHMENTS).optional(),
     stream: z.boolean().optional().default(true),
     voice: z.boolean().optional().default(false),
     timestamp: z.number(),
-});
+}).refine(m => m.content.length > 0 || (m.attachments?.length ?? 0) > 0, { message: "content is required unless the message has attachments", path: ["content"] });
 
 export const VoiceMessageSchema = z.object({
     type: z.literal("voice"),

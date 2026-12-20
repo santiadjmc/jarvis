@@ -36,6 +36,14 @@ export function toWireMessage(msg: OllamaMessage): Record<string, unknown> {
         return wire;
     }
 
+    if (msg.role === "user" && msg.images && msg.images.length > 0) {
+        const parts: Array<Record<string, unknown>> = [];
+        if (msg.content) parts.push({ type: "text", text: msg.content });
+        for (const img of msg.images) parts.push({ type: "image_url", image_url: { url: `data:${img.mime};base64,${img.data}` } });
+        wire.content = parts;
+        return wire;
+    }
+
     wire.content = msg.content ?? "";
     if (msg.role === "tool") {
         wire.tool_call_id = msg.tool_call_id || msg.tool_name || "unknown";

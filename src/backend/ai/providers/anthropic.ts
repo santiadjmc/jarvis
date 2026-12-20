@@ -1,5 +1,5 @@
-import type { OllamaChatOptions, OllamaMessage, OllamaTool } from "../../types/ai";
-import type { ProviderConfig } from "../../config/schema";
+import type { ImagePart, OllamaChatOptions, OllamaMessage, OllamaTool, ThinkingBlock } from "../../types/ai";
+import { providerSupportsEmbeddings, type ProviderConfig } from "../../config/schema";
 import { createDispatcher, defaultFetch, finalizeToolCalls, jsonRequest, readSse, trimTrailingSlash, type PendingToolCall } from "./http";
 import {
     UnsupportedOperationError,
@@ -18,17 +18,34 @@ export function redactSecrets(text: string, secret?: string): string {
     return out;
 }
 const DEFAULT_MAX_TOKENS = 8192;
+const MIN_THINKING_BUDGET = 1024;
+const EPHEMERAL = { type: "ephemeral" } as const;
+const THINKING_MODEL = /^claude-(3-7|(opus|sonnet|haiku)-[4-9]|[4-9])/;
 
+type CacheControl = typeof EPHEMERAL;
 type Block =
-    | { type: "text"; text: string }
-    | { type: "image"; source: { type: "base64"; media_type: string; data: string } }
-    | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
-    | { type: "tool_result"; tool_use_id: string; content: string };
+    | { type: "text"; text: string; cache_control?: CacheControl }
+    | { type: "image"; source: { type: "base64"; media_type: string; data: string }; cache_control?: CacheControl }
+    | { type: "tool_use"; id: string; name: string; input: Record<string, unknown>; cache_control?: CacheControl }
+    | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean; cache_control?: CacheControl }
+    | ThinkingBlock;
 export interface AnthropicMessage { role: "user" | "assistant"; content: Block[] }
 
-function imageBlock(data: string): Block {
-    const mediaType = data.startsWith("/9j/") ? "image/jpeg" : data.startsWith("R0lGOD") ? "image/gif" : data.startsWith("UklGR") ? "image/webp" : "image/png";
-    return { type: "image", source: { type: "base64", media_type: mediaType, data } };
+export function supportsExtendedThinking(model: string): boolean {
+    return THINKING_MODEL.test(model);
+}
+
+const CONTEXT_WINDOWS: Array<[RegExp, number]> = [
+    [/^claude-(instant|2\.0)/, 100000],
+    [/^claude-/, 200000],
+];
+
+export function knownContextWindow(model: string): number | undefined {
+    return CONTEXT_WINDOWS.find(([pattern]) => pattern.test(model))?.[1];
+}
+
+function imageBlock(img: ImagePart): Block {
+    return { type: "image", source: { type: "base64", media_type: img.mime, data: img.data } };
 }
 
 /** Map Jarvis' (OpenAI-shaped) messages to Anthropic's: system hoisted, tool results as user blocks, same-role turns merged. */
@@ -59,14 +76,16 @@ export function toAnthropicMessages(messages: OllamaMessage[]): { system: string
             if (msg.content) blocks.push({ type: "text", text: msg.content });
             push("user", blocks);
         } else if (msg.role === "assistant") {
-            const blocks: Block[] = [];
+            const blocks: Block[] = [...(msg.thinking_blocks || [])];
             if (msg.content) blocks.push({ type: "text", text: msg.content });
             (msg.tool_calls || []).forEach((call, i) => {
                 blocks.push({ type: "tool_use", id: call.id || `call_${i}`, name: call.function.name, input: call.function.arguments ?? {} });
             });
             push("assistant", blocks);
         } else if (msg.role === "tool") {
-            pushToolResult({ type: "tool_result", tool_use_id: msg.tool_call_id || msg.tool_name || "unknown", content: msg.content ?? "" });
+            const result: Block = { type: "tool_result", tool_use_id: msg.tool_call_id || msg.tool_name || "unknown", content: msg.content ?? "" };
+            if (msg.is_error) result.is_error = true;
+            pushToolResult(result);
         }
     }
     if (out.length === 0 || out[0].role !== "user") out.unshift({ role: "user", content: [{ type: "text", text: "(start)" }] });
@@ -91,7 +110,7 @@ export function normalizeStopReason(r: string | null | undefined): string {
 export class AnthropicAdapter implements ProviderAdapter {
     readonly id: string;
     readonly type = "anthropic" as const;
-    readonly supportsEmbeddings = false;
+    readonly supportsEmbeddings = providerSupportsEmbeddings("anthropic");
     private baseUrl: string;
     private apiKey: string;
     private fetchImpl: FetchLike;
@@ -128,19 +147,43 @@ export class AnthropicAdapter implements ProviderAdapter {
         return new Error(raw);
     }
 
+    private thinkingBudget(options: OllamaChatOptions, messages: AnthropicMessage[]): number | null {
+        const request = options.thinking;
+        if (!request || !(request.force || supportsExtendedThinking(options.model))) return null;
+        const lastAssistant = [...messages].reverse().find(m => m.role === "assistant");
+        if (lastAssistant?.content.some(b => b.type === "tool_use") && !(lastAssistant.content[0]?.type === "thinking" || lastAssistant.content[0]?.type === "redacted_thinking")) return null;
+        return Math.max(MIN_THINKING_BUDGET, Math.floor(request.budgetTokens));
+    }
+
     buildBody(options: OllamaChatOptions, stream: boolean): Record<string, unknown> {
         const { system, messages } = toAnthropicMessages(options.messages);
+        const budget = this.thinkingBudget(options, messages);
+        let maxTokens = options.options?.num_predict && options.options.num_predict > 0 ? options.options.num_predict : DEFAULT_MAX_TOKENS;
+        if (budget !== null) maxTokens = Math.max(maxTokens, budget + DEFAULT_MAX_TOKENS);
+
+        const last = messages[messages.length - 1];
+        const tail = last?.content[last.content.length - 1];
+        if (tail && tail.type !== "thinking" && tail.type !== "redacted_thinking") tail.cache_control = EPHEMERAL;
+
         const body: Record<string, unknown> = {
             model: options.model,
-            max_tokens: options.options?.num_predict && options.options.num_predict > 0 ? options.options.num_predict : DEFAULT_MAX_TOKENS,
+            max_tokens: maxTokens,
             messages,
             stream,
         };
-        if (system) body.system = system;
-        if (options.tools && options.tools.length > 0) body.tools = toAnthropicTools(options.tools);
-        if (options.options?.temperature !== undefined) body.temperature = options.options.temperature;
-        else if (options.options?.top_p !== undefined) body.top_p = options.options.top_p; // newer models reject both together
-        if (options.options?.top_k !== undefined) body.top_k = options.options.top_k;
+        if (system) body.system = [{ type: "text", text: system, cache_control: EPHEMERAL }];
+        if (options.tools && options.tools.length > 0) {
+            const tools: Array<Record<string, unknown>> = toAnthropicTools(options.tools);
+            tools[tools.length - 1].cache_control = EPHEMERAL;
+            body.tools = tools;
+        }
+        if (budget !== null) {
+            body.thinking = { type: "enabled", budget_tokens: budget };
+        } else {
+            if (options.options?.temperature !== undefined) body.temperature = options.options.temperature;
+            else if (options.options?.top_p !== undefined) body.top_p = options.options.top_p;
+            if (options.options?.top_k !== undefined) body.top_k = options.options.top_k;
+        }
         if (options.options?.stop?.length) body.stop_sequences = options.options.stop;
         return body;
     }
@@ -154,6 +197,7 @@ export class AnthropicAdapter implements ProviderAdapter {
     async *chatStream(options: OllamaChatOptions): AsyncGenerator<ChatStreamChunk> {
         const res = await this.req("/v1/messages", this.buildBody(options, true), "POST", options.signal);
         const pending = new Map<number, PendingToolCall>();
+        const thinkingBlocks = new Map<number, { thinking: string; signature: string; redacted?: string }>();
         let promptTokens = 0;
         let completionTokens = 0;
         let stopReason: string | undefined;
@@ -170,10 +214,19 @@ export class AnthropicAdapter implements ProviderAdapter {
             } else if (type === "content_block_start") {
                 const cb = data.content_block;
                 if (cb?.type === "tool_use") pending.set(data.index, { id: cb.id, name: cb.name, args: "" });
+                else if (cb?.type === "thinking") thinkingBlocks.set(data.index, { thinking: cb.thinking || "", signature: cb.signature || "" });
+                else if (cb?.type === "redacted_thinking") thinkingBlocks.set(data.index, { thinking: "", signature: "", redacted: cb.data || "" });
             } else if (type === "content_block_delta") {
                 const d = data.delta || {};
                 if (d.type === "text_delta" && d.text) yield { content: d.text, thinking: "", done: false };
-                else if (d.type === "thinking_delta" && d.thinking) yield { content: "", thinking: d.thinking, done: false };
+                else if (d.type === "thinking_delta" && d.thinking) {
+                    const block = thinkingBlocks.get(data.index);
+                    if (block) block.thinking += d.thinking;
+                    yield { content: "", thinking: d.thinking, done: false };
+                } else if (d.type === "signature_delta" && d.signature) {
+                    const block = thinkingBlocks.get(data.index);
+                    if (block) block.signature = d.signature;
+                }
                 else if (d.type === "input_json_delta") {
                     const p = pending.get(data.index);
                     if (p) p.args += d.partial_json || "";
@@ -197,6 +250,12 @@ export class AnthropicAdapter implements ProviderAdapter {
             stopReason: normalizeStopReason(stopReason),
         };
         if (pending.size > 0) final.toolCalls = finalizeToolCalls(pending);
+        const completed: ThinkingBlock[] = [];
+        for (const [, block] of [...thinkingBlocks.entries()].sort((a, b) => a[0] - b[0])) {
+            if (block.redacted !== undefined) completed.push({ type: "redacted_thinking", data: block.redacted });
+            else if (block.signature) completed.push({ type: "thinking", thinking: block.thinking, signature: block.signature });
+        }
+        if (completed.length > 0) final.thinkingBlocks = completed;
         yield final;
     }
 
@@ -209,9 +268,11 @@ export class AnthropicAdapter implements ProviderAdapter {
         let after: string | undefined;
         for (let page = 0; page < 10; page++) {
             const res = await this.req(`/v1/models?limit=100${after ? `&after_id=${encodeURIComponent(after)}` : ""}`, undefined, "GET");
-            const json = await res.json() as { data?: Array<{ id?: string; display_name?: string }>; has_more?: boolean; last_id?: string };
+            const json = await res.json() as { data?: Array<{ id?: string; display_name?: string; max_input_tokens?: number }>; has_more?: boolean; last_id?: string };
             for (const m of json.data || []) {
-                if (typeof m.id === "string") out.push({ id: m.id, displayName: m.display_name, kind: "chat" });
+                if (typeof m.id !== "string") continue;
+                const reported = typeof m.max_input_tokens === "number" && m.max_input_tokens > 0 ? m.max_input_tokens : undefined;
+                out.push({ id: m.id, displayName: m.display_name, kind: "chat", contextWindow: reported ?? knownContextWindow(m.id) });
             }
             if (!json.has_more || !json.last_id) break;
             after = json.last_id;

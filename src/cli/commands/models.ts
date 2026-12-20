@@ -1,5 +1,5 @@
 import { deleteModel, discoverModels, getConfig, saveModel, setRoleAssignment } from "../../backend/config/admin";
-import type { ModelEntry, Roles } from "../../backend/config/schema";
+import { providerSupportsEmbeddings, type ModelEntry, type Roles } from "../../backend/config/schema";
 import type { DiscoveredModel } from "../../backend/ai/providers/types";
 import { adminOpts, applyChange, emit, restartNotice, type Ctx } from "../context";
 import { UsageError, flagStr } from "../args";
@@ -62,7 +62,8 @@ export async function assignRolesInteractive(ctx: Ctx): Promise<void> {
     const hints: Record<RoleName, string> = { fast: "routine chat (always loaded)", deep: "reasoning-heavy tasks", embedding: "memory recall (not Anthropic)", subagent: "delegated subagents (optional)" };
     for (const role of ROLE_NAMES) {
         const optional = role === "embedding" || role === "subagent";
-        const pool = role === "embedding" ? cfg.models.filter(m => m.capabilities?.includes("embedding") || !m.capabilities?.length).map(m => m.ref) : refs;
+        const canEmbed = (ref: string) => { const p = cfg.providers.find(x => x.id === ref.split("/")[0]); return !p || providerSupportsEmbeddings(p.type); };
+        const pool = role === "embedding" ? cfg.models.filter(m => (m.capabilities?.includes("embedding") || !m.capabilities?.length) && canEmbed(m.ref)).map(m => m.ref) : refs;
         ctx.ui!.info(`${role}: ${hints[role]}`);
         const v = await chooseRole(ctx, role, cfg.roles[role], pool.length ? pool : refs, optional);
         if (v !== cfg.roles[role]) applyChange(ctx, () => setRoleAssignment(role, v, adminOpts(ctx)));
