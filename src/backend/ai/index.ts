@@ -90,7 +90,7 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
 
         // One turn at a time per conversation, in arrival order (dev M10).
         let waited = false;
-        const outcome = this.chatQueue.enqueue(`${identity}\u0000${sessionKey}`, requestId, client.id, async () => {
+        const outcome = this.chatQueue.enqueue(this.laneKey(identity, sessionKey), requestId, client.id, async () => {
             if (waited && !connectionManager.get(client.id)) {
                 Log.info("Dropping queued chat: client disconnected", { clientId: client.id, requestId });
                 return;
@@ -113,6 +113,23 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
             this.sendStatus(client.id, "thinking", requestId, `Queued: waiting for ${outcome.ahead} earlier message(s) to finish`);
         }
         await outcome.done;
+    }
+
+    private laneKey(owner: string, sessionKey: string): string {
+        return `${owner}\u0000${sessionKey}`;
+    }
+
+    dropClientTurns(clientId: string): number {
+        return this.chatQueue.cancelClient(clientId).length;
+    }
+
+    cancelSessionTurns(owner: string, sessionId: string): Array<{ requestId: string; clientId: string }> {
+        const key = this.laneKey(owner, sessionId);
+        const cancelled = this.chatQueue.dropWaiting(key);
+        const active = this.chatQueue.activeRequest(key);
+        const stream = active ? streamManager.get(active) : undefined;
+        if (active && stream && this.cancelStream(active)) cancelled.push({ requestId: active, clientId: stream.clientId });
+        return cancelled;
     }
 
     /** Cancels a chat that is still waiting in its conversation queue. True if the cancel was handled. */
