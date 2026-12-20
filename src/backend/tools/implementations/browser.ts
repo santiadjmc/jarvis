@@ -1,15 +1,8 @@
-import { randomUUID } from "crypto";
-import { mkdir, writeFile } from "fs/promises";
-import { join } from "path";
-import { homedir } from "os";
+import { saveAttachment } from "../../attachments/store";
 import { openPage, getPage, closePage, listPageIds } from "../../agent/Browser/browserSession";
 import type { ToolContext, ToolResult, ToolSpec } from "../types";
 
 const ACTION_TIMEOUT_MS = 15000;
-
-function screenshotDir(): string {
-    return join(process.env.JARVIS_DATA_DIR || join(homedir(), ".local", "share", "jarvis"), "screenshots");
-}
 
 function describeLaunchError(err: any): string {
     const message = String(err?.message || err);
@@ -143,7 +136,7 @@ const browserExtractText: ToolSpec = {
 
 const browserScreenshot: ToolSpec = {
     name: "browser_screenshot",
-    description: "Take a screenshot of an open browser page and save it to disk, returning the file path.",
+    description: "Take a screenshot of an open browser page. The image is stored by the server and shown to the user; returns its ref, and a vision-capable model also receives the image on the next step.",
     category: "web",
     requiresApproval: false,
     timeoutMs: ACTION_TIMEOUT_MS + 5000,
@@ -161,11 +154,8 @@ const browserScreenshot: ToolSpec = {
         try {
             const page = getPage(pageId);
             const buffer = await page.screenshot({ fullPage: params.fullPage === true, type: "png" });
-            const dir = screenshotDir();
-            await mkdir(dir, { recursive: true });
-            const path = join(dir, `${randomUUID()}.png`);
-            await writeFile(path, buffer);
-            return { success: true, data: { pageId, path, bytes: buffer.length } };
+            const stored = await saveAttachment(Buffer.from(buffer), { name: `screenshot-${pageId}.png`, mime: "image/png" });
+            return { success: true, data: { pageId, ref: stored.ref, name: stored.name, mime: stored.mime, bytes: stored.size } };
         } catch (err: any) {
             return { success: false, data: null, error: err.message };
         }
