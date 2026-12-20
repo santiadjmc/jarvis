@@ -15,6 +15,10 @@ export function dataDir(env: EnvLike = process.env): string {
     return env.JARVIS_DATA_DIR || join(homedir(), ".local", "share", "jarvis");
 }
 
+export function logDir(env: EnvLike = process.env): string {
+    return env.JARVIS_LOG_DIR?.trim() || join(dataDir(env), "logs");
+}
+
 /** Non-secret config file. Override with JARVIS_CONFIG_PATH; defaults to <data dir>/jarvis.config.json. */
 export function configPath(env: EnvLike = process.env): string {
     return env.JARVIS_CONFIG_PATH?.trim() || join(dataDir(env), DEFAULT_CONFIG_FILENAME);

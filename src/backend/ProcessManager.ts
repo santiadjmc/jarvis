@@ -4,6 +4,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { emitKeypressEvents } from "readline";
 import figlet from "figlet";
+import { dataDir, logDir } from "./config/jarvisConfig";
 import type { ProcessManagerOptions } from "./types/processManager";
 
 const color = (code: number) => (s: string) => `\u001b[${code}m${s}\u001b[0m`;
@@ -18,36 +19,34 @@ type PMState = "starting" | "running" | "restarting" | "shuttingDown" | "stopped
 const RESTART_WINDOW_MS = 3600000;
 const OUTPUT_BUFFER_LIMIT = 64 * 1024;
 const MAX_LOG_BYTES = 5 * 1024 * 1024;
-const RUNTIME_STATE_FILE = path.join(process.cwd(), "boots.runtime.json");
-
-function readRebootRequested(): boolean {
-    try {
-        if (!fs.existsSync(RUNTIME_STATE_FILE)) return false;
-        const state = JSON.parse(fs.readFileSync(RUNTIME_STATE_FILE, "utf8"));
-        return state?.rebooting === true;
-    } catch {
-        return false;
-    }
+export function stateDir(env: NodeJS.ProcessEnv = process.env): string {
+    return path.join(dataDir(env), "run");
 }
 
-function clearRebootRequested(): void {
+export function statePaths(env: NodeJS.ProcessEnv = process.env): { dir: string; pid: string; status: string; failure: string } {
+    const dir = stateDir(env);
+    return { dir, pid: path.join(dir, "pm.pid"), status: path.join(dir, "pm.status.json"), failure: path.join(dir, "CRITICAL_FAILURE.txt") };
+}
+
+export function resolveTsx(): string | null {
     try {
-        fs.writeFileSync(RUNTIME_STATE_FILE, JSON.stringify({}));
+        return require.resolve("tsx/cli");
     } catch {
+        return null;
     }
 }
 
 export function pickRunner(
     script: string,
     exists: (p: string) => boolean,
-    available: (cmd: string, args: string[]) => boolean
+    tsx: () => string | null = resolveTsx
 ): { cmd: string; args: string[] } | null {
     const jsFile = script.replace(/\.ts$/, ".js");
     if (exists(script)) {
-        if (available("npx", ["--no-install", "ts-node", "--version"])) return { cmd: "npx", args: ["ts-node", script] };
-        if (available("npx", ["--no-install", "tsx", "--version"])) return { cmd: "npx", args: ["tsx", script] };
+        const cli = tsx();
+        if (cli) return { cmd: process.execPath, args: [cli, script] };
     }
-    if (exists(jsFile)) return { cmd: "node", args: [jsFile] };
+    if (exists(jsFile)) return { cmd: process.execPath, args: [jsFile] };
     return null;
 }
 
@@ -77,10 +76,8 @@ export function decideRestart(args: {
     maxRestarts: number;
     elapsedSinceLastCrash: number;
     restartWindowMs: number;
-    rebootRequested?: boolean;
 }): RestartDecision {
     if (args.isShuttingDown || !args.autoRestart) return { restart: false, resetCount: false, reason: "disabled" };
-    if (args.rebootRequested) return { restart: true, resetCount: false, reason: "reboot requested" };
     if (classifyCrash(args.code, args.signal) === "clean" && args.stopOnCleanExit) {
         return { restart: false, resetCount: false, reason: "clean exit" };
     }
@@ -143,6 +140,7 @@ export default class ProcessManager {
         this.maxRestarts = this.options.maxRestarts;
 
         if (this.options.logFile) {
+            fs.mkdirSync(path.dirname(this.options.logFile), { recursive: true });
             this.rollLogIfNeeded(this.options.logFile);
             this.logStream = fs.createWriteStream(this.options.logFile, { flags: "a" });
         }
@@ -166,15 +164,9 @@ export default class ProcessManager {
             this.log("Process already running");
             return;
         }
-        const runner = pickRunner(this.options.script, (p) => fs.existsSync(p), (cmd, args) => {
-            try {
-                return spawnSync(cmd, args, { stdio: "ignore" }).status === 0;
-            } catch {
-                return false;
-            }
-        });
+        const runner = pickRunner(this.options.script, (p) => fs.existsSync(p));
         if (!runner) {
-            this.log("No runner found (tsx, ts-node, or node). Build JS or install a TS runner.");
+            this.log("No runner found (tsx or a built .js file). Run npm install or build the project.");
             this.setState("stopped");
             return;
         }
@@ -191,7 +183,7 @@ export default class ProcessManager {
             stdio: ["ignore", "pipe", "pipe"],
             detached: process.platform !== "win32"
         };
-        if (process.platform === "win32") spawnOpts.shell = true;
+        if (process.platform === "win32") spawnOpts.windowsHide = true;
         this.child = spawn(runner.cmd, runner.args, spawnOpts);
         this.attachHandlers();
         this.setState("running");
@@ -247,8 +239,6 @@ export default class ProcessManager {
         }
         this.processStartTime = 0;
 
-        const rebootRequested = readRebootRequested();
-
         const decision = decideRestart({
             code,
             signal,
@@ -258,11 +248,8 @@ export default class ProcessManager {
             restartCount: this.restartCount,
             maxRestarts: this.options.maxRestarts,
             elapsedSinceLastCrash: Date.now() - this.lastCrashTime,
-            restartWindowMs: RESTART_WINDOW_MS,
-            rebootRequested
+            restartWindowMs: RESTART_WINDOW_MS
         });
-
-        if (rebootRequested) clearRebootRequested();
 
         if (decision.resetCount) this.restartCount = 0;
         if (!decision.restart) {
@@ -441,7 +428,7 @@ export default class ProcessManager {
     }
 
     private async notifyFailure(code: number | null, signal: NodeJS.Signals | null): Promise<void> {
-        const file = path.join(process.cwd(), "CRITICAL_FAILURE.txt");
+        const file = statePaths().failure;
         const body = `CRITICAL FAILURE - ${new Date().toISOString()}\n============================================\n\nThe bot process has failed ${this.options.maxRestarts} times and cannot auto-restart.\nManual intervention required.\n\nRestart count: ${this.restartCount}\nLast crash: ${new Date(this.lastCrashTime).toISOString()}\nExit code: ${code}\nSignal: ${signal}\n\n--- Last output ---\n${this.lastCrashContext || "(no captured output)"}\n\nRestart with: npm run start:managed\n`;
         try {
             fs.writeFileSync(file, body);
@@ -477,9 +464,11 @@ export default class ProcessManager {
     }
 
     private acquireLock(): void {
-        this.pidFile = path.join(process.cwd(), ".pm.pid");
-        this.statusFile = path.join(process.cwd(), ".pm.status.json");
+        const paths = statePaths();
+        this.pidFile = paths.pid;
+        this.statusFile = paths.status;
         try {
+            fs.mkdirSync(paths.dir, { recursive: true });
             if (fs.existsSync(this.pidFile)) {
                 const pid = parseInt(fs.readFileSync(this.pidFile, "utf8").trim(), 10);
                 if (pid > 0) {
@@ -647,7 +636,7 @@ if (require.main === module) {
         autoRestart: true,
         maxRestarts: 50,
         restartDelay: 3000,
-        logFile: path.join(__dirname, "logs", "process-manager.log")
+        logFile: path.join(logDir(), "process-manager.log")
     });
 
     console.log(green("✓") + " Auto-restart enabled");
