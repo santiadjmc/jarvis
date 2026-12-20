@@ -30,7 +30,7 @@ dependencies:
   flutter_foreground_task: ^11.0.3
   flutter_local_notifications: ^22.3.3
   battery_plus: ^7.1.2
-  geolocator: ^14.1.2
+  geolocator: ^14.2.0
   flutter_contacts: ^2.6.4
   installed_apps: ^2.2.1
   telephony_sms: ^0.1.0
