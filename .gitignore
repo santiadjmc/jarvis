@@ -47,3 +47,10 @@ data/attachments/
 *.log
 src/backend/logs/*
 !src/backend/logs/.gitkeep
+
+## Voice models and audio
+data/voice/
+voice/models/
+*.onnx
+*.tar.bz2
+*.wav

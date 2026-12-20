@@ -22,7 +22,7 @@ export interface EnvSpec {
 
 const G = {
     server: "Server", auth: "Auth", ai: "AI backend (legacy single provider)", routing: "Routing & agent", tools: "Tools & safety",
-    attachments: "Attachments & vision", ctx: "Context & memory", subagents: "Subagents", redis: "Redis", tts: "Text-to-speech", google: "Google", email: "Email", pm: "Process manager", paths: "Paths",
+    attachments: "Attachments & vision", ctx: "Context & memory", subagents: "Subagents", redis: "Redis", tts: "Text-to-speech", stt: "Speech-to-text", google: "Google", email: "Email", pm: "Process manager", paths: "Paths",
 } as const;
 
 export const PLACEHOLDER_MASTER_KEY = "jvs_change_me_this_is_the_admin_key";
@@ -117,13 +117,37 @@ export const ENV_SPECS: EnvSpec[] = [
     i("REDIS_PORT", G.redis, "Redis port", "6379", 1, 65535),
     // TTS
     { key: "TTS_ENABLED", group: G.tts, type: "bool", description: "Enable server-side text-to-speech", default: "false" },
-    { key: "TTS_ENGINE", group: G.tts, type: "enum", options: ["piper"], description: "TTS engine", default: "piper" },
+    { key: "TTS_ENGINE", group: G.tts, type: "enum", options: ["auto", "piper", "sherpa", "openai", "elevenlabs"], description: "Default TTS engine (auto = first available): piper and sherpa are local, openai covers any OpenAI-compatible /v1/audio/speech, elevenlabs needs a key", default: "piper" },
     { key: "TTS_VOICE", group: G.tts, type: "string", description: "Piper voice name", default: "en_US-ryan-high" },
     { key: "TTS_SPEED", group: G.tts, type: "float", min: 0.25, max: 4, description: "Speech speed", default: "1.0" },
     { key: "TTS_PIPER_BIN", group: G.tts, type: "path", description: "Path to the piper binary when not on PATH", optional: true },
     i("TTS_CACHE_MAX_AGE_DAYS", G.tts, "Delete cached speech older than this many days (0 = no age limit)", "30", 0),
     i("TTS_CACHE_MAX_MB", G.tts, "Maximum size of the speech cache in MB; oldest files go first (0 = no limit)", "200", 0),
     { key: "TTS_MODEL_DIR", group: G.tts, type: "path", description: "Directory containing <voice>.onnx models", optional: true },
+    { key: "TTS_SHERPA_MODEL", group: G.tts, type: "string", description: "sherpa-onnx voice: catalog name (see `jarvis voice models list`) or model directory", default: "vits-piper-en_US-amy-low" },
+    i("TTS_SHERPA_SPEAKER", G.tts, "Speaker id for multi-speaker sherpa-onnx models (Kokoro)", "0", 0),
+    { key: "TTS_OPENAI_BASE_URL", group: G.tts, type: "url", description: "OpenAI-compatible /v1 root for speech (OpenAI, speaches, kokoro-fastapi...)", optional: true },
+    { key: "TTS_OPENAI_API_KEY", group: G.tts, type: "secret", secret: true, description: "Bearer token for TTS_OPENAI_BASE_URL (blank for local servers)", optional: true },
+    { key: "TTS_OPENAI_MODEL", group: G.tts, type: "string", description: "Model sent to the speech endpoint", default: "tts-1" },
+    { key: "TTS_OPENAI_VOICE", group: G.tts, type: "string", description: "Default voice sent to the speech endpoint", default: "alloy" },
+    { key: "TTS_ELEVENLABS_API_KEY", group: G.tts, type: "secret", secret: true, description: "ElevenLabs API key (cloud engine, only active when set)", optional: true },
+    { key: "TTS_ELEVENLABS_VOICE_ID", group: G.tts, type: "string", description: "ElevenLabs voice id", default: "21m00Tcm4TlvDq8ikWAM" },
+    { key: "TTS_ELEVENLABS_MODEL", group: G.tts, type: "string", description: "ElevenLabs model id", default: "eleven_flash_v2_5" },
+    b("STT_ENABLED", G.stt, "Enable server-side speech-to-text (clients that offload voice send audio to the server)", "false"),
+    { key: "STT_ENGINE", group: G.stt, type: "enum", options: ["auto", "sherpa", "whispercpp", "openai", "deepgram"], description: "Default STT engine (auto = first available): sherpa is local and streaming, whispercpp is your own whisper.cpp server, openai covers any OpenAI-compatible /v1/audio/transcriptions, deepgram needs a key", default: "auto" },
+    { key: "STT_SHERPA_MODEL", group: G.stt, type: "string", description: "sherpa-onnx recognizer: catalog name or model directory (download with `jarvis voice models download <name>`)", default: "streaming-zipformer-en-20m" },
+    { key: "STT_WHISPERCPP_URL", group: G.stt, type: "url", description: "Address of your whisper.cpp server (its /inference endpoint is used)", optional: true },
+    { key: "STT_OPENAI_BASE_URL", group: G.stt, type: "url", description: "OpenAI-compatible /v1 root for transcription (OpenAI, Groq, faster-whisper-server, speaches...)", optional: true },
+    { key: "STT_OPENAI_API_KEY", group: G.stt, type: "secret", secret: true, description: "Bearer token for STT_OPENAI_BASE_URL (blank for local servers)", optional: true },
+    { key: "STT_OPENAI_MODEL", group: G.stt, type: "string", description: "Model sent to the transcription endpoint", default: "whisper-1" },
+    { key: "STT_DEEPGRAM_API_KEY", group: G.stt, type: "secret", secret: true, description: "Deepgram API key (cloud engine, only active when set)", optional: true },
+    { key: "STT_DEEPGRAM_MODEL", group: G.stt, type: "string", description: "Deepgram model", default: "nova-3" },
+    i("STT_MAX_SECONDS", G.stt, "Longest utterance accepted, in seconds", "60", 1),
+    i("STT_MAX_BYTES_PER_SEC", G.stt, "Audio bytes per second a connection may upload (16 kHz mono 16-bit is 32000)", "192000", 1000),
+    i("STT_IDLE_TIMEOUT_MS", G.stt, "Cancel a speech request that receives no audio for this long (ms)", "10000", 1000),
+    i("JARVIS_WS_AUDIO_FRAMES_PER_SEC", G.stt, "Sustained binary audio frames per second per connection (separate from the message limit)", "200", 1),
+    i("JARVIS_WS_AUDIO_FRAME_BURST", G.stt, "Audio frames a connection may send in a burst", "400", 1),
+    { key: "VOICE_MODEL_DIR", group: G.paths, type: "path", description: "Where sherpa-onnx models are stored (default <data dir>/voice/models)", optional: true },
     // Google
     i("GOOGLE_REFRESH_TOKEN_DAYS", G.google, "Refresh-token lifetime hint (7 for 'Testing' apps)", undefined, 1, undefined, true),
     { key: "GOOGLE_CLIENT_ID", group: G.google, type: "string", description: "OAuth client id", optional: true },

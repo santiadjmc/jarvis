@@ -4,6 +4,8 @@ import { readFile, unlink } from "fs/promises";
 import { homedir } from "os";
 import { join } from "path";
 import { randomUUID } from "crypto";
+import { dataDir } from "../config/jarvisConfig";
+import { readSampleRate, wavDurationMs } from "./audioUtil";
 
 export interface SynthesizedAudio {
     audio: Buffer;
@@ -28,11 +30,14 @@ function defaultPiperBinary(): string {
     return "piper";
 }
 
+export function piperModelDir(): string {
+    return process.env.TTS_MODEL_DIR || join(dataDir(), "piper");
+}
+
 function resolveModelPath(): string {
     const voice = process.env.TTS_VOICE || "en_US-ryan-high";
     if (voice.includes("/") || voice.endsWith(".onnx")) return voice;
-    const dir = process.env.TTS_MODEL_DIR || join(homedir(), ".local", "share", "jarvis", "piper");
-    return join(dir, `${voice}.onnx`);
+    return join(piperModelDir(), `${voice}.onnx`);
 }
 
 export class PiperEngine {
@@ -64,9 +69,9 @@ export class PiperEngine {
         });
     }
 
-    synthesize(text: string): Promise<SynthesizedAudio> {
+    synthesize(text: string, modelPath: string = this.modelPath): Promise<SynthesizedAudio> {
         const outPath = join(process.env.TMPDIR || "/tmp", `jarvis_tts_${randomUUID()}.wav`);
-        const args = ["-m", this.modelPath, "-f", outPath];
+        const args = ["-m", modelPath, "-f", outPath];
         if (this.lengthScale !== 1.0) args.push("--length-scale", String(this.lengthScale));
 
         return new Promise<SynthesizedAudio>((resolve, reject) => {
@@ -113,28 +118,3 @@ export class PiperEngine {
 }
 
 const PIPER_TIMEOUT_MS = 30000;
-
-export function readSampleRate(buf: Buffer): number {
-    if (buf.length < 28 || buf.toString("ascii", 0, 4) !== "RIFF") return 22050;
-    return buf.readUInt32LE(24) || 22050;
-}
-
-function wavDurationMs(buf: Buffer): number {
-    if (buf.length < 44 || buf.toString("ascii", 0, 4) !== "RIFF") return 0;
-    const byteRate = buf.readUInt32LE(28);
-    if (!byteRate) return 0;
-    const dataOffset = findDataOffset(buf);
-    const dataLen = dataOffset >= 0 ? buf.length - dataOffset : buf.length - 44;
-    return Math.round((dataLen / byteRate) * 1000);
-}
-
-function findDataOffset(buf: Buffer): number {
-    let offset = 12;
-    while (offset + 8 <= buf.length) {
-        const id = buf.toString("ascii", offset, offset + 4);
-        const size = buf.readUInt32LE(offset + 4);
-        if (id === "data") return offset + 8;
-        offset += 8 + size + (size % 2);
-    }
-    return -1;
-}
