@@ -28,6 +28,7 @@ export function deepgramUrl(baseUrl: string, model: string, options: Pick<SttOpe
         params.set("channels", "1");
     }
     if (options.language) params.set("language", options.language);
+    else if (/^nova-[23]/.test(model)) params.set("language", "multi");
     return `${baseUrl.replace(/\/+$/, "")}/v1/listen?${params.toString()}`;
 }
 

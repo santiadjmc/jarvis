@@ -4,7 +4,8 @@ import Log from "../Log";
 import connectionManager from "../server/ws/ConnectionManager";
 import { cleanForSpeech, extractSpeakableSentences, splitChunks } from "./TtsService";
 import { MAX_TTS_CHARS } from "./limits";
-import type { TtsEngine } from "./types";
+import { detectLanguage, pickVoice } from "./language";
+import type { TtsEngine, TtsVoice } from "./types";
 
 const MAX_FRAME_BYTES = 16384;
 const MAX_BUFFERED_BYTES = 1024 * 1024;
@@ -12,6 +13,7 @@ const MAX_SESSIONS_PER_CLIENT = 3;
 
 export interface SpeechOptions {
     voice?: string;
+    language?: string;
     format: TtsFormat;
     sampleRate?: number;
 }
@@ -31,6 +33,7 @@ export class SpeechSession {
     private failed = false;
     private tail: Promise<void> = Promise.resolve();
     private pending = "";
+    private voiceList: Promise<TtsVoice[]> | null = null;
 
     constructor(
         readonly requestId: string,
@@ -87,7 +90,9 @@ export class SpeechSession {
     private async speak(text: string): Promise<void> {
         const signal = this.abort.signal;
         if (signal.aborted) return;
-        const stream = await this.engine.synthesize({ text, voice: this.options.voice, format: this.options.format, sampleRate: this.options.sampleRate, signal });
+        const language = this.options.language ?? detectLanguage(text);
+        const voice = this.options.voice ?? await this.voiceFor(language);
+        const stream = await this.engine.synthesize({ text, voice, language, format: this.options.format, sampleRate: this.options.sampleRate, signal });
         if (signal.aborted) return;
         if (!this.started) {
             this.started = true;
@@ -106,6 +111,12 @@ export class SpeechSession {
                 }
             }
         }
+    }
+
+    private async voiceFor(language: string | undefined): Promise<string | undefined> {
+        if (!language) return undefined;
+        if (!this.voiceList) this.voiceList = this.engine.voices().catch(() => []);
+        return pickVoice(await this.voiceList, language);
     }
 
     private async waitForDrain(): Promise<void> {

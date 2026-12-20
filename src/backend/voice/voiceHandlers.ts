@@ -6,6 +6,7 @@ import connectionManager from "../server/ws/ConnectionManager";
 import type { AuthenticatedClient } from "../types/ws";
 import speechManager, { type SpeechSession } from "./SpeechStreamer";
 import voiceRegistry from "./registry";
+import { normalizeLanguage } from "./language";
 import type { TtsEngine } from "./types";
 
 function reply(client: AuthenticatedClient, payload: Record<string, unknown>): void {
@@ -43,18 +44,18 @@ export function beginChatSpeech(client: AuthenticatedClient, requestId: string, 
     if (!engine) return null;
     const format = speech?.format ?? "pcm_s16le";
     if (!engine.formats.includes(format)) return null;
-    const session = speechManager.start(client.id, requestId, engine, { voice: speech?.voice, format, sampleRate: speech?.sampleRate }, "end");
+    const session = speechManager.start(client.id, requestId, engine, { voice: speech?.voice, language: normalizeLanguage(speech?.language), format, sampleRate: speech?.sampleRate }, "end");
     return typeof session === "string" ? null : session;
 }
 
 export async function handleTtsRequest(client: AuthenticatedClient, message: TtsRequestMessage): Promise<void> {
     const requestId = message.requestId;
-    const prepared = await prepareSpeech(client, { engine: message.engine, format: message.format }, "pcm_s16le");
+    const prepared = await prepareSpeech(client, { engine: message.engine, format: message.format, language: message.language }, "pcm_s16le");
     if (!("engine" in prepared)) {
         replyError(client, prepared.code, prepared.message, requestId);
         return;
     }
-    const session = speechManager.start(client.id, requestId, prepared.engine, { voice: message.voice, format: prepared.format, sampleRate: message.sampleRate }, "frame");
+    const session = speechManager.start(client.id, requestId, prepared.engine, { voice: message.voice, language: normalizeLanguage(message.language), format: prepared.format, sampleRate: message.sampleRate }, "frame");
     if (session === "duplicate") {
         replyError(client, "DUPLICATE_REQUEST", "A speech request with this id is already active.", requestId);
         return;

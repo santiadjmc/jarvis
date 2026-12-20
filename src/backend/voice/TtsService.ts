@@ -5,6 +5,7 @@ import Log from "../Log";
 import { dataDir } from "../config/jarvisConfig";
 import { buildWav, readSampleRate, stripWavHeader, wavDurationMs } from "./audioUtil";
 import voiceRegistry from "./registry";
+import { detectLanguage, pickVoice } from "./language";
 import type { TtsEngine } from "./types";
 
 export interface SynthesizedAudio {
@@ -55,12 +56,17 @@ class TtsService {
         return [engineId, env.TTS_VOICE, env.TTS_MODEL_DIR, env.TTS_SHERPA_MODEL, env.TTS_SHERPA_SPEAKER, env.TTS_OPENAI_MODEL, env.TTS_OPENAI_VOICE, env.TTS_ELEVENLABS_VOICE_ID, env.TTS_ELEVENLABS_MODEL, env.TTS_SPEED || "1.0"].join(":");
     }
 
-    private cacheFile(engineId: string, text: string): string {
-        return join(this.cacheDir, `${sha256(`${this.fingerprint(engineId)}::${text}`)}.wav`);
+    private cacheFile(engineId: string, text: string, voice?: string): string {
+        return join(this.cacheDir, `${sha256(`${this.fingerprint(engineId)}:${voice ?? ""}::${text}`)}.wav`);
     }
 
-    private async renderChunk(engine: TtsEngine, text: string): Promise<{ pcm: Buffer; sampleRate: number }> {
-        const stream = await engine.synthesize({ text, format: "pcm_s16le", signal: AbortSignal.timeout(RENDER_TIMEOUT_MS) });
+    private async voiceFor(engine: TtsEngine, language: string | undefined): Promise<string | undefined> {
+        if (!language) return undefined;
+        return pickVoice(await engine.voices().catch(() => []), language);
+    }
+
+    private async renderChunk(engine: TtsEngine, text: string, voice: string | undefined, language: string | undefined): Promise<{ pcm: Buffer; sampleRate: number }> {
+        const stream = await engine.synthesize({ text, voice, language, format: "pcm_s16le", signal: AbortSignal.timeout(RENDER_TIMEOUT_MS) });
         const parts: Buffer[] = [];
         for await (const chunk of stream.chunks) parts.push(Buffer.from(chunk));
         return { pcm: Buffer.concat(parts), sampleRate: stream.sampleRate };
@@ -71,10 +77,12 @@ class TtsService {
         if (!engine) return null;
         const cleaned = cleanForSpeech(text);
         if (!cleaned) return null;
+        const language = detectLanguage(cleaned);
+        const voice = await this.voiceFor(engine, language);
 
         if (cache) {
             try {
-                const audio = await readFile(this.cacheFile(engine.id, cleaned));
+                const audio = await readFile(this.cacheFile(engine.id, cleaned, voice));
                 return { audio, format: "wav", sampleRate: readSampleRate(audio), durationMs: wavDurationMs(audio) };
             } catch {}
         }
@@ -82,7 +90,9 @@ class TtsService {
         const pcmParts: Buffer[] = [];
         let sampleRate = 22050;
         for (const chunk of splitChunks(cleaned)) {
-            const file = this.cacheFile(engine.id, chunk);
+            const chunkLanguage = detectLanguage(chunk) ?? language;
+            const chunkVoice = await this.voiceFor(engine, chunkLanguage);
+            const file = this.cacheFile(engine.id, chunk, chunkVoice);
             let pcm: Buffer | null = null;
             if (cache) {
                 try {
@@ -92,7 +102,7 @@ class TtsService {
                 } catch {}
             }
             if (!pcm) {
-                const rendered = await this.renderChunk(engine, chunk);
+                const rendered = await this.renderChunk(engine, chunk, chunkVoice, chunkLanguage);
                 pcm = rendered.pcm;
                 sampleRate = rendered.sampleRate;
                 if (cache) await this.writeCache(file, buildWav(pcm, sampleRate));
@@ -101,7 +111,7 @@ class TtsService {
         }
 
         const audio = buildWav(Buffer.concat(pcmParts), sampleRate);
-        if (cache) await this.writeCache(this.cacheFile(engine.id, cleaned), audio);
+        if (cache) await this.writeCache(this.cacheFile(engine.id, cleaned, voice), audio);
         return { audio, format: "wav", sampleRate, durationMs: wavDurationMs(audio) };
     }
 

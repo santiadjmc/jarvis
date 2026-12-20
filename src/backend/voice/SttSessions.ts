@@ -6,6 +6,7 @@ import connectionManager from "../server/ws/ConnectionManager";
 import messageRouter from "../server/ws/MessageRouter";
 import type { AuthenticatedClient } from "../types/ws";
 import { pcmDurationMs } from "./audioUtil";
+import { normalizeLanguage } from "./language";
 import { voiceLimits, type VoiceLimits } from "./limits";
 import voiceRegistry from "./registry";
 import { EngineUnavailableError, type SttEngine, type SttStream } from "./types";
@@ -103,7 +104,7 @@ class SttManager {
             entry.stream = engine.open({
                 sampleRate: message.sampleRate,
                 encoding: message.encoding,
-                language: message.language,
+                language: normalizeLanguage(message.language ?? process.env.STT_LANGUAGE),
                 signal: entry.abort.signal,
                 onPartial: (text) => {
                     if (!entry.closed) sendJson(client.id, { type: "stt_partial", id: uuid(), requestId: entry.requestId, text });

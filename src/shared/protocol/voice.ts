@@ -126,6 +126,7 @@ export interface TtsPlaybackOptions {
     format: TtsFormat;
     voice?: string;
     engine?: string;
+    language?: string;
     sampleRate?: number;
     requestId?: string;
     onStart?: (start: TtsStartMessage) => void;
@@ -170,6 +171,7 @@ export function requestTts(client: JarvisClient, options: TtsPlaybackOptions): T
         format: options.format,
         ...(options.voice ? { voice: options.voice } : {}),
         ...(options.engine ? { engine: options.engine } : {}),
+        ...(options.language ? { language: options.language } : {}),
         ...(options.sampleRate ? { sampleRate: options.sampleRate } : {}),
     });
     return {

@@ -38,7 +38,7 @@ export class WhisperCppStt implements SttEngine {
             form.append("temperature", "0.0");
             form.append("temperature_inc", "0.2");
             form.append("response_format", "json");
-            if (options.language) form.append("language", options.language);
+            form.append("language", options.language ?? "auto");
             const res = await this.fetchImpl(`${trimUrl(this.config.baseUrl)}/inference`, {
                 method: "POST",
                 body: form,

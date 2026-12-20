@@ -38,6 +38,7 @@ class FakeStt implements SttEngine {
     pushed: number[] = [];
     aborted = 0;
     async status() { return { available: true, reason: "fake" }; }
+    async models() { return [{ id: "fake-offline", languages: ["*"], streaming: false, partials: false, default: true }]; }
     open(options: SttOpenOptions): SttStream {
         this.opened.push(options);
         let total = 0;
@@ -66,7 +67,7 @@ class FakeTts implements TtsEngine {
     failNext = false;
     requests: SynthesisRequest[] = [];
     async status() { return { available: true, reason: "fake" }; }
-    async voices() { return [{ id: "v1", name: "Voice One", language: "en" }]; }
+    async voices() { return [{ id: "v1", name: "Voice One", language: "en" }, { id: "v-es", name: "Voz Uno", language: "es" }, { id: "v-es2", name: "Voz Dos", language: "es" }]; }
     async synthesize(request: SynthesisRequest): Promise<SynthesisStream> {
         this.requests.push(request);
         if (this.failNext) {
@@ -129,6 +130,8 @@ const fakeFetch = async (url: string, init: { body?: string }): Promise<any> => 
         const user = String([...messages].reverse().find(m => m.role === "user")?.content ?? "");
         if (!body.stream) return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 });
         llmUsers.push(user);
+        if (user.includes("espanol")) return sentenceStream(["Hola, ¿cómo estás hoy? ", "Me alegra verte, tengo una idea para ti."], 40);
+        if (user.includes("english")) return sentenceStream(["Sure, I can help you with that. ", "It is done and you can go."], 40);
         if (user.includes("sentences")) return sentenceStream(["First sentence. ", "Second one! ", "Third bit"], 60);
         const parts = ["Plain reply"];
         return sse([
@@ -318,6 +321,9 @@ test("stt: partials and a final stream back over a real socket, with the duratio
     assert.equal(final.engine, "fakestt");
     assert.equal(final.sent, undefined);
     assert.equal(stt.opened[0].language, "en");
+    const caps = await fetchVoiceCapabilities(s.client);
+    assert.deepEqual(caps.stt!.engines[0].models, [{ id: "fake-offline", languages: ["*"], streaming: false, partials: false, default: true }]);
+    assert.deepEqual(caps.tts!.engines[0].languages, ["en", "es"]);
     assert.equal(stt.opened[0].sampleRate, 16000);
     assert.deepEqual(stt.pushed, [3200, 3200, 3200]);
     s.close();
@@ -578,6 +584,66 @@ test("chat speak streams each sentence as audio while tokens are still arriving"
     assert.ok(audio("Second one!") < token("Third bit"));
     assert.ok(audio("Third bit") < ttsEnd);
     assert.ok(streamEnd < ttsEnd);
+    s.close();
+});
+
+test("language routing: the STT language is normalized with an environment default, and speech picks a voice that matches the language", async () => {
+    await installFakes();
+    const s = await open();
+    const send = async (language: string | undefined) => {
+        const session = startStt(s.client, { sampleRate: 16000, encoding: "pcm_s16le", ...(language ? { language } : {}) });
+        session.write(pcm(320));
+        await session.stop();
+    };
+    await send("es-MX");
+    await send("auto");
+    await send(undefined);
+    await withEnv({ STT_LANGUAGE: "es" }, () => send(undefined));
+    await withEnv({ STT_LANGUAGE: "es" }, () => send("en"));
+    assert.deepEqual(stt.opened.map(o => o.language), ["es", undefined, undefined, "es", "en"]);
+
+    const spanish = requestTts(s.client, { text: "Hola, ¿cómo estás? Me alegra verte, tengo una idea.", format: "pcm_s16le" });
+    await spanish.done;
+    const english = requestTts(s.client, { text: "Sure, I can help you with that. It is done.", format: "pcm_s16le" });
+    await english.done;
+    const forced = requestTts(s.client, { text: "Sure, I can help you with that.", format: "pcm_s16le", language: "es" });
+    await forced.done;
+    const explicit = requestTts(s.client, { text: "Hola, ¿cómo estás?", format: "pcm_s16le", voice: "v1" });
+    await explicit.done;
+    const neutral = requestTts(s.client, { text: "12345", format: "pcm_s16le" });
+    await neutral.done;
+    assert.deepEqual(tts.requests.map(r => [r.voice, r.language]), [["v-es", "es"], ["v1", "en"], ["v-es", "es"], ["v1", "es"], [undefined, undefined]]);
+    await withEnv({ TTS_VOICE_ES: "v-es2" }, async () => {
+        const overridden = requestTts(s.client, { text: "Hola, ¿cómo estás?", format: "pcm_s16le" });
+        await overridden.done;
+    });
+    assert.equal(tts.requests[tts.requests.length - 1].voice, "v-es2");
+    s.close();
+});
+
+test("chat speak reads a Spanish reply with the Spanish voice and an English reply with the English one", async () => {
+    await installFakes();
+    const s = await open();
+    const es = crypto.randomUUID();
+    await s.client.request({ type: "chat", id: es, content: "responde en espanol", speak: true });
+    await s.waitFor("tts_end", e => e.requestId === es);
+    const spanishVoices = tts.requests.map(r => r.voice);
+    assert.ok(spanishVoices.length >= 1 && spanishVoices.every(v => v === "v-es"), `got ${spanishVoices.join(",")}`);
+    tts.requests = [];
+    const en = crypto.randomUUID();
+    await s.client.request({ type: "chat", id: en, content: "answer in english", speak: true });
+    await s.waitFor("tts_end", e => e.requestId === en);
+    assert.ok(tts.requests.length >= 1 && tts.requests.every(r => r.voice === "v1"));
+    tts.requests = [];
+    const forced = crypto.randomUUID();
+    await s.client.request({ type: "chat", id: forced, content: "answer in english again", speak: true, speech: { language: "es" } });
+    await s.waitFor("tts_end", e => e.requestId === forced);
+    assert.ok(tts.requests.every(r => r.voice === "v-es"));
+    tts.requests = [];
+    const chosen = crypto.randomUUID();
+    await s.client.request({ type: "chat", id: chosen, content: "responde en espanol", speak: true, speech: { voice: "v1" } });
+    await s.waitFor("tts_end", e => e.requestId === chosen);
+    assert.ok(tts.requests.every(r => r.voice === "v1"));
     s.close();
 });
 

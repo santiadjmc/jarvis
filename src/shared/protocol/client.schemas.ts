@@ -11,6 +11,7 @@ export const TtsFormatSchema = z.enum(["pcm_s16le", "opus", "mp3"]);
 export const SpeechOptionsSchema = z.object({
     voice: z.string().min(1).max(200).optional(),
     engine: z.string().min(1).max(40).optional(),
+    language: z.string().min(2).max(16).optional(),
     format: TtsFormatSchema.optional(),
     sampleRate: z.number().int().min(8000).max(48000).optional(),
 });
@@ -74,6 +75,7 @@ export const TtsRequestMessageSchema = z.object({
     text: z.string().min(1).max(4000),
     voice: z.string().min(1).max(200).optional(),
     engine: z.string().min(1).max(40).optional(),
+    language: z.string().min(2).max(16).optional(),
     format: TtsFormatSchema,
     sampleRate: z.number().int().min(8000).max(48000).optional(),
 });
