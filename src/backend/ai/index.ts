@@ -16,7 +16,9 @@ import resultBroker from "../tools/ResultBroker";
 import ttsService, { extractSpeakableSentences } from "../voice/TtsService";
 import type { ToolResult } from "../tools/types";
 import { searchMemory } from "../agent/Memory/memoryStore";
-import { markRan, type ScheduledTask } from "../agent/Scheduler/taskStore";
+import { markRan, proactiveTimeoutMs, recordFailure, taskTitle, type ScheduledTask } from "../agent/Scheduler/taskStore";
+import { recordProactive, wireEntry } from "../agent/Scheduler/proactiveInbox";
+import type { ProactiveMessageRecord } from "../db/simpleRepositories";
 import { isAutoApproveEnabled } from "../agent/runtimeConfig";
 import authService from "../auth/AuthService";
 import { subagentManager, maxDepth, type ExecutionContext, type ExecutionOutcome, type SubagentEvent } from "../agent/Subagent/subagentRunner";
@@ -57,7 +59,7 @@ You have access to tools to accomplish tasks. Never ask the user for permission 
 When the user asks to be reminded of something, checked on later, or wants something monitored over time, use schedule_task yourself instead of just promising to remember. Scheduled tasks run autonomously later and are delivered to every device the user is connected from, not just this one.
 Be concise unless detail is requested. Always aim to be maximally helpful.`;
 
-    private readonly PROACTIVE_SYSTEM_PROMPT = `You are Jarvis, running autonomously on a schedule you set up for yourself earlier, with no user watching right now. Use the tools available to complete the task, then write a short, natural message as if speaking directly to the user — it will be delivered immediately to every device they are connected from (phone, desktop, etc). Never mention that this is a "scheduled task" or "trigger" mechanically; just deliver it the way Jarvis naturally would.`;
+    private readonly PROACTIVE_CONTEXT_PROMPT = `You are running autonomously on a schedule you set up for yourself earlier, with no user watching right now. Use the tools available to complete the task, then write a short, natural message as if speaking directly to the user. It is delivered to every device they are connected from and kept in their Jarvis conversation if none is connected. Never mention that this is a "scheduled task" or "trigger" mechanically; just deliver it the way Jarvis naturally would.`;
 
     private subagentSystemPrompt(agent?: { name: string; description: string; systemPrompt?: string }): string {
         const persona = agent
@@ -805,40 +807,93 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
         return out;
     }
 
-    async runProactiveTask(task: ScheduledTask): Promise<void> {
+    private ownerSockets(owner: string): string[] {
+        return connectionManager.getAll().filter(c => c.apiKeyId === owner).map(c => c.id);
+    }
+
+    private sendToOwner(owner: string, payload: object): number {
+        const data = JSON.stringify(payload);
+        let sent = 0;
+        for (const id of this.ownerSockets(owner)) {
+            if (connectionManager.send(id, data)) sent++;
+        }
+        return sent;
+    }
+
+    private pushProactiveMessage(owner: string, entry: ProactiveMessageRecord, requestId?: string): void {
+        this.sendToOwner(owner, { type: "proactive_message", id: uuid(), ...(requestId ? { requestId } : {}), message: wireEntry(entry) });
+    }
+
+    private raceAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+        if (signal.aborted) {
+            work.catch(() => {});
+            return Promise.reject(new Error("aborted"));
+        }
+        return new Promise<T>((resolve, reject) => {
+            const onAbort = () => reject(new Error("aborted"));
+            signal.addEventListener("abort", onAbort, { once: true });
+            work.then(
+                value => { signal.removeEventListener("abort", onAbort); resolve(value); },
+                err => { signal.removeEventListener("abort", onAbort); reject(err); },
+            );
+        });
+    }
+
+    async runProactiveTask(task: ScheduledTask, opts: { timeoutMs?: number; now?: () => number } = {}): Promise<{ ok: boolean; error?: string }> {
+        const now = opts.now ?? Date.now;
+        const timeoutMs = opts.timeoutMs ?? proactiveTimeoutMs();
+        const owner = task.owner ?? authService.defaultOwnerId();
         const streamId = uuid();
-        const model = modelManager.getActive();
-        // A fresh conversation per run, so unrelated scheduled tasks don't bleed into each other.
-        const conversation = conversationManager.create("proactive-scheduler", `proactive-${streamId}`, this.PROACTIVE_SYSTEM_PROMPT, model);
+        const firedAt = now();
+        const title = taskTitle(task);
+        const model = task.modelRole === "deep" ? modelManager.getDeep() : modelManager.getActive();
+        const extra = task.extraInstruction ? `\n\n${task.extraInstruction}` : "";
+        const systemPrompt = `${this.DEFAULT_SYSTEM_PROMPT}\n\n${this.PROACTIVE_CONTEXT_PROMPT}${extra}`;
+        const conversation = conversationManager.create("proactive-scheduler", `proactive-${streamId}`, systemPrompt, model);
         const allowed = this.startAutonomousRun(conversation, task.origin === "external", task.originSources, { taskId: task.id });
 
         conversationManager.addMessage(conversation.id, {
             role: "user",
             content: `[Scheduled trigger fired${allowed ? " | origin: external content" : ""}] ${task.instructions}`,
-            timestamp: Date.now(),
+            timestamp: firedAt,
             model,
         });
 
-        const toolDefs = this.autonomousToolDefs(allowed);
-        const turns = maxToolTurns();
-        let assistantContent = "";
+        const abort = new AbortController();
+        const timer = setTimeout(() => abort.abort(new Error(`Timed out after ${timeoutMs}ms`)), timeoutMs);
+        const deadline = new Promise<never>((_, reject) => {
+            abort.signal.addEventListener("abort", () => reject(abort.signal.reason instanceof Error ? abort.signal.reason : new Error("aborted")), { once: true });
+        });
+        deadline.catch(() => {});
 
-        try {
+        let streamed = false;
+        const session = { systemPrompt: this.DEFAULT_SYSTEM_PROMPT, model: modelManager.getActive() };
+
+        const loop = async (): Promise<string> => {
+            const toolDefs = this.autonomousToolDefs(allowed);
+            const turns = maxToolTurns();
+            const recall = await this.recallMemories(task.instructions, conversation.id);
+            let assistantContent = "";
+
             for (let turn = 0; turn < turns; turn++) {
+                if (abort.signal.aborted) throw new Error("aborted");
                 const conv = conversationManager.get(conversation.id);
                 if (!conv) break;
 
-                const messages = promptBuilder.buildAgentMessages(conv.messages, toolDefs, conv.systemPrompt);
+                const basePrompt = turn === 0 && recall ? `${conv.systemPrompt}\n\n${recall}` : conv.systemPrompt;
+                const messages = promptBuilder.buildAgentMessages(conv.messages, toolDefs, basePrompt);
                 let turnContent = "";
                 let toolCalls: OllamaToolCall[] = [];
                 let sawToolCalls = false;
 
-                const tokenStream = llmClient.chatStream({ model, messages, stream: true, tools: toolDefs });
+                const tokenStream = llmClient.chatStream({ model, messages, stream: true, tools: toolDefs, signal: abort.signal });
 
                 for await (const chunk of tokenStream) {
+                    if (abort.signal.aborted) throw new Error("aborted");
                     if (chunk.content) {
                         turnContent += chunk.content;
                         assistantContent += chunk.content;
+                        streamed = true;
                         const tokenMsg: TokenMessage = {
                             type: "token",
                             id: uuid(),
@@ -847,7 +902,7 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
                             kind: "assistant",
                             proactive: true,
                         };
-                        connectionManager.broadcast(JSON.stringify(tokenMsg));
+                        this.sendToOwner(owner, tokenMsg);
                     }
                     if (Array.isArray(chunk.toolCalls) && chunk.toolCalls.length > 0) {
                         sawToolCalls = true;
@@ -860,37 +915,80 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
                     conversationManager.addMessage(conversation.id, {
                         role: "assistant",
                         content: turnContent,
-                        timestamp: Date.now(),
+                        timestamp: now(),
                         model,
                         toolCalls,
                     });
-                    await this.executeSafeToolCalls(conversation.id, toolCalls, allowed);
+                    await this.executeSafeToolCalls(conversation.id, toolCalls, allowed, undefined, abort.signal);
                     continue;
                 }
 
                 conversationManager.addMessage(conversation.id, {
                     role: "assistant",
                     content: turnContent,
-                    timestamp: Date.now(),
+                    timestamp: now(),
                     model,
                 });
                 break;
             }
+            return assistantContent;
+        };
 
+        try {
+            const work = loop();
+            work.catch(() => {});
+            const content = (await Promise.race([work, deadline])).trim();
+            if (!content) throw new Error("The model returned no content");
+
+            const entry = recordProactive(owner, {
+                taskId: task.id,
+                title,
+                firedAt,
+                status: "ok",
+                content,
+                delivered: this.ownerSockets(owner).length > 0,
+            }, session, now());
             const endMsg: StreamEndMessage = {
                 type: "stream_end",
                 id: uuid(),
                 requestId: streamId,
-                fullResponse: assistantContent,
+                fullResponse: content,
                 model,
                 proactive: true,
             };
-            connectionManager.broadcast(JSON.stringify(endMsg));
-            Log.info("Proactive task delivered", { taskId: task.id, responseLength: assistantContent.length });
+            this.sendToOwner(owner, endMsg);
+            this.pushProactiveMessage(owner, entry, streamId);
+            markRan(task.id, now());
+            Log.info("Proactive task delivered", { taskId: task.id, responseLength: content.length });
+            return { ok: true };
         } catch (err: any) {
+            const reason = err?.message || String(err);
+            abort.abort(err instanceof Error ? err : new Error(reason));
             Log.error("Proactive task failed", err);
+            if (streamed) {
+                this.sendToOwner(owner, { type: "error", id: uuid(), code: "PROACTIVE_FAILED", message: reason, requestId: streamId });
+            }
+            try {
+                const outcome = recordFailure(task.id, reason, now());
+                if (outcome?.final) {
+                    const entry = recordProactive(owner, {
+                        taskId: task.id,
+                        title,
+                        firedAt,
+                        status: "failed",
+                        content: `I couldn't complete this after ${outcome.attempts} attempt${outcome.attempts === 1 ? "" : "s"}: ${reason}`,
+                        delivered: this.ownerSockets(owner).length > 0,
+                    }, session, now());
+                    this.pushProactiveMessage(owner, entry);
+                } else if (outcome) {
+                    Log.warn("Proactive task will retry", { taskId: task.id, attempts: outcome.attempts, retryAt: outcome.nextDueAt });
+                }
+            } catch (bookkeepingErr: any) {
+                Log.error("Proactive failure bookkeeping failed", bookkeepingErr);
+            }
+            return { ok: false, error: reason };
         } finally {
-            markRan(task.id);
+            clearTimeout(timer);
             conversationManager.delete(conversation.id);
             this.reWarmFastAfterDeep(model);
         }
@@ -1059,9 +1157,10 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
         calls: OllamaToolCall[],
         allowed?: Set<string>,
         sub?: { allowedNames: Set<string>; signal: AbortSignal; onCall(name: string): void; onResult(name: string, success: boolean): void },
+        runSignal?: AbortSignal,
     ): Promise<void> {
         for (const call of calls) {
-            if (sub?.signal.aborted) throw new Error("aborted");
+            if (sub?.signal.aborted || runSignal?.aborted) throw new Error("aborted");
             const name = call.function?.name;
             const params = (call.function?.arguments as Record<string, unknown>) || {};
             const callId = call.id || `call_${uuid()}`;
@@ -1104,7 +1203,8 @@ Be concise unless detail is requested. Always aim to be maximally helpful.`;
                     executionTimeMs: 0,
                 };
             } else {
-                result = await toolRegistry.execute(name, params, this.toolContext("proactive-scheduler", conversationId, conversationId));
+                const execution = toolRegistry.execute(name, params, this.toolContext("proactive-scheduler", conversationId, conversationId));
+                result = runSignal ? await this.raceAbort(execution, runSignal) : await execution;
             }
             sub?.onResult(name, result.success);
 

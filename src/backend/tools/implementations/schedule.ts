@@ -1,4 +1,5 @@
 import { addTask, listTasks, removeTask, type ScheduledTask } from "../../agent/Scheduler/taskStore";
+import connectionManager from "../../server/ws/ConnectionManager";
 import { guardsEnabled, logGuard, taintedTaskLimits } from "../../utils/provenance";
 import type { ToolContext, ToolResult, ToolSpec } from "../types";
 
@@ -9,12 +10,19 @@ function serializeTask(t: ScheduledTask) {
         dueAt: new Date(t.dueAt).toISOString(),
         repeatEveryMinutes: t.recurringEveryMs ? t.recurringEveryMs / 60000 : null,
         origin: t.origin ?? "user",
+        status: t.status,
+        attempts: t.attempts,
+        lastRunAt: t.lastRunAt ? new Date(t.lastRunAt).toISOString() : null,
+        lastError: t.lastError,
+        nextRunAt: t.status === "pending" ? new Date(t.dueAt).toISOString() : null,
+        modelRole: t.modelRole,
+        extraInstruction: t.extraInstruction,
     };
 }
 
 const scheduleTask: ToolSpec = {
     name: "schedule_task",
-    description: "Schedule something for Jarvis to do or say later, proactively, without the user asking again. When it fires, Jarvis runs it autonomously and pushes the result to every connected device (phone, desktop, etc.), not just the one that scheduled it. Use for reminders, time-based checks, or recurring check-ins.",
+    description: "Schedule something for Jarvis to do or say later, proactively, without the user asking again. When it fires, Jarvis runs it autonomously and pushes the result to every connected device (phone, desktop, etc.), not just the one that scheduled it; if none is connected, the result waits in the Jarvis conversation and is delivered on the next connection. Use for reminders, time-based checks, or recurring check-ins.",
     category: "schedule",
     requiresApproval: false,
     timeoutMs: 10000,
@@ -28,6 +36,8 @@ const scheduleTask: ToolSpec = {
             in_minutes: { type: "number", description: "Fire this many minutes from now. Use this or 'at', not both." },
             at: { type: "string", description: "Absolute ISO 8601 datetime to fire at, e.g. 2026-10-06T09:00:00. Use this or 'in_minutes', not both." },
             repeat_every_minutes: { type: "number", description: "If set, repeat every N minutes after the first run (e.g. 1440 for daily)." },
+            model_role: { type: "string", enum: ["fast", "deep"], description: "Optional model role for the run. Defaults to fast; use deep only for work that needs heavier reasoning." },
+            extra_instruction: { type: "string", description: "Optional extra guidance appended to the system prompt for this run, e.g. a tone or format to use." },
         },
         required: ["instructions"],
     },
@@ -48,6 +58,10 @@ const scheduleTask: ToolSpec = {
         }
 
         const repeatMinutes = Number(params.repeat_every_minutes);
+        const owner = connectionManager.get(ctx.clientId)?.apiKeyId ?? null;
+        const modelRole = params.model_role === "deep" ? "deep" : params.model_role === "fast" ? "fast" : null;
+        const extraInstruction = typeof params.extra_instruction === "string" && params.extra_instruction.trim() ? params.extra_instruction.trim().slice(0, 2000) : null;
+
         let repeatMs = Number.isFinite(repeatMinutes) && repeatMinutes > 0 ? repeatMinutes * 60000 : null;
 
         if (ctx.provenance?.tainted && guardsEnabled()) {
@@ -62,7 +76,7 @@ const scheduleTask: ToolSpec = {
             }
             const clamped = repeatMs !== null && repeatMs < limits.minIntervalMs;
             if (clamped) repeatMs = limits.minIntervalMs;
-            const task = addTask(instructions, dueAt, repeatMs, { origin: "external", originSources: sources });
+            const task = addTask(instructions, dueAt, repeatMs, { origin: "external", originSources: sources, owner, modelRole, extraInstruction });
             logGuard("schedule_task created from external context", { clientId: ctx.clientId, taskId: task.id, sources, repeatMs, clamped });
             return {
                 success: true,
@@ -73,14 +87,14 @@ const scheduleTask: ToolSpec = {
             };
         }
 
-        const task = addTask(instructions, dueAt, repeatMs, { origin: "user" });
+        const task = addTask(instructions, dueAt, repeatMs, { origin: "user", owner, modelRole, extraInstruction });
         return { success: true, data: serializeTask(task) };
     },
 };
 
 const listScheduledTasks: ToolSpec = {
     name: "list_scheduled_tasks",
-    description: "List all pending scheduled tasks/reminders Jarvis has set up.",
+    description: "List the scheduled tasks/reminders Jarvis has set up, with their status (pending or failed), attempts, last error and next run time.",
     category: "schedule",
     requiresApproval: false,
     timeoutMs: 10000,
