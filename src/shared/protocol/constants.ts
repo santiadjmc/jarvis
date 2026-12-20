@@ -33,6 +33,10 @@ export const ERROR_CODES = [
     "GENERATE_ERROR",
     "PROACTIVE_FAILED",
     "UNKNOWN_MODEL",
+    "MODEL_NO_VISION",
+    "ATTACHMENT_TOO_LARGE",
+    "ATTACHMENT_UNSUPPORTED",
+    "ATTACHMENT_NOT_FOUND",
 ] as const;
 
 export type ErrorCode = typeof ERROR_CODES[number];

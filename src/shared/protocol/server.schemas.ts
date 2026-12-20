@@ -253,6 +253,12 @@ export const HistoryToolCallSchema = z.object({
     arguments: z.record(z.string(), z.unknown()),
 });
 
+export const HistoryImageSchema = z.object({
+    ref: z.string(),
+    name: z.string(),
+    mime: z.string(),
+});
+
 export const HistoryMessageSchema = z.object({
     seq: z.number(),
     role: z.enum(["user", "assistant", "tool"]),
@@ -263,6 +269,7 @@ export const HistoryMessageSchema = z.object({
     toolCallId: z.string().optional(),
     toolCalls: z.array(HistoryToolCallSchema).optional(),
     imageRef: z.string().optional(),
+    images: z.array(HistoryImageSchema).optional(),
 });
 
 export const SessionsListResultMessageSchema = z.object({

@@ -28,6 +28,7 @@ export type SessionRenameMessage = z.input<typeof C.SessionRenameMessageSchema>;
 export type SessionDeleteMessage = z.input<typeof C.SessionDeleteMessageSchema>;
 export type ProactiveAckMessage = z.input<typeof C.ProactiveAckMessageSchema>;
 
+export type Attachment = z.input<typeof C.AttachmentSchema>;
 export type ModelRole = z.infer<typeof C.ModelRoleSchema>;
 export type SubagentStatus = z.infer<typeof C.SubagentStatusSchema>;
 
@@ -54,6 +55,7 @@ export type ModelsRolesResponseMessage = z.infer<typeof S.ModelsRolesResponseMes
 export type ModelSelectResponseMessage = z.infer<typeof S.ModelSelectResponseMessageSchema>;
 export type ModelsSetRoleResponseMessage = z.infer<typeof S.ModelsSetRoleResponseMessageSchema>;
 export type SessionsListResultMessage = z.infer<typeof S.SessionsListResultMessageSchema>;
+export type HistoryImage = z.infer<typeof S.HistoryImageSchema>;
 export type HistoryResultMessage = z.infer<typeof S.HistoryResultMessageSchema>;
 export type SessionRenameResultMessage = z.infer<typeof S.SessionRenameResultMessageSchema>;
 export type SessionDeleteResultMessage = z.infer<typeof S.SessionDeleteResultMessageSchema>;
