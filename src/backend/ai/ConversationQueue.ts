@@ -20,6 +20,7 @@ interface Waiting {
 
 interface Lane {
     active: string;
+    activeClient: string;
     waiting: Waiting[];
 }
 
@@ -46,7 +47,7 @@ export class ConversationQueue {
     enqueue(key: string, requestId: string, clientId: string, task: () => Promise<void>): EnqueueOutcome {
         const lane = this.lanes.get(key);
         if (!lane) {
-            const fresh: Lane = { active: requestId, waiting: [] };
+            const fresh: Lane = { active: requestId, activeClient: clientId, waiting: [] };
             this.lanes.set(key, fresh);
             return { status: "started", done: this.execute(key, fresh, task) };
         }
@@ -97,6 +98,15 @@ export class ConversationQueue {
         return entries.map(e => ({ requestId: e.requestId, clientId: e.clientId }));
     }
 
+    clientCount(clientId: string): number {
+        let count = 0;
+        for (const lane of this.lanes.values()) {
+            if (lane.activeClient === clientId) count++;
+            for (const w of lane.waiting) if (w.clientId === clientId) count++;
+        }
+        return count;
+    }
+
     activeRequest(key: string): string | undefined {
         return this.lanes.get(key)?.active;
     }
@@ -121,6 +131,7 @@ export class ConversationQueue {
             return;
         }
         lane.active = entry.requestId;
+        lane.activeClient = entry.clientId;
         this.execute(key, lane, entry.task).then(entry.resolve, entry.reject);
     }
 }

@@ -7,6 +7,7 @@ export const CLOSE_CODES = {
     MISSING_KEY: 4001,
     TOO_MANY_ATTEMPTS: 4002,
     FORBIDDEN: 4003,
+    RATE_LIMITED: 4008,
 } as const;
 
 export type CloseCode = typeof CLOSE_CODES[keyof typeof CLOSE_CODES];
@@ -37,6 +38,8 @@ export const ERROR_CODES = [
     "ATTACHMENT_TOO_LARGE",
     "ATTACHMENT_UNSUPPORTED",
     "ATTACHMENT_NOT_FOUND",
+    "RATE_LIMITED",
+    "TOO_MANY_TURNS",
 ] as const;
 
 export type ErrorCode = typeof ERROR_CODES[number];

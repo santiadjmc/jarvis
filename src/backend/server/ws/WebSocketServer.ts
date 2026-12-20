@@ -7,12 +7,13 @@ import connectionManager from "./ConnectionManager";
 import deviceRegistry from "./DeviceRegistry";
 import streamManager from "./StreamManager";
 import aiOrchestrator from "../../ai";
-import { validateMessage, decodeBearerSubprotocol, WS_SUBPROTOCOL, WS_BEARER_SUBPROTOCOL_PREFIX } from "../../../shared/protocol";
+import { validateMessage, decodeBearerSubprotocol, CLOSE_CODES, WS_SUBPROTOCOL, WS_BEARER_SUBPROTOCOL_PREFIX } from "../../../shared/protocol";
 import MessageRouter from "./MessageRouter";
 import authService from "../../auth/AuthService";
 import Log from "../../Log";
 import { originAllowed } from "../origins";
 import { wsMaxPayloadBytes } from "../../attachments/limits";
+import { FloodGuard, floodLimits, peekId, peekType } from "./floodControl";
 
 /** Close reason (max 123 bytes) for clients that still send ?key=. */
 export const LEGACY_QUERY_KEY_MESSAGE = "Outdated client: ?key= is no longer accepted. Update the app so it sends Authorization: Bearer <key>.";
@@ -140,12 +141,27 @@ class JarvisWebSocketServer {
         connectionManager.register(client);
         this.sendJson(ws, { type: "connected", clientId, deviceId: null, serverTime: Date.now(), features: SERVER_FEATURES });
 
+        const flood = new FloodGuard(floodLimits());
         ws.on("message", (data: Buffer, isBinary: boolean) => {
-            if (isBinary) {
+            const raw = isBinary ? undefined : data.toString();
+            const verdict = flood.check(raw === undefined ? undefined : peekType(raw));
+            if (verdict.action === "drop") return;
+            if (verdict.action === "close") {
+                Log.warn("WS closed: sustained message flood", { clientId });
+                ws.close(CLOSE_CODES.RATE_LIMITED, "Rate limit exceeded");
+                return;
+            }
+            if (verdict.action === "reject") {
+                if (verdict.reply) {
+                    this.sendError(ws, "RATE_LIMITED", "Too many messages; slow down.", raw === undefined ? undefined : peekId(raw), verdict.retryAfterMs);
+                }
+                return;
+            }
+            if (raw === undefined) {
                 this.handleBinaryMessage(client, data);
                 return;
             }
-            this.handleTextMessage(client, data.toString());
+            this.handleTextMessage(client, raw);
         });
 
         ws.on("close", (code, reason) => {
@@ -237,8 +253,8 @@ class JarvisWebSocketServer {
         }
     }
 
-    sendError(ws: WebSocket, code: string, message: string, requestId?: string): void {
-        this.sendJson(ws, { type: "error", id: uuid(), code, message, requestId });
+    sendError(ws: WebSocket, code: string, message: string, requestId?: string, retryAfterMs?: number): void {
+        this.sendJson(ws, { type: "error", id: uuid(), code, message, requestId, ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) });
     }
 
     stop(): void {

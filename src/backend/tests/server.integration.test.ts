@@ -622,7 +622,7 @@ test("google_account_status broadcasts validate against the shared schema", asyn
 
 test("ERROR_CODES lists every code asserted in this file", () => {
     const known = new Set<string>(ERROR_CODES);
-    for (const code of ["PARSE_ERROR", "VALIDATION_ERROR", "INVALID_BINARY", "UNKNOWN_TYPE", "PERMISSION_DENIED", "TTS_UNAVAILABLE", "DEVICE_ID_CONFLICT", "UNKNOWN_CONFIG", "INVALID_VALUE", "DUPLICATE_REQUEST"]) {
+    for (const code of ["RATE_LIMITED", "TOO_MANY_TURNS", "PARSE_ERROR", "VALIDATION_ERROR", "INVALID_BINARY", "UNKNOWN_TYPE", "PERMISSION_DENIED", "TTS_UNAVAILABLE", "DEVICE_ID_CONFLICT", "UNKNOWN_CONFIG", "INVALID_VALUE", "DUPLICATE_REQUEST"]) {
         assert.ok(known.has(code), code);
     }
 });
@@ -1643,6 +1643,67 @@ test("chat: the persona name is configurable through the environment", async () 
         else process.env.JARVIS_PERSONA_NAME = previous;
     }
 });
+
+async function withEnv<T>(env: Record<string, string>, fn: () => Promise<T>): Promise<T> {
+    const saved = Object.fromEntries(Object.keys(env).map(k => [k, process.env[k]]));
+    Object.assign(process.env, env);
+    try { return await fn(); } finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+}
+
+function floodSocket(): Promise<{ ws: WebSocket; frames: any[]; closed: Promise<number> }> {
+    return new Promise((resolve, reject) => {
+        const ws = new WebSocket(harness.url, { headers: { Authorization: `Bearer ${MASTER_KEY}` } });
+        const frames: any[] = [];
+        const closed = new Promise<number>(r => ws.on("close", code => r(code)));
+        ws.on("message", d => frames.push(JSON.parse(d.toString())));
+        ws.on("open", () => resolve({ ws, frames, closed }));
+        ws.on("error", reject);
+    });
+}
+
+test("flood control: frames over the per-connection rate get RATE_LIMITED with a retry hint, pings still work", () => withEnv({ JARVIS_WS_RATE_PER_SEC: "2", JARVIS_WS_RATE_BURST: "10" }, async () => {
+    const { ws, frames, closed } = await floodSocket();
+    for (let i = 0; i < 15; i++) ws.send(JSON.stringify({ type: "models_roles", id: `flood-${i}` }));
+    await new Promise(r => setTimeout(r, 300));
+    const limited = frames.filter(f => f.type === "error" && f.code === "RATE_LIMITED");
+    assert.ok(limited.length >= 1, "at least one rate limit error");
+    assert.equal(validateServerMessage(limited[0]).success, true);
+    assert.ok(limited[0].retryAfterMs > 0);
+    assert.match(limited[0].requestId, /^flood-/);
+    assert.ok(limited.length <= 2, "errors are throttled, not one per dropped frame");
+    ws.send(JSON.stringify({ type: "ping", id: crypto.randomUUID(), timestamp: Date.now() }));
+    await new Promise(r => setTimeout(r, 200));
+    assert.ok(frames.some(f => f.type === "pong"));
+    ws.close();
+    await closed;
+}));
+
+test("flood control: a sustained flood closes the socket with 4008 and other sockets are unaffected", () => withEnv({ JARVIS_WS_RATE_PER_SEC: "2", JARVIS_WS_RATE_BURST: "5" }, async () => {
+    const bystander = await open();
+    const { ws, closed } = await floodSocket();
+    for (let i = 0; i < 40; i++) ws.send(JSON.stringify({ type: "models_roles", id: `storm-${i}` }));
+    assert.equal(await closed, CLOSE_CODES.RATE_LIMITED);
+    const roles = await bystander.client.request({ type: "models_roles" });
+    assert.equal(roles.type, "models_roles_response");
+    bystander.close();
+}));
+
+test("flood control: concurrent chat turns per socket are capped with TOO_MANY_TURNS and free up again", () => withEnv({ JARVIS_WS_MAX_TURNS: "2" }, async () => {
+    const s = await open();
+    const first = s.client.request({ type: "chat", content: "slow one", sessionId: `cap-a-${crypto.randomUUID()}` }).catch(() => undefined);
+    const second = s.client.request({ type: "chat", content: "slow two", sessionId: `cap-b-${crypto.randomUUID()}` }).catch(() => undefined);
+    await new Promise(r => setTimeout(r, 300));
+    await assert.rejects(
+        s.client.request({ type: "chat", content: "slow three", sessionId: `cap-c-${crypto.randomUUID()}` }),
+        (e: unknown) => e instanceof ServerError && e.code === "TOO_MANY_TURNS",
+    );
+    const other = await open();
+    const ok = await other.client.request({ type: "chat", content: "hello from another socket", sessionId: `cap-d-${crypto.randomUUID()}` });
+    assert.equal(ok.type, "stream_end");
+    other.close();
+    s.client.close();
+    await Promise.all([first, second]);
+}));
 
 test("lockout: repeated bad keys end in close code 4002", async () => {
     let code = 0;

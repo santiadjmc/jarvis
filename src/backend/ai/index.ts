@@ -27,6 +27,7 @@ import { modelCandidates } from "../agent/Subagent/modelResolution";
 import { SPAWN_TOOLS } from "../agent/Subagent/spawnTools";
 import Log from "../Log";
 import { ConversationQueue } from "./ConversationQueue";
+import { floodLimits } from "../server/ws/floodControl";
 import {
     createProvenance, guardsEnabled, logGuard, noteToolResult, snapshotProvenance,
     taintedRunTools, type ProvenanceState,
@@ -95,6 +96,13 @@ class AIOrchestrator {
 
         if (this.chatQueue.has(requestId) || streamManager.get(requestId)) {
             this.sendError(client.id, "DUPLICATE_REQUEST", `Request ${requestId} is already in progress.`, requestId);
+            return;
+        }
+
+        const maxTurns = floodLimits().maxTurns;
+        if (maxTurns > 0 && this.chatQueue.clientCount(client.id) >= maxTurns) {
+            Log.warn("Chat rejected: too many concurrent turns on this connection", { clientId: client.id, requestId, limit: maxTurns });
+            this.sendError(client.id, "TOO_MANY_TURNS", `This connection already has ${maxTurns} chat turn(s) running or waiting. Wait for one to finish or cancel it.`, requestId);
             return;
         }
 
