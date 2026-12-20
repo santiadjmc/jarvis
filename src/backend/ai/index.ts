@@ -36,6 +36,7 @@ import { AttachmentError, prepareAttachments, renderTextAttachments, storePrepar
 import { loadImageContext } from "../attachments/context";
 import { getAttachmentMeta, isValidRef } from "../attachments/store";
 import { thinkingRequest } from "./thinking";
+import { formatBytes, providerImageLimit } from "../attachments/limits";
 import type { ImageRef, ThinkingBlock } from "../types/ai";
 
 const APPROVAL_TIMEOUT_MS = 60000;
@@ -198,6 +199,13 @@ class AIOrchestrator {
             this.sendError(client.id, "MODEL_NO_VISION", `Model ${model} does not accept images. Pick a vision-capable model or remove the image.`, requestId);
             return;
         }
+        const imageLimit = providerImageLimit(this.providerTypeOf(model));
+        const oversize = prepared.images.find(img => img.size > imageLimit);
+        if (oversize) {
+            streamManager.complete(requestId);
+            this.sendError(client.id, "ATTACHMENT_TOO_LARGE", `"${oversize.name}" is ${formatBytes(oversize.size)}, over the ${formatBytes(imageLimit)} image limit of ${model}'s provider.`, requestId);
+            return;
+        }
         let images: ImageRef[] = [];
         try {
             images = await storePreparedImages(prepared.images);
@@ -207,9 +215,10 @@ class AIOrchestrator {
             this.sendError(client.id, "HANDLER_ERROR", "Could not store the attachment on the server.", requestId);
             return;
         }
+        const typed: string = message.content || "";
         const userContent = prepared.texts.length > 0
-            ? `${message.content}\n\n${renderTextAttachments(prepared.texts)}`
-            : message.content;
+            ? (typed ? `${typed}\n\n` : "") + renderTextAttachments(prepared.texts)
+            : typed;
         const keepAlive = route.tier === "deep" ? 0 : -1;
         const systemPrompt = composeSystemPrompt(message.systemPrompt);
 
@@ -305,7 +314,7 @@ class AIOrchestrator {
                     }
                 }
 
-                const imageContext = await loadImageContext(conversation.messages, modelManager.supports(model, "vision"));
+                const imageContext = await loadImageContext(conversation.messages, modelManager.supports(model, "vision"), providerImageLimit(this.providerTypeOf(model)));
                 const messages = promptBuilder.buildAgentMessages(conversation.messages, toolDefs, systemPrompt, imageContext);
 
                 let assistantContent = "";
@@ -539,6 +548,14 @@ class AIOrchestrator {
                 tool_call_id: callId,
                 ...(toolImages.length > 0 ? { images: toolImages } : {}),
             });
+        }
+    }
+
+    private providerTypeOf(model: string): string {
+        try {
+            return llmClient.getRegistry().resolve(model).adapter.type;
+        } catch {
+            return "openai-compatible";
         }
     }
 

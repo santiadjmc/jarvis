@@ -35,3 +35,9 @@ export function formatBytes(bytes: number): string {
     if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
     return `${bytes} B`;
 }
+
+export function providerImageLimit(providerType: string): number {
+    if (providerType === "anthropic") return 5 * MB;
+    if (providerType === "openai") return 20 * MB;
+    return attachmentLimits().maxUploadBytes;
+}

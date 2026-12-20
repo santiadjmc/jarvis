@@ -2,7 +2,7 @@ import type { Attachment } from "../../shared/protocol";
 import type { ImageRef } from "../types/ai";
 import { attachmentLimits, formatBytes } from "./limits";
 import { classifyAttachment, looksBinary, normalizeMime, safeName, sniffImage } from "./mime";
-import { isValidRef, readAttachment, saveAttachment } from "./store";
+import { getAttachmentMeta, isValidRef, readAttachment, saveAttachment } from "./store";
 
 export type AttachmentErrorCode = "ATTACHMENT_TOO_LARGE" | "ATTACHMENT_UNSUPPORTED" | "ATTACHMENT_NOT_FOUND";
 
@@ -18,6 +18,7 @@ export interface PreparedImage {
     mime: string;
     ref?: string;
     data?: Buffer;
+    size: number;
 }
 
 export interface PreparedText {
@@ -92,7 +93,7 @@ export async function prepareAttachments(list: Attachment[] | undefined): Promis
             if (kind === "image") {
                 const sniffed = sniffImage(buf);
                 if (!sniffed) throw new AttachmentError("ATTACHMENT_UNSUPPORTED", `"${name}" is not a valid PNG, JPEG, WebP or GIF image.`);
-                out.images.push({ name, mime: sniffed, data: buf });
+                out.images.push({ name, mime: sniffed, data: buf, size: buf.length });
             } else {
                 out.texts.push({ name, text: decodeText(buf, name) });
             }
@@ -100,12 +101,18 @@ export async function prepareAttachments(list: Attachment[] | undefined): Promis
         }
 
         if (!isValidRef(att.ref)) throw new AttachmentError("ATTACHMENT_NOT_FOUND", `"${name}" refers to an unknown upload.`);
-        const stored = await readAttachment(att.ref);
-        if (!stored) throw new AttachmentError("ATTACHMENT_NOT_FOUND", `The upload for "${name}" was not found; it may have expired. Upload it again.`);
-        const kind = classifyAttachment(stored.meta.mime, stored.meta.name);
-        if (kind === "image") out.images.push({ name: stored.meta.name, mime: stored.meta.mime, ref: stored.meta.ref });
-        else if (kind === "text") out.texts.push({ name: stored.meta.name, text: decodeText(stored.data, stored.meta.name) });
-        else throw unsupported(name, stored.meta.mime);
+        const meta = await getAttachmentMeta(att.ref);
+        if (!meta) throw new AttachmentError("ATTACHMENT_NOT_FOUND", `The upload for "${name}" was not found; it may have expired. Upload it again.`);
+        const kind = classifyAttachment(meta.mime, meta.name);
+        if (kind === "image") {
+            out.images.push({ name: meta.name, mime: meta.mime, ref: meta.ref, size: meta.size });
+        } else if (kind === "text") {
+            const stored = await readAttachment(att.ref);
+            if (!stored) throw new AttachmentError("ATTACHMENT_NOT_FOUND", `The upload for "${name}" was not found; it may have expired. Upload it again.`);
+            out.texts.push({ name: meta.name, text: decodeText(stored.data, meta.name) });
+        } else {
+            throw unsupported(name, meta.mime);
+        }
     }
     return out;
 }

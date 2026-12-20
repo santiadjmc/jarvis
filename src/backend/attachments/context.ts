@@ -20,14 +20,14 @@ export function liveImageIndexes(messages: WithImages[], limit = attachmentLimit
     return live;
 }
 
-export async function loadImageContext(messages: WithImages[], vision: boolean): Promise<ImageContext> {
+export async function loadImageContext(messages: WithImages[], vision: boolean, maxImageBytes = Infinity): Promise<ImageContext> {
     const context: ImageContext = { vision, live: liveImageIndexes(messages), parts: new Map() };
     if (!vision) return context;
     for (const index of context.live) {
         for (const image of messages[index].images ?? []) {
             if (context.parts.has(image.ref)) continue;
             const stored = await readAttachment(image.ref);
-            if (stored) context.parts.set(image.ref, { mime: stored.meta.mime, data: stored.data.toString("base64") });
+            if (stored && stored.meta.size <= maxImageBytes) context.parts.set(image.ref, { mime: stored.meta.mime, data: stored.data.toString("base64") });
         }
     }
     return context;
