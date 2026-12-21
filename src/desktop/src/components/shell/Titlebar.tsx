@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@/lib/bridge";
-import { useConnection } from "@/state/context";
+import { useConnection, useVoice } from "@/state/context";
 import { Icon } from "@/components/ui";
 import { ConnectionIndicator } from "./ConnectionIndicator";
 import { HaloMark } from "./HaloMark";
@@ -28,6 +28,17 @@ function useMaximized(enabled: boolean): boolean {
     };
   }, [enabled]);
   return maximized;
+}
+
+function MicIndicator() {
+  const live = useVoice((state) => state.info?.micLive ?? false);
+  if (!live) return null;
+  return (
+    <span className="titlebar__mic" role="status" title="The microphone is on">
+      <span className="titlebar__mic-dot" aria-hidden="true" />
+      Mic on
+    </span>
+  );
 }
 
 function WindowControls() {
@@ -78,6 +89,7 @@ export function Titlebar() {
         </span>
       </div>
       <div className="titlebar__spacer" data-tauri-drag-region />
+      <MicIndicator />
       <ConnectionIndicator />
       {platform === "windows" ? <WindowControls /> : null}
     </header>

@@ -13,6 +13,7 @@ import type { ServerState, ServerStore } from "./serverStore";
 import type { SessionsState, SessionsStore } from "./sessionsStore";
 import type { SubagentsState, SubagentsStore } from "./subagentsStore";
 import type { UiState, UiStore } from "./uiStore";
+import type { VoiceState, VoiceStore } from "./voiceStore";
 
 export interface Stores {
   connection: ConnectionStore;
@@ -28,6 +29,7 @@ export interface Stores {
   data: DataStore;
   agenda: AgendaStore;
   desktop: DesktopStore;
+  voice: VoiceStore;
 }
 
 export const StoresContext = createContext<Stores | null>(null);
@@ -132,4 +134,12 @@ export function useDesktop<T>(selector: (state: DesktopState) => T): T {
 
 export function useDesktopStore(): DesktopStore {
   return useStores().desktop;
+}
+
+export function useVoice<T>(selector: (state: VoiceState) => T): T {
+  return useStore(useStores().voice, selector);
+}
+
+export function useVoiceStore(): VoiceStore {
+  return useStores().voice;
 }

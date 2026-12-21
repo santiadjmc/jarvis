@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { HoloCore } from "@/components/core/HoloCore";
 import { useCoreIntensity } from "@/components/core/useCoreIntensity";
 import { useSystemReducedMotion } from "@/components/core/useReducedMotion";
@@ -21,6 +21,8 @@ import {
   useDesktop,
   useUi,
   useUiStore,
+  useVoice,
+  useVoiceStore,
 } from "@/state/context";
 import { StoresProvider } from "@/state/StoresProvider";
 import { createStores } from "@/state/createStores";
@@ -57,8 +59,92 @@ function focusEntry(root: HTMLElement | null) {
   root.querySelector<HTMLInputElement>(".presence-input__field")?.focus();
 }
 
+const LISTENING_LABEL: Record<string, string> = {
+  listening: "Listening",
+  transcribing: "Transcribing",
+  speaking: "Speaking",
+};
+
+function VoiceStrip() {
+  const voice = useVoiceStore();
+  const phase = useVoice((state) => state.info?.phase ?? "off");
+  const partial = useVoice((state) => state.partial);
+  const level = useVoice((state) => state.level);
+  if (phase !== "listening" && phase !== "transcribing") return null;
+  return (
+    <div className="overlay__voice" role="status" aria-live="polite">
+      <span className="overlay__meter" aria-hidden="true">
+        <span className="overlay__meter-fill" style={{ transform: `scaleX(${level})` }} />
+      </span>
+      <p className="overlay__partial">
+        {partial !== ""
+          ? partial
+          : phase === "listening"
+            ? "Listening. Speak now."
+            : "Turning your speech into text."}
+      </p>
+      <button
+        type="button"
+        className="overlay__chip"
+        onClick={() => voice.getState().cancel()}
+        title="Cancel (Esc)"
+      >
+        Cancel
+      </button>
+    </div>
+  );
+}
+
+function VoiceNotice() {
+  const bridge = useBridge();
+  const voice = useVoiceStore();
+  const notice = useVoice((state) => state.notice);
+  if (!notice || notice.source === "test" || notice.code === "cancelled") return null;
+  const needsSettings = /model_missing|mic_/.test(notice.code);
+  return (
+    <p className="overlay__note overlay__note--error" role="alert">
+      {notice.message}
+      {needsSettings ? (
+        <>
+          {" "}
+          <button
+            type="button"
+            className="overlay__link"
+            onClick={() => {
+              voice.getState().dismissNotice();
+              void bridge.desktop.hideOverlay();
+              void bridge.desktop.showMain("settings");
+            }}
+          >
+            Voice settings
+          </button>
+        </>
+      ) : null}
+    </p>
+  );
+}
+
+function useVoiceTurns(onFailed: () => void) {
+  const chat = useChatStore();
+  const turn = useVoice((state) => state.lastFinal);
+  const handled = useRef<number | null>(null);
+  useEffect(() => {
+    if (!turn || turn.source === "test" || handled.current === turn.turn) return;
+    handled.current = turn.turn;
+    if (!chat.getState().sendSpoken(turn.text)) onFailed();
+  }, [turn, chat, onFailed]);
+}
+
 export function OverlayView() {
   const bridge = useBridge();
+  const voice = useVoiceStore();
+  const voicePhase = useVoice((state) => state.info?.phase ?? "off");
+  const micLive = useVoice((state) => state.info?.micLive ?? false);
+  const paused = useVoice((state) => state.info?.paused ?? false);
+  const wakeEnabled = useVoice((state) => state.settings.wakeEnabled);
+  const pttEnabled = useVoice((state) => state.settings.pttEnabled);
+  const [sendFailed, setSendFailed] = useState(false);
+  useVoiceTurns(() => setSendFailed(true));
   const chat = useChatStore();
   const connection = useConnectionStore();
   const presence = usePresence();
@@ -83,6 +169,11 @@ export function OverlayView() {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.ctrlKey && !event.metaKey && !event.altKey) {
         event.preventDefault();
+        const phase = voice.getState().info?.phase;
+        if (phase === "listening" || phase === "transcribing" || phase === "speaking") {
+          voice.getState().cancel();
+          return;
+        }
         void bridge.desktop.hideOverlay();
         return;
       }
@@ -94,7 +185,7 @@ export function OverlayView() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [bridge, presence.approval]);
+  }, [bridge, voice, presence.approval]);
 
   useEffect(() => {
     let stop: (() => void) | null = null;
@@ -121,14 +212,37 @@ export function OverlayView() {
   return (
     <div className="overlay theme-halo" ref={root} data-core={presence.core}>
       <header className="overlay__head" data-tauri-drag-region>
-        <HoloCore className="overlay__core" state={presence.core} intensity={intensity} level={0} />
+        <HoloCore
+          className="overlay__core"
+          state={presence.core}
+          intensity={intensity}
+          level={presence.level}
+        />
         <div className="overlay__title" data-tauri-drag-region>
           <span className="overlay__state" role="status" aria-live="polite">
-            {look.label}
+            {LISTENING_LABEL[voicePhase] ?? look.label}
           </span>
           <ConnectionIndicator />
         </div>
         <div className="overlay__tools">
+          {micLive ? (
+            <span className="overlay__mic" role="status" title="The microphone is on">
+              <span className="overlay__mic-dot" aria-hidden="true" />
+              Mic on
+            </span>
+          ) : null}
+          {wakeEnabled ? (
+            <button
+              type="button"
+              className="overlay__chip"
+              aria-pressed={paused}
+              onClick={() => void voice.getState().pause(!paused)}
+              title={paused ? "Resume listening for the wake word" : "Pause listening"}
+            >
+              <Icon name="voice" size={14} />
+              {paused ? "Resume" : "Pause"}
+            </button>
+          ) : null}
           <span className="overlay__target" aria-label="Where messages go">
             {fresh ? "New chat" : "Current chat"}
           </span>
@@ -192,6 +306,25 @@ export function OverlayView() {
             ))}
           </ul>
         ) : null}
+        <VoiceStrip />
+        {voicePhase === "speaking" ? (
+          <p className="overlay__note">
+            Reading the reply aloud.{" "}
+            <button
+              type="button"
+              className="overlay__link"
+              onClick={() => voice.getState().stopSpeaking()}
+            >
+              Stop
+            </button>
+          </p>
+        ) : null}
+        <VoiceNotice />
+        {sendFailed ? (
+          <p className="overlay__note overlay__note--error" role="alert">
+            I heard you but could not send it. Check the connection.
+          </p>
+        ) : null}
         {presence.error ? (
           <p className="overlay__note overlay__note--error">{presence.error}</p>
         ) : null}
@@ -217,7 +350,8 @@ export function OverlayView() {
       <footer className="overlay__foot">
         <QuickInput blurOnSend={false} autoFocus placeholder="Ask or tell Jarvis" />
         <p className="overlay__hint">
-          <kbd className="kbd">Esc</kbd> hide
+          <kbd className="kbd">Esc</kbd>{" "}
+          {voicePhase === "off" || voicePhase === "armed" ? "hide" : "cancel"}
           <span aria-hidden="true"> · </span>
           {displayChord(hotkey, platform).map((part, index) => (
             <span key={`${part}-${index}`}>
@@ -225,7 +359,7 @@ export function OverlayView() {
               <kbd className="kbd">{part}</kbd>
             </span>
           ))}{" "}
-          toggles
+          {pttEnabled ? "tap to toggle, hold to talk" : "toggles"}
         </p>
       </footer>
     </div>

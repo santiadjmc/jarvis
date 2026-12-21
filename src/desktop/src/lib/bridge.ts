@@ -2,6 +2,7 @@ import { Channel, invoke, type InvokeArgs, type InvokeOptions } from "@tauri-app
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { toBridgeError, type BridgeError } from "./bridgeError";
 import { createTauriDesktop, type DesktopApi } from "./desktop";
+import { createTauriVoice, type VoiceApi } from "./voice";
 
 export { toBridgeError, type BridgeError };
 
@@ -67,6 +68,7 @@ export interface NativeBridge {
   openExternal(url: string): Promise<void>;
   saveExport(name: string, data: Uint8Array): Promise<string>;
   desktop: DesktopApi;
+  voice: VoiceApi;
 }
 
 export function isTauri(): boolean {
@@ -137,6 +139,7 @@ export function createTauriBridge(options: TauriBridgeOptions = {}): NativeBridg
     saveExport: (name, data) =>
       call("export_save", data, { headers: { "x-file-name": encodeURIComponent(name) } }),
     desktop: createTauriDesktop(),
+    voice: createTauriVoice(),
     async openExternal(url) {
       try {
         await openUrl(url);

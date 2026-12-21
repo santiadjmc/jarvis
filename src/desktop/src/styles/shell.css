@@ -358,3 +358,21 @@
     width: min(460px, 100%);
   }
 }
+
+.titlebar__mic {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-right: var(--space-3);
+  font-size: var(--text-xs);
+  color: #ff9a9a;
+  -webkit-app-region: no-drag;
+}
+
+.titlebar__mic-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff4646;
+  box-shadow: 0 0 8px rgba(255, 70, 70, 0.8);
+}

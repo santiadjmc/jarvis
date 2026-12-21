@@ -9,6 +9,7 @@ import type {
   UploadedAttachment,
 } from "@/lib/bridge";
 import { createBrowserDesktop, type DesktopApi } from "@/lib/desktop";
+import { createBrowserVoice, type VoiceApi } from "@/lib/voice";
 
 export const CONNECTED_FRAME = JSON.stringify({
   type: "connected",
@@ -62,6 +63,7 @@ export interface FakeOptions {
   autoReply?: (frame: Record<string, unknown>) => Array<Record<string, unknown>> | undefined;
   attachmentBytes?: Uint8Array;
   desktop?: Partial<DesktopApi>;
+  voice?: Partial<VoiceApi>;
 }
 
 export function createFakeBridge(options: FakeOptions = {}): FakeBridge {
@@ -110,6 +112,7 @@ export function createFakeBridge(options: FakeOptions = {}): FakeBridge {
     fetchAttachment: async () =>
       options.attachmentBytes ?? new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
     desktop: { ...createBrowserDesktop(), ...options.desktop },
+    voice: { ...createBrowserVoice(), ...options.voice },
     openExternal: async (url) => {
       opened.push(url);
     },
