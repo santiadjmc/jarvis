@@ -67,6 +67,25 @@ How it behaves:
 
 > **Changing the embedding model:** every memory vector is stored with the model that produced it, and recall only compares vectors from the current embedding model, so two models never mix. After the `embedding` role changes, Jarvis re-embeds in the background (rate limited, resumable, progress in the log). `jarvis data reembed` does the same from the CLI, and `--dry-run` shows what is pending.
 
+## Autonomy
+
+How freely Jarvis may act is one setting with three levels, stored in the database so it survives restarts:
+
+| Level | Behaviour |
+| --- | --- |
+| `ask` (default) | Risky tools wait for your approval. `JARVIS_TOOLS`, `JARVIS_DEVICE_TOOLS` and the outbound and path guards apply. |
+| `on` | The old "autonomous mode": approval prompts are skipped, everything else (tool filters, outbound guard, path and address guards) still applies. |
+| `full` | Everything runs without asking: server tools, device tools, local MCP tools and `run_command`. `JARVIS_TOOLS`/`JARVIS_DEVICE_TOOLS` filters, the outbound guard for tainted conversations, the file-root/secret-file guard and the private-address guard are lifted. Only the system prompt, the persona and your own instructions limit Jarvis. Scheduled tasks and subagents can use approval-needing server tools too. |
+
+Everything that is auto-executed is written to the audit log (`jarvis audit`) with the tool, its arguments (secret-looking values redacted), the outcome and a short result summary. Whatever the level, content from the web, mail, files, MCP tools and similar is still flagged as untrusted: the conversation is marked tainted, memories saved from it are quoted rather than trusted, and tasks or subagents created from it keep the restricted offline tool set. That is what stops outside text from posing as your instructions.
+
+Controls:
+
+- `jarvis autonomy [status|ask|on|full|off]` (`off` is `ask`). `full` asks for confirmation, or `--yes`. A running server notices the change within a couple of seconds, and it applies to the very next tool call, even in the middle of a turn.
+- Over the WebSocket: `config get|set` with key `autonomy` (`ask`, `on` or `full`). Raising the level needs an admin key; lowering it to `ask` is allowed for any connected client, so any device can pull the plug. The older boolean `autoApprove` key still works (`true` means `on`, or stays `full`; `false` means `ask`). Every change is broadcast to all clients as a `config_response`.
+- The `connected` message carries `autonomy` and, when it is not `ask`, a `autonomy:on` or `autonomy:full` entry in `features`, so clients can show an indicator without asking.
+- Only admin keys get autonomy; other keys always ask.
+
 ## Local MCP servers
 
 Jarvis can load extra tools from local [MCP](https://modelcontextprotocol.io) servers. Jarvis connects to them itself and re-exposes their tools as its own, named `<server id>__<tool>`, so every call goes through the same approvals, autonomy level, tool filters and logging as the built-in tools. Nothing is handed to Claude Code directly. Because they are ordinary Jarvis tools, every provider (Claude CLI, Anthropic, OpenAI, Ollama and other OpenAI-compatible servers) sees them.
@@ -100,7 +119,7 @@ Servers start with Jarvis (restart after changing the config); one that fails to
 | --- | --- | --- |
 | `JARVIS_TOOLS` | `*` | Server tools: `*`, `none`, `a,b` (allow only), or `-a,-b` (all except). |
 | `JARVIS_DEVICE_TOOLS` | `*` | Same syntax, for tools that run on the connected device. |
-| `JARVIS_AUTO_APPROVE` | off | `1`/`true`/`yes` skips approval prompts for risky tools. |
+| `JARVIS_AUTO_APPROVE` | off | `1`/`true`/`yes` starts the server at autonomy level `on` (see [autonomy](#autonomy)). A level saved with `jarvis autonomy` or from a client wins over this. |
 | `JARVIS_MAX_TOOL_TURNS` | unlimited | Max LLM↔tool round-trips per response (live chat, tasks, subagents). Blank or `0` means no limit. |
 | `JARVIS_MAX_SUBAGENTS` | `3` | Max subagents running at once; more are queued. |
 | `JARVIS_SUBAGENT_QUEUE_MAX` | `10` | Max subagent runs waiting for a slot before `delegate_task` is refused. |

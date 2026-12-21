@@ -23,7 +23,7 @@ Jarvis is a TypeScript server plus two clients: a Flutter app for mobile and a T
 
 1. The client connects to `/ws` with an `Authorization: Bearer <key>` header (or the `jarvis.bearer.<key>` subprotocol from a webview) and sends a message. See [authentication](authentication.md).
 2. The message waits its turn in the conversation's queue, then the server routes it to the fast or deep model.
-3. The model calls tools; the server executes them or asks you to approve.
+3. The model calls tools; the server executes them or asks you to approve, depending on the [autonomy level](configuration.md#autonomy). Executed calls are written to the audit log.
 4. Results stream back, and long conversations compact themselves.
 
 ## Providers

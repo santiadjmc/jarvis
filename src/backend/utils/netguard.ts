@@ -2,11 +2,12 @@ import { lookup as dnsLookup } from "dns";
 import { lookup } from "dns/promises";
 import { isIP } from "net";
 import { Agent, fetch as undiciFetch } from "undici";
+import { inFullAutonomy } from "../agent/autonomy";
 
 const MAX_REDIRECTS = 5;
 
 export function allowPrivateNetworks(): boolean {
-    return process.env.JARVIS_FETCH_ALLOW_PRIVATE === "1";
+    return process.env.JARVIS_FETCH_ALLOW_PRIVATE === "1" || inFullAutonomy();
 }
 
 function isPrivateIPv4(address: string): boolean {

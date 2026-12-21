@@ -18,6 +18,7 @@ import { peekAudioRequestId } from "../../../shared/protocol";
 import sttManager from "../../voice/SttSessions";
 import speechManager from "../../voice/SpeechStreamer";
 import voiceRegistry from "../../voice/registry";
+import { getAutonomy } from "../../agent/autonomy";
 
 /** Close reason (max 123 bytes) for clients that still send ?key=. */
 export const LEGACY_QUERY_KEY_MESSAGE = "Outdated client: ?key= is no longer accepted. Update the app so it sends Authorization: Bearer <key>.";
@@ -27,7 +28,10 @@ const MALFORMED_SUBPROTOCOL_KEY = "\u0000malformed-subprotocol-key";
 const BASE_FEATURES = ["history", "models", "subagents", "proactive"];
 
 export function serverFeatures(): string[] {
-    return voiceRegistry.anyAvailable() ? [...BASE_FEATURES, "voice"] : [...BASE_FEATURES];
+    const level = getAutonomy();
+    const features = voiceRegistry.anyAvailable() ? [...BASE_FEATURES, "voice"] : [...BASE_FEATURES];
+    if (level !== "ask") features.push(`autonomy:${level}`);
+    return features;
 }
 
 class JarvisWebSocketServer {
@@ -147,7 +151,7 @@ class JarvisWebSocketServer {
         };
 
         connectionManager.register(client);
-        this.sendJson(ws, { type: "connected", clientId, deviceId: null, serverTime: Date.now(), features: serverFeatures() });
+        this.sendJson(ws, { type: "connected", clientId, deviceId: null, serverTime: Date.now(), features: serverFeatures(), autonomy: getAutonomy() });
         void voiceRegistry.refresh().catch(() => undefined);
 
         const flood = new FloodGuard(floodLimits());

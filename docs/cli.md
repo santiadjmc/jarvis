@@ -14,6 +14,8 @@
 | `voice [status\|models list\|models download <name>]` | Show which speech engines are usable and download local models. |
 | `agents [list\|show\|create\|edit\|duplicate\|delete\|validate\|runs\|settings]` | Manage subagent presets (`subagents` is an alias). |
 | `mcp [list\|add\|edit\|remove\|test]` | Register local MCP servers (a stdio command or a `127.0.0.1` URL) whose tools Jarvis re-exposes. `test` starts the server and lists its tools. |
+| `autonomy [status\|ask\|on\|full\|off]` | Show or change how freely Jarvis acts. `full` needs `--yes`. `off` means `ask`. |
+| `audit [--limit N] [--tool NAME] [--auto]` | Recent tool calls from the audit log: what ran, with which arguments, whether it was approved or auto-executed, and the outcome. |
 
 The CLI edits files on disk, so a running server picks up most changes only after a restart (changing a model role from the app reloads providers without one). The prompt library is only loaded for interactive use, so scripted calls need nothing extra.
 

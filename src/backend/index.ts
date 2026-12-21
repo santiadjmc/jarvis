@@ -23,6 +23,8 @@ import { memoryReembedder, warnIfNoEmbeddingRole } from "./agent/Memory/reembed"
 import { startAttachmentRetention } from "./attachments/retention";
 import { startHousekeeping } from "./utils/housekeeping";
 import localMcp from "./mcp/manager";
+import { watchAutonomy } from "./agent/autonomy";
+import { broadcastAutonomy } from "./server/ws/registerHandlers";
 import { loadConfig } from "./config/jarvisConfig";
 
 const PORT = parseInt(process.env.PORT || "3000", 10);
@@ -67,6 +69,7 @@ async function boot(): Promise<void> {
         if (cleaned > 0) Log.warn("Swept stale streams", { count: cleaned });
     }, 60_000);
 
+    watchAutonomy(level => broadcastAutonomy(level));
     startProactiveScheduler();
     startAttachmentRetention();
     startHousekeeping();

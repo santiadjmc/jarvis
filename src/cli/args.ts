@@ -6,7 +6,7 @@ export const OPTIONS = {
     force: { type: "boolean" }, offline: { type: "boolean" }, generate: { type: "boolean" }, enabled: { type: "boolean" }, disabled: { type: "boolean" },
     "dry-run": { type: "boolean" }, "no-backup": { type: "boolean" }, "show-secrets": { type: "boolean" }, "api-key-stdin": { type: "boolean" },
     "no-key": { type: "boolean" }, "no-models": { type: "boolean" }, all: { type: "boolean" }, pinned: { type: "boolean" }, "include-messages": { type: "boolean" },
-    "can-spawn": { type: "boolean" }, "auto-approve": { type: "boolean" }, "no-spawn": { type: "boolean" }, "prompt-stdin": { type: "boolean" },
+    "can-spawn": { type: "boolean" }, "auto-approve": { type: "boolean" }, auto: { type: "boolean" }, tool: { type: "string" }, "no-spawn": { type: "boolean" }, "prompt-stdin": { type: "boolean" },
     name: { type: "string" }, description: { type: "string" }, fallback: { type: "string" }, prompt: { type: "string" }, "prompt-file": { type: "string" },
     allow: { type: "string" }, deny: { type: "string" }, "max-steps": { type: "string" }, temperature: { type: "string" }, "timeout-ms": { type: "string" },
     clear: { type: "string" }, status: { type: "string" }, agent: { type: "string" }, file: { type: "string" },

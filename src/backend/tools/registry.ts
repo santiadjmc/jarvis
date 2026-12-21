@@ -4,6 +4,7 @@ import { TOOL_CATEGORIES, type ToolCategory } from "../types/agent";
 import { status as googleStatus } from "../agent/Google/googleAuth";
 import Log from "../Log";
 import deviceRegistry from "../server/ws/DeviceRegistry";
+import { withToolAutonomy } from "../agent/autonomy";
 import systemTools from "./implementations/system";
 import fileTools from "./implementations/fs";
 import shellTools from "./implementations/shell";
@@ -60,7 +61,8 @@ class ToolRegistry {
         this.dynamic.delete(owner);
     }
 
-    enabled(name: string): boolean {
+    enabled(name: string, unrestricted = false): boolean {
+        if (unrestricted) return true;
         const raw = (process.env.JARVIS_TOOLS || "*").trim();
         if (raw === "*") return true;
         if (raw.toLowerCase() === "none") return false;
@@ -73,7 +75,8 @@ class ToolRegistry {
         return includes.includes(name.toLowerCase());
     }
 
-    private deviceToolAllowed(name: string): boolean {
+    private deviceToolAllowed(name: string, unrestricted = false): boolean {
+        if (unrestricted) return true;
         const raw = (process.env.JARVIS_DEVICE_TOOLS || "*").trim();
         if (raw.toLowerCase() === "none") return false;
         if (raw === "*") return true;
@@ -89,18 +92,18 @@ class ToolRegistry {
         }
     }
 
-    advertised(name: string): boolean {
+    advertised(name: string, unrestricted = false): boolean {
         this.init();
         const spec = this.specs.get(name);
-        if (!spec || !this.enabled(name)) return false;
+        if (!spec || !this.enabled(name, unrestricted)) return false;
         if (this.googleHidden(name)) return false;
         if (spec.runtime !== "device") return true;
-        return this.deviceToolAllowed(name) && deviceRegistry.hasCapability(spec.capability);
+        return this.deviceToolAllowed(name, unrestricted) && deviceRegistry.hasCapability(spec.capability);
     }
 
-    list(): string[] {
+    list(unrestricted = false): string[] {
         this.init();
-        return Array.from(this.specs.keys()).filter(name => this.advertised(name)).sort();
+        return Array.from(this.specs.keys()).filter(name => this.advertised(name, unrestricted)).sort();
     }
 
     get(name: string): ToolSpec | undefined {
@@ -131,12 +134,13 @@ class ToolRegistry {
         return out;
     }
 
-    defsForOllama(opts: { safeOnly?: boolean } = {}): OllamaTool[] {
+    defsForOllama(opts: { safeOnly?: boolean; unrestricted?: boolean; serverOnly?: boolean } = {}): OllamaTool[] {
         this.init();
-        return this.list()
+        return this.list(opts.unrestricted)
             .map(name => this.get(name))
             .filter((spec): spec is ToolSpec => !!spec)
             .filter(spec => !opts.safeOnly || (!spec.requiresApproval && spec.runtime !== "device"))
+            .filter(spec => !opts.serverOnly || spec.runtime !== "device")
             .map(spec => ({
                 type: "function" as const,
                 function: {
@@ -150,14 +154,14 @@ class ToolRegistry {
     async execute(name: string, params: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
         const spec = this.get(name);
         if (!spec) return { success: false, data: null, error: `Unknown tool: ${name}`, executionTimeMs: 0 };
-        if (!this.enabled(name)) return { success: false, data: null, error: `Tool disabled: ${name}`, executionTimeMs: 0 };
+        if (!this.enabled(name, ctx.autonomy === "full")) return { success: false, data: null, error: `Tool disabled: ${name}`, executionTimeMs: 0 };
         if (spec.runtime === "device") {
             return { success: false, data: null, error: `${name} runs on a client device, not the server`, executionTimeMs: 0 };
         }
 
         const startedAt = Date.now();
         try {
-            const result = await this.withTimeout(spec.execute(params, ctx), spec.timeoutMs);
+            const result = await this.withTimeout(withToolAutonomy(ctx.autonomy, () => spec.execute(params, ctx)), spec.timeoutMs);
             const elapsed = Date.now() - startedAt;
             if (!result || typeof result.success !== "boolean") {
                 return { success: false, data: null, error: "Tool returned an invalid result", executionTimeMs: elapsed };

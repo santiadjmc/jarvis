@@ -1,4 +1,5 @@
 import type { ToolCategory } from "../types/agent";
+import type { AutonomyLevel } from "../agent/autonomy";
 import type { Provenance } from "../utils/provenance";
 
 export interface ToolParamJsonSchema {
@@ -29,6 +30,7 @@ export interface ToolContext {
     provenance?: Provenance;
     /** Set when the caller is a subagent run (nested delegation). */
     subagentRunId?: string;
+    autonomy?: AutonomyLevel;
 }
 
 export interface ToolSpec {
