@@ -13,6 +13,7 @@ export const ConnectedMessageSchema = z.object({
     deviceId: z.string().nullable(),
     serverTime: z.number(),
     features: z.array(z.string()),
+    autonomy: z.enum(["ask", "on", "full"]).optional(),
 });
 
 export const TokenMessageSchema = z.object({

@@ -263,6 +263,34 @@ CREATE TABLE claude_cli_sessions (
 CREATE INDEX idx_claude_cli_sessions_updated ON claude_cli_sessions(updated_at);
 `,
     },
+    {
+        version: 9,
+        name: "claude cli session tool set",
+        sql: `
+ALTER TABLE claude_cli_sessions ADD COLUMN tools_hash TEXT NOT NULL DEFAULT '';
+`,
+    },
+    {
+        version: 10,
+        name: "tool audit log",
+        sql: `
+CREATE TABLE tool_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts INTEGER NOT NULL,
+    level TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    args TEXT NOT NULL DEFAULT '',
+    approval TEXT NOT NULL,
+    success INTEGER,
+    summary TEXT NOT NULL DEFAULT '',
+    client_id TEXT,
+    conversation_id TEXT,
+    request_id TEXT,
+    duration_ms INTEGER
+);
+CREATE INDEX idx_tool_audit_ts ON tool_audit(ts);
+`,
+    },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

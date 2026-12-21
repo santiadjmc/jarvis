@@ -14,7 +14,7 @@ import authService from "../../auth/AuthService";
 import ttsService from "../../voice/TtsService";
 import sttManager from "../../voice/SttSessions";
 import { handleTtsCancel, handleTtsRequest, handleVoiceCapabilities } from "../../voice/voiceHandlers";
-import { isAutoApproveEnabled, setAutoApprove } from "../../agent/runtimeConfig";
+import { getAutonomy, isAutoApproveEnabled, parseAutonomy, setAutoApprove, setAutonomy } from "../../agent/autonomy";
 import { issueConnectToken } from "../../agent/Google/googleAuth";
 import { subagentManager } from "../../agent/Subagent/subagentRunner";
 import { ackProactive, pendingFor, wireEntry } from "../../agent/Scheduler/proactiveInbox";
@@ -273,6 +273,14 @@ function sendPendingProactive(client: AuthenticatedClient): void {
     }
 }
 
+export function broadcastAutonomy(level: ReturnType<typeof getAutonomy>, id: string = crypto.randomUUID(), first: "autonomy" | "autoApprove" = "autonomy"): void {
+    const frames = [
+        { key: "autonomy", value: level },
+        { key: "autoApprove", value: level !== "ask" },
+    ].sort((a, b) => (a.key === first ? -1 : b.key === first ? 1 : 0));
+    for (const f of frames) connectionManager.broadcast(JSON.stringify({ type: "config_response", id, key: f.key, value: f.value }));
+}
+
 function sendConfigError(client: AuthenticatedClient, messageId: string, code: string, text: string): void {
     connectionManager.send(client.id, JSON.stringify({
         type: "error",
@@ -304,6 +312,9 @@ async function handleConfigMessage(client: AuthenticatedClient, message: { id: s
             case "autoApprove":
                 value = isAutoApproveEnabled();
                 break;
+            case "autonomy":
+                value = getAutonomy();
+                break;
             case "googleConnectUrl":
                 if (!authService.hasPermission(client.apiKeyId, "config:write")) {
                     sendConfigError(client, message.id, "PERMISSION_DENIED", "Connecting a Google account requires config:write.");
@@ -322,6 +333,21 @@ async function handleConfigMessage(client: AuthenticatedClient, message: { id: s
             value,
         }));
     } else if (message.action === "set") {
+        if (message.key === "autonomy" || (message.key === "autoApprove" && message.value === false)) {
+            const requested = message.key === "autonomy" ? parseAutonomy(message.value) : "ask";
+            if (!requested) {
+                sendConfigError(client, message.id, "INVALID_VALUE", "autonomy must be one of: ask, on, full.");
+                return;
+            }
+            if (requested !== "ask" && !authService.hasPermission(client.apiKeyId, "admin:*")) {
+                Log.warn("Autonomy change rejected: admin only", { clientId: client.id, requested });
+                sendConfigError(client, message.id, "PERMISSION_DENIED", `Switching autonomy to "${requested}" requires an admin API key.`);
+                return;
+            }
+            const level = setAutonomy(requested, `client ${client.id}`);
+            broadcastAutonomy(level, message.id, message.key === "autonomy" ? "autonomy" : "autoApprove");
+            return;
+        }
         if (!authService.hasPermission(client.apiKeyId, "config:write")) {
             Log.warn("Config set rejected: missing config:write permission", { clientId: client.id, key: message.key });
             sendConfigError(client, message.id, "PERMISSION_DENIED", "This API key is not allowed to change config.");
@@ -337,14 +363,8 @@ async function handleConfigMessage(client: AuthenticatedClient, message: { id: s
                 sendConfigError(client, message.id, "INVALID_VALUE", "autoApprove must be a boolean.");
                 return;
             }
-            setAutoApprove(message.value);
-            Log.info("Autonomous mode changed", { autoApprove: message.value, byClient: client.id });
-            connectionManager.broadcast(JSON.stringify({
-                type: "config_response",
-                id: message.id,
-                key: message.key,
-                value: message.value,
-            }));
+            const level = setAutoApprove(message.value, `client ${client.id}`);
+            broadcastAutonomy(level, message.id, "autoApprove");
             return;
         }
         if (message.key === "model" && typeof message.value === "string") {

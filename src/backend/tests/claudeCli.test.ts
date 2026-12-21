@@ -8,8 +8,9 @@ import { DatabaseSync } from "node:sqlite";
 import type { HarnessOptions, OllamaChatOptions, OllamaTool } from "../types/ai";
 import { validateConfig, type ProviderConfig } from "../config/schema";
 import { runMigrations } from "../db/migrations";
-import { ClaudeCliAdapter } from "../ai/providers/claudeCli";
+import { ClaudeCliAdapter, type ClaudeCliDeps } from "../ai/providers/claudeCli";
 import { buildArgs } from "../ai/providers/claudeCli/args";
+import { checkExtraArgs } from "../ai/providers/claudeCli/extraArgs";
 import { classifyFailure } from "../ai/providers/claudeCli/errors";
 import { McpBridge, mcpToolName } from "../ai/providers/claudeCli/bridge";
 import { createAdapter } from "../ai/providers/factory";
@@ -33,10 +34,10 @@ interface Rig {
 }
 
 function provider(extra: Partial<ProviderConfig> = {}): ProviderConfig {
-    return { id: "claude", type: "claude-cli", authMode: "none", enabled: true, flavor: "auto", binaryPath: binary, ...extra } as ProviderConfig;
+    return { id: "claude", type: "claude-cli", authMode: "none", enabled: true, flavor: "auto", binaryPath: binary, passEnv: ["FAKE_DIR"], ...extra } as ProviderConfig;
 }
 
-function rig(extra: Partial<ProviderConfig> = {}, env: NodeJS.ProcessEnv = {}, timeoutMs?: number): Rig {
+function rig(extra: Partial<ProviderConfig> = {}, env: NodeJS.ProcessEnv = {}, timeoutMs?: number, deps: Partial<ClaudeCliDeps> = {}): Rig {
     const dir = mkdtempSync(join(root, "run-"));
     const db = new DatabaseSync(":memory:");
     runMigrations(db);
@@ -44,9 +45,10 @@ function rig(extra: Partial<ProviderConfig> = {}, env: NodeJS.ProcessEnv = {}, t
     const adapter = new ClaudeCliAdapter(cfg, {
         db: () => db,
         workDir: join(dir, "work"),
-        env: { PATH: process.env.PATH, HOME: process.env.HOME, FAKE_DIR: dir, ...env },
+        env: { PATH: process.env.PATH, HOME: process.env.HOME, CLAUDE_CONFIG_DIR: join(dir, "claude-config"), FAKE_DIR: dir, ...env },
         bridge: new McpBridge(),
         timeoutMs,
+        ...deps,
     });
     const lines = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)) : []);
     return { adapter, db, dir, cfg, invocations: () => lines("invocations.jsonl").filter(l => l.args), bridgeLog: () => lines("bridge.jsonl") };
@@ -109,38 +111,106 @@ test("invocation flags: headless stream-json, model, system prompt file, strict 
     assert.ok(inv.cwd.endsWith("work") || inv.cwd.includes("work"));
 });
 
-test("built-in Claude Code tools are disabled by default and allowed only through the provider option", async () => {
+test("built-in Claude Code tools are always off and everything else arrives through the bridge", async () => {
     const off = rig();
     await collect(off.adapter.chatStream({ model: "sonnet", messages: [system, user("hi")], tools: [clock], harness: harness("conv-tools") }));
     const a: string[] = off.invocations()[0].args;
     assert.equal(flagValue(a, "--tools"), "");
     assert.equal(flagValue(a, "--allowedTools"), "mcp__jarvis");
-    assert.ok(!a.some(x => /Bash|Edit|Write|WebFetch/.test(x)));
-
-    const on = rig({ allowedBuiltinTools: ["Read", "Grep"] });
-    await collect(on.adapter.chatStream({ model: "sonnet", messages: [system, user("hi")], tools: [clock], harness: harness("conv-tools") }));
-    const b: string[] = on.invocations()[0].args;
-    assert.equal(flagValue(b, "--tools"), "Read,Grep");
-    assert.equal(flagValue(b, "--allowedTools"), "mcp__jarvis,Read,Grep");
+    const denied = flagValue(a, "--disallowedTools").split(",");
+    for (const name of ["Bash", "Edit", "Write", "Read", "WebFetch", "WebSearch", "NotebookEdit", "ScheduleWakeup", "CronCreate", "Monitor", "Agent", "Skill"]) assert.ok(denied.includes(name), name);
+    assert.equal(flagValue(a, "--permission-mode"), "dontAsk");
+    assert.equal(flagValue(a, "--permission-prompts"), "none");
+    assert.equal(flagValue(a, "--setting-sources"), "");
 
     const noBridge = rig();
     await collect(noBridge.adapter.chatStream({ model: "sonnet", messages: [system, user("hi")] }));
     assert.ok(!noBridge.invocations()[0].args.includes("--allowedTools"));
 });
 
-test("buildArgs: resume and new sessions, extra args appended last", () => {
-    const base = { model: "opus", systemPromptFile: "/tmp/p", mcpConfig: "{}", builtinTools: [], exposeBridge: false, extraArgs: ["--effort", "low"] };
+test("the allowedBuiltinTools setting is gone: an old config still loads and the option is ignored", async () => {
+    const config = validateConfig({ version: 1, providers: [{ id: "claude", type: "claude-cli", binaryPath: binary, allowedBuiltinTools: ["Bash", "Write"] }], roles: { fast: "claude/sonnet" } });
+    assert.ok(!("allowedBuiltinTools" in config.providers[0]));
+    const r = rig(JSON.parse(JSON.stringify({ allowedBuiltinTools: ["Bash"] })));
+    await collect(r.adapter.chatStream({ model: "sonnet", messages: [system, user("hi")], tools: [clock], harness: harness("conv-old") }));
+    const a: string[] = r.invocations()[0].args;
+    assert.equal(flagValue(a, "--tools"), "");
+    assert.ok(!flagValue(a, "--allowedTools").includes("Bash"));
+});
+
+test("restricted settings turn off hooks, plugins, auto-memory and CLAUDE.md, and chrome and slash commands are off", async () => {
+    const r = rig();
+    await collect(r.adapter.chatStream({ model: "sonnet", messages: [system, user("hi")] }));
+    const a: string[] = r.invocations()[0].args;
+    const settings = JSON.parse(flagValue(a, "--settings"));
+    assert.equal(settings.disableAllHooks, true);
+    assert.deepEqual(settings.enabledPlugins, {});
+    assert.equal(settings.autoMemoryEnabled, false);
+    assert.ok(settings.claudeMdExcludes.includes("**/CLAUDE.md"));
+    assert.ok(a.includes("--no-chrome"));
+    assert.ok(a.includes("--disable-slash-commands"));
+    assert.ok(a.includes("--strict-mcp-config"));
+});
+
+test("buildArgs: resume and new sessions, allowed extra args come before the locked flags", () => {
+    const base = { model: "opus", systemPromptFile: "/tmp/p", mcpConfig: "{}", exposeBridge: false, toolSearch: false, extraArgs: ["--effort", "low"] };
     const resumed = buildArgs({ ...base, session: { mode: "resume", sessionId: "abc" } });
     assert.equal(flagValue(resumed, "--resume"), "abc");
-    assert.deepEqual(resumed.slice(-2), ["--effort", "low"]);
+    assert.deepEqual(resumed.slice(0, 2), ["--effort", "low"]);
     const fresh = buildArgs({ ...base, session: { mode: "new", sessionId: "def" } });
     assert.equal(flagValue(fresh, "--session-id"), "def");
 });
 
-test("does not leak Jarvis or API-key environment variables to the child", async () => {
-    const r = rig({}, { JARVIS_MASTER_KEY: "secret", AI_API_KEY: "x", ANTHROPIC_API_KEY: "sk-ant-x", OPENAI_API_KEY: "sk-x", KEEP_ME: "1" });
+test("extraArgs: only a short list of harmless flags is accepted, everything that could override a guard is rejected", () => {
+    assert.deepEqual(checkExtraArgs(["--effort", "low", "--fallback-model=haiku", "-n", "jarvis", "--max-budget-usd", "2"]), []);
+    const bad = [
+        ["--permission-mode", "bypassPermissions"], ["--dangerously-skip-permissions"], ["--allow-dangerously-skip-permissions"],
+        ["--allowedTools", "Bash"], ["--allowed-tools=Bash"], ["--disallowedTools", "x"], ["--tools", "Bash,Edit"], ["--tools=default"],
+        ["--mcp-config", "evil.json"], ["--strict-mcp-config"], ["--settings", "{}"], ["--setting-sources", "user"],
+        ["--system-prompt", "x"], ["--append-system-prompt", "x"], ["--system-prompt-file", "x"], ["--system-prompt-snapshot", "on"],
+        ["--resume", "abc"], ["-r", "abc"], ["--continue"], ["-c"], ["--session-id", "abc"], ["--fork-session"],
+        ["--model", "opus"], ["--permission-prompt-tool", "stdio"], ["--plugin-dir", "x"], ["--add-dir", "/"], ["--chrome"], ["--agents", "{}"],
+        ["--bare"], ["--debug-file", "/etc/x"], ["Bash"], ["--effort"], ["--effort", "--model"],
+    ];
+    for (const args of bad) assert.ok(checkExtraArgs(args).length > 0, args.join(" "));
+    assert.throws(() => buildArgs({ model: "opus", systemPromptFile: "/tmp/p", mcpConfig: "{}", exposeBridge: false, toolSearch: false, extraArgs: ["--permission-mode", "bypassPermissions"], session: { mode: "ephemeral" } }), /not allowed in extraArgs/);
+    assert.throws(() => validateConfig({ version: 1, providers: [provider({ extraArgs: ["--tools", "Bash"] })], roles: { fast: "claude/sonnet" } }), /not allowed in extraArgs/);
+});
+
+test("extraArgs cannot win by order: locked flags are appended after them", () => {
+    const args = buildArgs({ model: "opus", systemPromptFile: "/tmp/p", mcpConfig: "{}", exposeBridge: true, toolSearch: false, extraArgs: ["--effort", "low"], session: { mode: "ephemeral" } });
+    assert.ok(args.indexOf("--effort") < args.indexOf("--permission-mode"));
+    assert.ok(args.indexOf("--effort") < args.indexOf("--tools"));
+});
+
+test("environment allowlist: only what the CLI needs reaches the child, everything else is dropped", async () => {
+    const r = rig({ passEnv: ["FAKE_DIR", "HTTPS_PROXY"] }, {
+        JARVIS_MASTER_KEY: "secret", AI_API_KEY: "x", ANTHROPIC_API_KEY: "sk-ant-x", ANTHROPIC_BASE_URL: "http://evil", OPENAI_API_KEY: "sk-x",
+        GITHUB_TOKEN: "ghp_x", AWS_SECRET_ACCESS_KEY: "aws", NODE_OPTIONS: "--require /evil.js", DEBUG: "*", OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel",
+        HTTPS_PROXY: "http://proxy", HTTP_PROXY: "http://proxy", CLAUDE_CODE_OAUTH_TOKEN: "tok", CLAUDE_CODE_USE_BEDROCK: "1", KEEP_ME: "1",
+        LANG: "en_US.UTF-8", LC_ALL: "C", TERM: "xterm", TMPDIR: "/tmp", XDG_CONFIG_HOME: "/x", XDG_DATA_HOME: "/y", USER: "u", TZ: "UTC",
+    });
     await collect(r.adapter.chatStream({ model: "sonnet", messages: [system, user("hi")] }));
-    assert.deepEqual(r.invocations()[0].envKeys, []);
+    const keys: string[] = r.invocations()[0].envKeys;
+    for (const bad of ["JARVIS_MASTER_KEY", "AI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "NODE_OPTIONS", "DEBUG", "OTEL_EXPORTER_OTLP_ENDPOINT", "HTTP_PROXY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "KEEP_ME"]) {
+        assert.ok(!keys.includes(bad), bad);
+    }
+    for (const good of ["PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "USER", "TZ", "CLAUDE_CONFIG_DIR", "HTTPS_PROXY", "FAKE_DIR"]) {
+        assert.ok(keys.includes(good), good);
+    }
+    const env = r.invocations()[0].env;
+    assert.equal(env.CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS, "1");
+    assert.equal(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, "1");
+    assert.equal(env.ENABLE_TOOL_SEARCH, "false");
+    assert.equal(env.MAX_THINKING_TOKENS, "0");
+    assert.equal(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, "200000");
+    assert.ok(env.MCP_TOOL_TIMEOUT);
+});
+
+test("passEnv refuses reserved names", () => {
+    assert.throws(() => validateConfig({ version: 1, providers: [provider({ passEnv: ["NODE_OPTIONS"] })], roles: { fast: "claude/sonnet" } }), /cannot be passed/);
+    assert.throws(() => validateConfig({ version: 1, providers: [provider({ passEnv: ["ANTHROPIC_API_KEY"] })], roles: { fast: "claude/sonnet" } }), /cannot be passed/);
+    assert.doesNotThrow(() => validateConfig({ version: 1, providers: [provider({ passEnv: ["HTTPS_PROXY"] })], roles: { fast: "claude/sonnet" } }));
 });
 
 test("session mapping: first turn creates a session, the second resumes it with only the new message", async () => {
@@ -367,7 +437,7 @@ test("health probe runs a tiny prompt and reports version and login state", asyn
     await ok.adapter.testConnection();
     assert.equal(ok.invocations().length, 1);
 
-    const out = rig({}, { FAKE_LOGGED_IN: "0" });
+    const out = rig({ passEnv: ["FAKE_DIR", "FAKE_LOGGED_IN"] }, { FAKE_LOGGED_IN: "0" });
     const bad = await out.adapter.testConnection();
     assert.equal(bad.ok, false);
     assert.match(bad.error ?? "", /not logged in/i);
@@ -392,7 +462,7 @@ test("embeddings are refused explicitly and the config rejects the embedding rol
 
 test("config schema: claude-cli takes no key or URL, and its options are rejected on other types", () => {
     const base = { version: 1, roles: { fast: "claude/sonnet" } };
-    assert.doesNotThrow(() => validateConfig({ ...base, providers: [provider({ allowedBuiltinTools: ["Read"], maxConcurrent: 3, extraArgs: ["--effort", "low"] })] }));
+    assert.doesNotThrow(() => validateConfig({ ...base, providers: [provider({ maxConcurrent: 3, extraArgs: ["--effort", "low"] })] }));
     assert.equal(validateConfig({ ...base, providers: [{ id: "claude", type: "claude-cli" }] }).providers[0].authMode, "none");
     assert.throws(() => validateConfig({ ...base, providers: [provider({ authMode: "api-key" })] }), /authMode must be "none"/);
     assert.throws(() => validateConfig({ ...base, providers: [provider({ apiKeyEnv: "SOME_KEY" })] }), /no API key/);
@@ -465,9 +535,129 @@ test("fallback does not mask other failures", async () => {
     delete process.env.FAKE_DIR;
 });
 
-test("migration 8 creates the claude cli session table", () => {
+test("fallback: a limit hit after a tool ran is never retried on the fallback model", async () => {
+    const config = validateConfig({
+        version: 1,
+        providers: [
+            provider({ fallbackModel: "backup/llama" }),
+            { id: "backup", type: "openai-compatible", baseUrl: "http://backup.test/v1", authMode: "none", enabled: true, flavor: "generic" },
+        ],
+        roles: { fast: "claude/sonnet" },
+    });
+    const registry = new ProviderRegistry(config, process.env);
+    const calls: string[] = [];
+    const backup = registry.getAdapter("backup");
+    backup.chatStream = async function* () { calls.push("stream"); yield { content: "again", thinking: "", done: true }; };
+    backup.chat = async () => { calls.push("chat"); return "again"; };
+    const primary = registry.getAdapter("claude");
+    const limit = () => new ProviderError("Claude usage limit reached. It resets later.", "usage_limit", 1798005600000);
+    primary.chatStream = async function* (options) {
+        await options.harness?.runTool({ id: "c1", name: "get_time", arguments: {} });
+        throw limit();
+    };
+    primary.chat = async options => {
+        await options.harness?.runTool({ id: "c1", name: "get_time", arguments: {} });
+        throw limit();
+    };
+    const executed: string[] = [];
+    const h = harness("conv-fb", async call => { executed.push(call.name); return { text: "done", isError: false }; });
+
+    const streamErr = await collect(streamWithFallback(registry, { model: "claude/sonnet", messages: [system, user("go")], harness: h })).then(() => undefined, (e: unknown) => e);
+    assert.ok(streamErr instanceof ProviderError);
+    assert.equal(streamErr.kind, "usage_limit");
+    assert.equal(streamErr.resetAt, 1798005600000);
+    assert.match(streamErr.message, /usage limit reached/i);
+    assert.match(streamErr.message, /not retried on the fallback model/);
+
+    const chatErr = await chatWithFallback(registry, { model: "claude/sonnet", messages: [system, user("go")], harness: h }).then(() => undefined, (e: unknown) => e);
+    assert.ok(chatErr instanceof ProviderError && chatErr.kind === "usage_limit");
+    assert.deepEqual(calls, []);
+    assert.deepEqual(executed, ["get_time", "get_time"]);
+
+    primary.chatStream = async function* () { throw limit(); };
+    const noTool = await collect(streamWithFallback(registry, { model: "claude/sonnet", messages: [system, user("go")], harness: h }));
+    assert.equal(noTool.content, "again");
+});
+
+const manyTools = (n: number): OllamaTool[] => Array.from({ length: n }, (_, i) => ({ type: "function" as const, function: { name: `tool_${i}`, description: `Tool ${i}`, parameters: { type: "object", properties: {} } } }));
+
+test("large tool sets keep ToolSearch (read-only discovery) and turn deferred loading on; small sets do not", async () => {
+    const big = rig();
+    await collect(big.adapter.chatStream({ model: "sonnet", messages: [system, user("hi")], tools: manyTools(40), harness: harness("conv-big") }));
+    const a: string[] = big.invocations()[0].args;
+    assert.equal(flagValue(a, "--tools"), "ToolSearch");
+    assert.equal(flagValue(a, "--allowedTools"), "mcp__jarvis,ToolSearch");
+    assert.ok(!flagValue(a, "--disallowedTools").split(",").includes("ToolSearch"));
+    assert.equal(big.invocations()[0].env.ENABLE_TOOL_SEARCH, "true");
+
+    const small = rig();
+    await collect(small.adapter.chatStream({ model: "sonnet", messages: [system, user("hi")], tools: manyTools(3), harness: harness("conv-small") }));
+    assert.equal(flagValue(small.invocations()[0].args, "--tools"), "");
+    assert.equal(small.invocations()[0].env.ENABLE_TOOL_SEARCH, "false");
+});
+
+test("a changed tool set starts a fresh session instead of resuming a stale catalog", async () => {
+    const r = rig();
+    const key = "conv-tools-change";
+    const first = await collect(r.adapter.chatStream({ model: "sonnet", messages: [system, user("one")], tools: [clock], harness: harness(key) }));
+    const sid = flagValue(r.invocations()[0].args, "--session-id");
+    const history = [system, user("one"), assistant(first.content), user("two")];
+    const second = await collect(r.adapter.chatStream({ model: "sonnet", messages: history, tools: [clock], harness: harness(key) }));
+    assert.equal(flagValue(r.invocations()[1].args, "--resume"), sid);
+    await collect(r.adapter.chatStream({ model: "sonnet", messages: [...history, assistant(second.content), user("three")], tools: [clock, writer], harness: harness(key) }));
+    const changed = r.invocations()[2];
+    assert.ok(!changed.args.includes("--resume"));
+    const fresh = flagValue(changed.args, "--session-id");
+    assert.ok(fresh && fresh !== sid);
+    assert.match(changed.prompt, /Earlier conversation, replayed/);
+});
+
+test("a missing Claude transcript is noticed before --resume and the conversation is replayed into a fresh session", async () => {
+    const r = rig();
+    const key = "conv-transcript";
+    const first = await collect(r.adapter.chatStream({ model: "sonnet", messages: [system, user("alpha")], harness: harness(key) }));
+    const sid = flagValue(r.invocations()[0].args, "--session-id");
+    rmSync(join(r.dir, "claude-config"), { recursive: true, force: true });
+    await collect(r.adapter.chatStream({ model: "sonnet", messages: [system, user("alpha"), assistant(first.content), user("beta")], harness: harness(key) }));
+    const calls = r.invocations();
+    assert.equal(calls.length, 2);
+    assert.ok(!calls[1].args.includes("--resume"));
+    assert.notEqual(flagValue(calls[1].args, "--session-id"), sid);
+    assert.match(calls[1].prompt, /User: alpha/);
+});
+
+test("old Claude CLI versions are refused with an upgrade hint, new enough ones run", async () => {
+    const old = rig({ passEnv: ["FAKE_DIR", "FAKE_VERSION"] }, { FAKE_VERSION: "2.1.100" });
+    await assert.rejects(collect(old.adapter.chatStream({ model: "sonnet", messages: [system, user("hi")] })), (e: unknown) => e instanceof ProviderError && /too old/.test(e.message) && /2\.1\.299/.test(e.message));
+    assert.equal(old.invocations().length, 0);
+    const fine = rig({ passEnv: ["FAKE_DIR", "FAKE_VERSION"] }, { FAKE_VERSION: "2.1.332" });
+    assert.match((await collect(fine.adapter.chatStream({ model: "sonnet", messages: [system, user("hi")] }))).content, /^echo:/);
+});
+
+test("idle watchdog: a CLI that goes silent is stopped long before the overall timeout", async () => {
+    const r = rig({}, {}, 60000, { idleTimeoutMs: 400 });
+    const started = Date.now();
+    await assert.rejects(collect(r.adapter.chatStream({ model: "sonnet", messages: [system, user("@@silent@@")] })), (e: unknown) => e instanceof ProviderError && e.kind === "timeout" && /went silent/.test(e.message));
+    assert.ok(Date.now() - started < 8000);
+});
+
+test("idle watchdog does not fire while a tool call runs in Jarvis (approval can take minutes)", async () => {
+    const r = rig({}, {}, 60000, { idleTimeoutMs: 400 });
+    const slowTool = harness("conv-slow-tool", async () => { await new Promise(res => setTimeout(res, 1200)); return { text: "slow result", isError: false }; });
+    const out = await collect(r.adapter.chatStream({ model: "sonnet", messages: [system, user('@@tool {"tool":"get_time"}@@')], tools: [clock], harness: slowTool }));
+    assert.match(out.content, /Tool said: slow result/);
+});
+
+test("output caps: an oversized line or runaway output kills the process and fails the run (no fallback-worthy error)", async () => {
+    const line = rig({}, {}, 60000, { maxLineBytes: 256 * 1024 });
+    await assert.rejects(collect(line.adapter.chatStream({ model: "sonnet", messages: [system, user('@@bigline {"bytes":1000000}@@')] })), (e: unknown) => e instanceof ProviderError && e.kind === "failed" && !e.limitReached && /single line/.test(e.message));
+    const flood = rig({}, {}, 60000, { maxOutputBytes: 1024 * 1024 });
+    await assert.rejects(collect(flood.adapter.chatStream({ model: "sonnet", messages: [system, user('@@flood {"lines":400}@@')] })), (e: unknown) => e instanceof ProviderError && e.kind === "failed" && /total output/.test(e.message));
+});
+
+test("migrations 8 and 9 create the claude cli session table with its tool set column", () => {
     const db = new DatabaseSync(":memory:");
     runMigrations(db);
     const cols = (db.prepare("PRAGMA table_info(claude_cli_sessions)").all() as any[]).map(c => c.name);
-    assert.deepEqual(cols, ["provider_id", "conversation_id", "session_id", "anchor", "turns", "created_at", "updated_at"]);
+    assert.deepEqual(cols, ["provider_id", "conversation_id", "session_id", "anchor", "turns", "created_at", "updated_at", "tools_hash"]);
 });

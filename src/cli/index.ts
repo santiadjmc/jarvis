@@ -10,6 +10,8 @@ import { dataCommand } from "./commands/data";
 import { doctorCommand } from "./commands/doctor";
 import { agentsCommand } from "./commands/agents";
 import { voiceCommand } from "./commands/voice";
+import { mcpCommand } from "./commands/mcp";
+import { auditCommand, autonomyCommand } from "./commands/autonomy";
 import { statusCommand } from "./commands/status";
 import { setupCommand } from "./commands/setup";
 import { mainMenu } from "./commands/menu";
@@ -28,6 +30,9 @@ Commands:
   status                     is the server running? (health check and process manager state)
   voice     [status|models list|models download <name>]   speech engines and local models
   agents    [list|show|create|edit|duplicate|delete|validate|runs|settings]   subagents ("subagents" is an alias)
+  mcp       [list|add|edit|remove|test]   local MCP servers whose tools Jarvis re-exposes (stdio or 127.0.0.1 only)
+  autonomy  [status|ask|on|full|off]   how freely Jarvis may act (off = ask); takes effect on a running server within seconds
+  audit     [--limit N] [--tool NAME] [--auto]   recent tool calls recorded in the audit log
 
 Global options:
   --json            machine-readable output
@@ -45,7 +50,7 @@ Examples:
 `;
 
 const COMMANDS: Record<string, (ctx: Ctx) => Promise<number>> = {
-    setup: setupCommand, providers: providersCommand, models: modelsCommand, config: configCommand, data: dataCommand, doctor: doctorCommand, status: statusCommand, voice: voiceCommand, agents: agentsCommand, subagents: agentsCommand,
+    setup: setupCommand, providers: providersCommand, models: modelsCommand, config: configCommand, data: dataCommand, doctor: doctorCommand, status: statusCommand, voice: voiceCommand, agents: agentsCommand, subagents: agentsCommand, mcp: mcpCommand, autonomy: autonomyCommand, audit: auditCommand,
 };
 
 export interface MainOptions { ui?: Prompter | null; base?: Partial<Ctx>; stdout?: (s: string) => void; stderr?: (s: string) => void }

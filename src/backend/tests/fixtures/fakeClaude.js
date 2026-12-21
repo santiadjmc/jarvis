@@ -15,7 +15,7 @@ const emit = obj => process.stdout.write(`${JSON.stringify(obj)}\n`);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 if (args[0] === "--version") {
-    console.log("9.9.9 (Claude Code)");
+    console.log(`${process.env.FAKE_VERSION || "9.9.9"} (Claude Code)`);
     process.exit(0);
 }
 if (args[0] === "auth") {
@@ -88,7 +88,8 @@ async function main() {
         systemPrompt: promptFile ? fs.readFileSync(promptFile, "utf8") : null,
         mcp: mcpArg ? JSON.parse(mcpArg) : null,
         cwd: process.cwd(),
-        envKeys: Object.keys(process.env).filter(k => /^(JARVIS_|AI_|ANTHROPIC_|OPENAI_)/.test(k)),
+        envKeys: Object.keys(process.env),
+        env: process.env,
         start: Date.now(),
     });
 
@@ -102,6 +103,12 @@ async function main() {
         }
     } else if (sessionArg) {
         fs.writeFileSync(path.join(sessions, sessionArg), "1");
+        const configDir = process.env.CLAUDE_CONFIG_DIR;
+        if (configDir) {
+            const projectDir = path.join(configDir, "projects", fs.realpathSync(process.cwd()).replace(/[^a-zA-Z0-9]/g, "-"));
+            fs.mkdirSync(projectDir, { recursive: true });
+            fs.writeFileSync(path.join(projectDir, `${sessionArg}.jsonl`), "{}\n");
+        }
     }
 
     const tools = (valueOf("--tools") || "").split(",").filter(Boolean);
@@ -144,6 +151,30 @@ async function main() {
         const text = call.body.result.content.map(c => c.text).join("");
         streamText(sessionId, [call.body.result.isError ? "Tool failed: " : "Tool said: ", text.slice(0, 200)], undefined, "msg_tool_2");
         finish(sessionId, text);
+        process.exit(0);
+    }
+    if (scenario === "toollimit") {
+        const config = JSON.parse(mcpArg);
+        await rpc(config, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake", version: "1" } }, 1);
+        await rpc(config, "tools/call", { name: params.tool, arguments: params.args || {} }, 2);
+        emit({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 1798005600, rateLimitType: "five_hour" }, session_id: sessionId });
+        emit({ type: "assistant", message: { id: "synthetic", model: "<synthetic>", role: "assistant", content: [{ type: "text", text: "Claude AI usage limit reached|1798005600" }] }, session_id: sessionId });
+        emit({ type: "result", subtype: "success", is_error: true, result: "Claude AI usage limit reached|1798005600", session_id: sessionId, usage: usage(0, 0) });
+        process.exit(1);
+    }
+    if (scenario === "silent") {
+        await sleep(300000);
+        process.exit(0);
+    }
+    if (scenario === "bigline") {
+        process.stdout.write("x".repeat(params.bytes || 2000000));
+        await sleep(300000);
+        process.exit(0);
+    }
+    if (scenario === "flood") {
+        const line = JSON.stringify({ type: "noise", pad: "y".repeat(10000) });
+        for (let i = 0; i < (params.lines || 400); i++) process.stdout.write(`${line}\n`);
+        await sleep(300000);
         process.exit(0);
     }
     if (scenario === "badauth") {

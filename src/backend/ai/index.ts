@@ -22,7 +22,8 @@ import { searchMemory } from "../agent/Memory/memoryStore";
 import { markRan, proactiveTimeoutMs, recordFailure, taskTitle, type ScheduledTask } from "../agent/Scheduler/taskStore";
 import { recordProactive, wireEntry } from "../agent/Scheduler/proactiveInbox";
 import type { ProactiveMessageRecord } from "../db/simpleRepositories";
-import { isAutoApproveEnabled } from "../agent/runtimeConfig";
+import { getAutonomy, type AutonomyLevel } from "../agent/autonomy";
+import { recordToolAudit, summarize, type AuditApproval } from "../audit/toolAudit";
 import authService from "../auth/AuthService";
 import { subagentManager, maxDepth, type ExecutionContext, type ExecutionOutcome, type SubagentEvent } from "../agent/Subagent/subagentRunner";
 import { modelCandidates } from "../agent/Subagent/modelResolution";
@@ -285,8 +286,7 @@ class AIOrchestrator {
         // Tool use (including approval-free tools) requires tools:execute; global
         // autoApprove is only honoured for admin keys.
         const canUseTools = authService.hasPermission(client.apiKeyId, "tools:execute");
-        const toolDefs = canUseTools && modelManager.supports(model, "tools") ? toolRegistry.defsForOllama() : [];
-        const approvalsAuto = isAutoApproveEnabled() && authService.hasPermission(client.apiKeyId, "admin:*");
+        const toolDefs = canUseTools && modelManager.supports(model, "tools") ? toolRegistry.defsForOllama({ unrestricted: this.autonomyFor(client) === "full" }) : [];
         const voiceRequested = this.voiceRequests.has(streamId);
 
         if (tier === "deep") {
@@ -350,7 +350,7 @@ class AIOrchestrator {
                     assistantContent = "";
                     this.sendStatus(client.id, "tool_calling", streamId);
                 }, async call => {
-                    await this.executeToolCalls(client, conversationId, streamId, [call], abortController.signal, approvalsAuto);
+                    await this.executeToolCalls(client, conversationId, streamId, [call], abortController.signal);
                     if (!abortController.signal.aborted) this.sendStatus(client.id, "generating", streamId);
                 }) : undefined;
 
@@ -419,7 +419,7 @@ class AIOrchestrator {
                     });
 
                     this.sendStatus(client.id, "tool_calling", streamId);
-                    await this.executeToolCalls(client, conversationId, streamId, toolCalls, abortController.signal, approvalsAuto);
+                    await this.executeToolCalls(client, conversationId, streamId, toolCalls, abortController.signal);
                     continue;
                 }
 
@@ -460,7 +460,6 @@ class AIOrchestrator {
         requestId: string,
         calls: OllamaToolCall[],
         signal: AbortSignal,
-        approvalsAuto: boolean,
     ): Promise<void> {
         // The assistant message already references these objects, so ids assigned
         // here stay consistent between tool_calls and the tool results.
@@ -503,13 +502,21 @@ class AIOrchestrator {
 
             const spec = toolRegistry.get(name);
             const approvalRequired = spec?.requiresApproval ?? toolRegistry.requiresApproval(name);
+            const level = this.autonomyFor(client);
+            const approvalsAuto = level !== "ask";
+            const audit = (approval: AuditApproval, outcome: ToolResult) => recordToolAudit({
+                level, tool: name, args: params, approval, success: outcome.success,
+                summary: summarize(outcome.success ? outcome.data : outcome.error),
+                clientId: client.id, conversationId, requestId, durationMs: outcome.executionTimeMs,
+            });
 
             // A call the user will be asked to approve is only blocked for secrets;
             // their approval covers the rest (the prompt shows the full request).
             const asksUser = !approvalsAuto && (spec?.runtime === "device" ? (spec?.requiresApproval ?? true) : approvalRequired);
-            const egressBlock = this.checkEgress(conversationId, name, params, true, asksUser);
+            const egressBlock = level === "full" ? null : this.checkEgress(conversationId, name, params, true, asksUser);
             if (egressBlock) {
                 const blocked: ToolResult = { success: false, data: null, error: egressBlock, executionTimeMs: 0 };
+                audit("blocked", blocked);
                 connectionManager.send(client.id, JSON.stringify(toolRegistry.sendable(name, blocked, { requestId, callId })));
                 conversationManager.addMessage(conversationId, {
                     role: "tool",
@@ -522,7 +529,7 @@ class AIOrchestrator {
             }
 
             if (spec?.runtime === "device") {
-                await this.executeDeviceTool(client, conversationId, requestId, callId, name, params, signal, approvalsAuto);
+                await this.executeDeviceTool(client, conversationId, requestId, callId, name, params, signal, level);
                 continue;
             }
 
@@ -533,11 +540,12 @@ class AIOrchestrator {
                 tool: name,
                 callId,
                 params,
-                approvalRequired,
+                approvalRequired: approvalRequired && !approvalsAuto,
             };
             connectionManager.send(client.id, JSON.stringify(callMsg));
 
             let result;
+            let approval: AuditApproval = approvalRequired ? "auto" : "not-required";
             if (approvalRequired && !approvalsAuto) {
                 this.sendStatus(client.id, "tool_calling", requestId, `Waiting for approval: ${name}`);
                 const decision = await approvalBroker.wait(requestId, callId, APPROVAL_TIMEOUT_MS, signal, {
@@ -551,8 +559,10 @@ class AIOrchestrator {
                     return;
                 }
                 if (decision === "approve") {
-                    result = await toolRegistry.execute(name, params, this.toolContext(client.id, requestId, conversationId));
+                    approval = "user";
+                    result = await toolRegistry.execute(name, params, this.toolContext(client.id, requestId, conversationId, level));
                 } else {
+                    approval = decision === "deny" ? "denied" : "timeout";
                     result = {
                         success: false,
                         data: null,
@@ -561,8 +571,9 @@ class AIOrchestrator {
                     };
                 }
             } else {
-                result = await toolRegistry.execute(name, params, this.toolContext(client.id, requestId, conversationId));
+                result = await toolRegistry.execute(name, params, this.toolContext(client.id, requestId, conversationId, level));
             }
+            audit(approval, result);
 
             if (signal.aborted) {
                 this.sendCancelledToolResult(client.id, name, requestId, callId);
@@ -639,8 +650,9 @@ class AIOrchestrator {
         name: string,
         params: Record<string, unknown>,
         signal: AbortSignal,
-        approvalsAuto: boolean,
+        level: AutonomyLevel,
     ): Promise<void> {
+        const approvalsAuto = level !== "ask";
         const requesterDeviceId = (client.metadata?.deviceId as string | undefined) || undefined;
         const targetParam = typeof params.device === "string" && params.device.trim() ? params.device.trim() : undefined;
         const spec = toolRegistry.get(name);
@@ -717,6 +729,11 @@ class AIOrchestrator {
             error: outcome.error, 
             executionTimeMs: outcome.executionTimeMs ?? 0,
         };
+        recordToolAudit({
+            level, tool: name, args: sendableParams, approval: approvalsAuto ? "auto" : (spec?.requiresApproval ?? true) ? "user" : "not-required",
+            success: result.success, summary: summarize(result.success ? result.data : result.error),
+            clientId: client.id, conversationId, requestId, durationMs: result.executionTimeMs,
+        });
         const payload = toolRegistry.sendable(name, result, { requestId, callId });
         connectionManager.send(client.id, JSON.stringify(payload));
         if (targetConnection !== client.id) {
@@ -1266,8 +1283,10 @@ class AIOrchestrator {
 
             let result: ToolResult;
             sub?.onCall(name);
-            const egressBlock = this.checkEgress(conversationId, name, params, false);
-            if (!toolRegistry.isSafeForAutonomousRun(name)) {
+            const level = getAutonomy();
+            const full = level === "full";
+            const egressBlock = full ? null : this.checkEgress(conversationId, name, params, false);
+            if (!full && !toolRegistry.isSafeForAutonomousRun(name)) {
                 result = {
                     success: false,
                     data: null,
@@ -1292,9 +1311,14 @@ class AIOrchestrator {
                     executionTimeMs: 0,
                 };
             } else {
-                const execution = toolRegistry.execute(name, params, this.toolContext("proactive-scheduler", conversationId, conversationId));
+                const execution = toolRegistry.execute(name, params, this.toolContext("proactive-scheduler", conversationId, conversationId, level));
                 result = runSignal ? await this.raceAbort(execution, runSignal) : await execution;
             }
+            recordToolAudit({
+                level, tool: name, args: params, approval: full && toolRegistry.requiresApproval(name) ? "auto" : "not-required",
+                success: result.success, summary: summarize(result.success ? result.data : result.error),
+                conversationId, durationMs: result.executionTimeMs,
+            });
             sub?.onResult(name, result.success);
 
             conversationManager.addMessage(conversationId, {
@@ -1314,8 +1338,12 @@ class AIOrchestrator {
         return conversation.provenance;
     }
 
-    private toolContext(clientId: string, requestId: string, conversationId: string) {
-        return { clientId, requestId, provenance: snapshotProvenance(this.provenanceFor(conversationId)), subagentRunId: this.subagentConvRuns.get(conversationId) };
+    private toolContext(clientId: string, requestId: string, conversationId: string, autonomy?: AutonomyLevel) {
+        return { clientId, requestId, provenance: snapshotProvenance(this.provenanceFor(conversationId)), subagentRunId: this.subagentConvRuns.get(conversationId), autonomy };
+    }
+
+    private autonomyFor(client: AuthenticatedClient): AutonomyLevel {
+        return authService.hasPermission(client.apiKeyId, "admin:*") ? getAutonomy() : "ask";
     }
 
     /**
@@ -1369,7 +1397,8 @@ class AIOrchestrator {
     }
 
     private autonomousToolDefs(allowed: Set<string> | undefined) {
-        const defs = toolRegistry.defsForOllama({ safeOnly: true });
+        const full = getAutonomy() === "full";
+        const defs = toolRegistry.defsForOllama({ safeOnly: !full, unrestricted: full, serverOnly: full });
         return allowed ? defs.filter(d => allowed.has(d.function.name)) : defs;
     }
 

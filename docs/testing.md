@@ -9,7 +9,7 @@ npm run typecheck
 npm test
 ```
 
-Backend tests use Node's built-in test runner through `tsx` (`src/backend/tests/*.test.ts`) and cover security, egress and provenance guards, the conversation queue, idempotency, wiring, and regressions. They don't need a model or network.
+Backend tests use Node's built-in test runner through `tsx` (`src/backend/tests/*.test.ts`) and cover security, egress and provenance guards, the conversation queue, idempotency, wiring, and regressions. They don't need a model or network. `claudeCliReal.test.ts` also drives the installed `claude` binary against a local stand-in for the Anthropic API (set `CLAUDE_REAL_BINARY` to point at a non-default install); it is skipped when no `claude` binary is found.
 
 ## Desktop app
 

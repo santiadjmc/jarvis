@@ -23,12 +23,14 @@ Jarvis is a TypeScript server plus two clients: a Flutter app for mobile and a T
 
 1. The client connects to `/ws` with an `Authorization: Bearer <key>` header (or the `jarvis.bearer.<key>` subprotocol from a webview) and sends a message. See [authentication](authentication.md).
 2. The message waits its turn in the conversation's queue, then the server routes it to the fast or deep model.
-3. The model calls tools; the server executes them or asks you to approve.
+3. The model calls tools; the server executes them or asks you to approve, depending on the [autonomy level](configuration.md#autonomy). Executed calls are written to the audit log.
 4. Results stream back, and long conversations compact themselves.
 
 ## Providers
 
-Each provider type has an adapter in `src/backend/ai/providers`, resolved from `<provider>/<model>` refs. The HTTP adapters (`anthropic`, `openai`, `openai-compatible`) return tool calls and the agent loop runs them. The `claude-cli` adapter is a harness: it starts `claude -p` with stream-json in and out, keeps one CLI session per conversation, and exposes Jarvis's tools to it through a loopback MCP server. Claude runs its own tool loop and calls back into the agent loop for every tool call, so approvals, autonomy rules, device tools and the saved history behave as with any other provider. Cancelling kills the CLI's process group.
+Each provider type has an adapter in `src/backend/ai/providers`, resolved from `<provider>/<model>` refs. The HTTP adapters (`anthropic`, `openai`, `openai-compatible`) return tool calls and the agent loop runs them. The `claude-cli` adapter is a harness: it starts `claude -p` with stream-json in and out, keeps one CLI session per conversation, and exposes Jarvis's tools to it through a loopback MCP server. Claude runs its own tool loop and calls back into the agent loop for every tool call, so approvals, autonomy rules, device tools and the saved history behave as with any other provider. Cancelling kills the CLI's process group. Claude Code's own tools stay off; everything it can do arrives through that bridge.
+
+Local MCP servers (`jarvis mcp`) are connected by Jarvis itself and their tools join the same registry as dynamic entries (`<server>__<tool>`), so they take the same path as built-in tools for every provider.
 
 ## Where things live
 

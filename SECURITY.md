@@ -43,7 +43,7 @@ Out of scope:
 Jarvis is a local-first assistant and assumes a trusted network.
 
 - Do not expose the server directly to the internet. Put it behind a reverse proxy with TLS and strong authentication if remote access is required.
-- Keep `JARVIS_AUTO_APPROVE=0`. Risky tools are gated behind user approval for a reason.
+- Keep autonomy at `ask` (the default, `jarvis autonomy status`) unless you want Jarvis to act unattended. `on` skips approval prompts; `full` also lifts tool filters and the outbound, path and address guards, so only the instructions limit it. Both are admin-key only, every auto-executed call is audited (`jarvis audit`), and `jarvis autonomy off` or any client can switch it back immediately.
 - Set `HOST=127.0.0.1` when you do not need LAN access from a phone.
 - Behind a reverse proxy, set `TRUST_PROXY=1`.
 - Use a long, random value for `JARVIS_MASTER_KEY`.
@@ -55,6 +55,8 @@ Jarvis is a local-first assistant and assumes a trusted network.
 ## Known limitations
 
 - The model endpoint is trusted. A malicious or compromised model server can return hostile tool calls and content.
+- In `full` autonomy a successful prompt injection can act with everything Jarvis can do, including reading local files and calling the network. The injection flagging (tainted conversations, quoted memories, restricted background tasks) stays on, but it no longer blocks the calls themselves. Use `full` only on machines and accounts you are willing to expose to that.
+- MCP servers you add (`jarvis mcp add`) run with your user's rights; their tools need approval by default but a server marked `autoApprove` does not.
 - Tool output is untrusted input. Prompt injection through web pages, email, or files is possible; approvals reduce but do not eliminate the risk.
 - The local data (the SQLite database with memories, chat history, tasks and calendar) is not encrypted at rest. Protect the host account and `JARVIS_DATA_DIR`.
 

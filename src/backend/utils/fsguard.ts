@@ -2,6 +2,7 @@ import { open, realpath } from "fs/promises";
 import { homedir, tmpdir } from "os";
 import nodePath from "path";
 import { osOf } from "./platform";
+import { inFullAutonomy } from "../agent/autonomy";
 
 /**
  * Guards the approval-free file tools (read_file, list_dir, search_files,
@@ -118,6 +119,7 @@ export function deniedReason(path: string): string | null {
  */
 export async function assertReadablePath(path: string): Promise<string> {
     const lexical = pathApi().resolve(path);
+    if (inFullAutonomy()) return lexical;
     let real = lexical;
     try {
         real = await realpath(lexical);
