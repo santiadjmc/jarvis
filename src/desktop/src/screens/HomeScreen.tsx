@@ -277,9 +277,11 @@ export function HomeScreen() {
       </header>
       <div className="home__grid">
         <Today now={now} />
-        <FromJarvis now={now} />
+        <div className="home__stack">
+          <FromJarvis now={now} />
+          <Status />
+        </div>
         <RecentChats now={now} />
-        <Status />
       </div>
     </div>
   );
