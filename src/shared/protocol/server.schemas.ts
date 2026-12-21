@@ -397,6 +397,81 @@ export const SessionDeleteResultMessageSchema = z.object({
     deleted: z.literal(true),
 });
 
+export const DataStatsSchema = z.object({
+    dbSizeBytes: z.number().nullable(),
+    memories: z.object({
+        total: z.number(),
+        trusted: z.number(),
+        untrusted: z.number(),
+        pinned: z.number(),
+        embedded: z.number(),
+    }),
+    conversations: z.object({ conversations: z.number(), messages: z.number(), compactions: z.number() }),
+    tasks: z.number(),
+    events: z.number(),
+    subagentRuns: z.number(),
+});
+
+export const DataStatsResponseMessageSchema = z.object({
+    type: z.literal("data_stats_response"),
+    id: z.string(),
+    requestId: z.string(),
+    stats: DataStatsSchema,
+});
+
+export const MemoryItemSchema = z.object({
+    id: z.string(),
+    content: z.string(),
+    type: z.enum(["fact", "note"]),
+    source: z.string().nullable(),
+    untrusted: z.boolean(),
+    pinned: z.boolean(),
+    tags: z.array(z.string()),
+    createdAt: z.number(),
+    updatedAt: z.number(),
+});
+
+export const MemoriesListResponseMessageSchema = z.object({
+    type: z.literal("memories_list_response"),
+    id: z.string(),
+    requestId: z.string(),
+    memories: z.array(MemoryItemSchema),
+    hasMore: z.boolean(),
+});
+
+export const MemoryDeleteResponseMessageSchema = z.object({
+    type: z.literal("memory_delete_response"),
+    id: z.string(),
+    requestId: z.string(),
+    memoryId: z.string(),
+    deleted: z.boolean(),
+});
+
+export const AgendaTaskSchema = z.object({
+    id: z.string(),
+    instructions: z.string(),
+    dueAt: z.number(),
+    recurringEveryMs: z.number().nullable(),
+    status: z.enum(["pending", "failed"]),
+    lastError: z.string().nullable(),
+});
+
+export const AgendaEventSchema = z.object({
+    id: z.string(),
+    title: z.string(),
+    location: z.string().nullable(),
+    startAt: z.number(),
+    endAt: z.number().nullable(),
+});
+
+export const AgendaResponseMessageSchema = z.object({
+    type: z.literal("agenda_response"),
+    id: z.string(),
+    requestId: z.string(),
+    tasks: z.array(AgendaTaskSchema),
+    events: z.array(AgendaEventSchema),
+});
+
 export const SessionUpdatedMessageSchema = z.object({
     type: z.literal("session_updated"),
     id: z.string(),
@@ -464,6 +539,10 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     SessionDeleteResultMessageSchema,
     SessionUpdatedMessageSchema,
     SessionDeletedMessageSchema,
+    DataStatsResponseMessageSchema,
+    MemoriesListResponseMessageSchema,
+    MemoryDeleteResponseMessageSchema,
+    AgendaResponseMessageSchema,
     ProactivePendingMessageSchema,
     ProactiveMessageSchema,
 ]);

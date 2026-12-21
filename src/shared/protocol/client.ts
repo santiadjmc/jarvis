@@ -19,6 +19,10 @@ import type {
     SessionRenameResultMessage,
     SessionsListResultMessage,
     HistoryResultMessage,
+    DataStatsResponseMessage,
+    MemoriesListResponseMessage,
+    MemoryDeleteResponseMessage,
+    AgendaResponseMessage,
     ServerMessageType,
     StreamEndMessage,
     SubagentListResponseMessage,
@@ -118,6 +122,10 @@ interface ResponseMap {
     history_get: HistoryResultMessage;
     session_rename: SessionRenameResultMessage;
     session_delete: SessionDeleteResultMessage;
+    data_stats: DataStatsResponseMessage;
+    memories_list: MemoriesListResponseMessage;
+    memory_delete: MemoryDeleteResponseMessage;
+    agenda_get: AgendaResponseMessage;
 }
 
 export type RequestType = keyof ResponseMap;
@@ -139,6 +147,10 @@ const RESPONSE_TYPES: Record<RequestType, ServerMessageType> = {
     history_get: "history_result",
     session_rename: "session_rename_result",
     session_delete: "session_delete_result",
+    data_stats: "data_stats_response",
+    memories_list: "memories_list_response",
+    memory_delete: "memory_delete_response",
+    agenda_get: "agenda_response",
 };
 
 const TIMESTAMPED = new Set<string>(["chat", "ping"]);

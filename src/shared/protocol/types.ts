@@ -34,6 +34,10 @@ export type SessionsListMessage = z.input<typeof C.SessionsListMessageSchema>;
 export type HistoryGetMessage = z.input<typeof C.HistoryGetMessageSchema>;
 export type SessionRenameMessage = z.input<typeof C.SessionRenameMessageSchema>;
 export type SessionDeleteMessage = z.input<typeof C.SessionDeleteMessageSchema>;
+export type DataStatsMessage = z.input<typeof C.DataStatsMessageSchema>;
+export type MemoriesListMessage = z.input<typeof C.MemoriesListMessageSchema>;
+export type MemoryDeleteMessage = z.input<typeof C.MemoryDeleteMessageSchema>;
+export type AgendaGetMessage = z.input<typeof C.AgendaGetMessageSchema>;
 export type ProactiveAckMessage = z.input<typeof C.ProactiveAckMessageSchema>;
 
 export type Attachment = z.input<typeof C.AttachmentSchema>;
@@ -77,6 +81,14 @@ export type HistoryImage = z.infer<typeof S.HistoryImageSchema>;
 export type HistoryResultMessage = z.infer<typeof S.HistoryResultMessageSchema>;
 export type SessionRenameResultMessage = z.infer<typeof S.SessionRenameResultMessageSchema>;
 export type SessionDeleteResultMessage = z.infer<typeof S.SessionDeleteResultMessageSchema>;
+export type DataStatsResponseMessage = z.infer<typeof S.DataStatsResponseMessageSchema>;
+export type MemoriesListResponseMessage = z.infer<typeof S.MemoriesListResponseMessageSchema>;
+export type MemoryDeleteResponseMessage = z.infer<typeof S.MemoryDeleteResponseMessageSchema>;
+export type AgendaResponseMessage = z.infer<typeof S.AgendaResponseMessageSchema>;
+export type DataStats = z.infer<typeof S.DataStatsSchema>;
+export type MemoryItem = z.infer<typeof S.MemoryItemSchema>;
+export type AgendaTask = z.infer<typeof S.AgendaTaskSchema>;
+export type AgendaEvent = z.infer<typeof S.AgendaEventSchema>;
 export type SessionUpdatedMessage = z.infer<typeof S.SessionUpdatedMessageSchema>;
 export type SessionDeletedMessage = z.infer<typeof S.SessionDeletedMessageSchema>;
 
