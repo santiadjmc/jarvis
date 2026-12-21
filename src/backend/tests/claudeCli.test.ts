@@ -465,6 +465,50 @@ test("fallback does not mask other failures", async () => {
     delete process.env.FAKE_DIR;
 });
 
+test("fallback: a limit hit after a tool ran is never retried on the fallback model", async () => {
+    const config = validateConfig({
+        version: 1,
+        providers: [
+            provider({ fallbackModel: "backup/llama" }),
+            { id: "backup", type: "openai-compatible", baseUrl: "http://backup.test/v1", authMode: "none", enabled: true, flavor: "generic" },
+        ],
+        roles: { fast: "claude/sonnet" },
+    });
+    const registry = new ProviderRegistry(config, process.env);
+    const calls: string[] = [];
+    const backup = registry.getAdapter("backup");
+    backup.chatStream = async function* () { calls.push("stream"); yield { content: "again", thinking: "", done: true }; };
+    backup.chat = async () => { calls.push("chat"); return "again"; };
+    const primary = registry.getAdapter("claude");
+    const limit = () => new ProviderError("Claude usage limit reached. It resets later.", "usage_limit", 1798005600000);
+    primary.chatStream = async function* (options) {
+        await options.harness?.runTool({ id: "c1", name: "get_time", arguments: {} });
+        throw limit();
+    };
+    primary.chat = async options => {
+        await options.harness?.runTool({ id: "c1", name: "get_time", arguments: {} });
+        throw limit();
+    };
+    const executed: string[] = [];
+    const h = harness("conv-fb", async call => { executed.push(call.name); return { text: "done", isError: false }; });
+
+    const streamErr = await collect(streamWithFallback(registry, { model: "claude/sonnet", messages: [system, user("go")], harness: h })).then(() => undefined, (e: unknown) => e);
+    assert.ok(streamErr instanceof ProviderError);
+    assert.equal(streamErr.kind, "usage_limit");
+    assert.equal(streamErr.resetAt, 1798005600000);
+    assert.match(streamErr.message, /usage limit reached/i);
+    assert.match(streamErr.message, /not retried on the fallback model/);
+
+    const chatErr = await chatWithFallback(registry, { model: "claude/sonnet", messages: [system, user("go")], harness: h }).then(() => undefined, (e: unknown) => e);
+    assert.ok(chatErr instanceof ProviderError && chatErr.kind === "usage_limit");
+    assert.deepEqual(calls, []);
+    assert.deepEqual(executed, ["get_time", "get_time"]);
+
+    primary.chatStream = async function* () { throw limit(); };
+    const noTool = await collect(streamWithFallback(registry, { model: "claude/sonnet", messages: [system, user("go")], harness: h }));
+    assert.equal(noTool.content, "again");
+});
+
 test("migration 8 creates the claude cli session table", () => {
     const db = new DatabaseSync(":memory:");
     runMigrations(db);
