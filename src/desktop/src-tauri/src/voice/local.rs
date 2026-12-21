@@ -29,6 +29,29 @@ fn threads() -> i32 {
         .unwrap_or(2)
 }
 
+pub fn tidy(text: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_lowercase) {
+        return trimmed.to_string();
+    }
+    let mut out = String::with_capacity(trimmed.len());
+    for (index, word) in trimmed.to_lowercase().split_whitespace().enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        let pronoun = word == "i" || word.starts_with("i'");
+        let mut chars = word.chars();
+        match chars.next() {
+            Some(first) if index == 0 || pronoun => {
+                out.extend(first.to_uppercase());
+                out.push_str(chars.as_str());
+            }
+            _ => out.push_str(word),
+        }
+    }
+    out
+}
+
 pub trait Transcribe: Send {
     fn push(&mut self, samples: &[i16]) -> Option<String>;
     fn finish(&mut self) -> Result<String, String>;
@@ -106,7 +129,7 @@ impl StreamingSession {
     fn text(&self) -> String {
         self.recognizer
             .get_result(&self.stream)
-            .map(|r| r.text.trim().to_string())
+            .map(|r| tidy(&r.text))
             .unwrap_or_default()
     }
 }
@@ -244,7 +267,10 @@ pub fn load_wake(dir: &Path) -> Result<Wake, String> {
     config.model_config.transducer.joiner = Some(need(dir, "joiner", "onnx", true)?);
     config.model_config.tokens = Some(tokens);
     config.model_config.num_threads = 1;
-    config.keywords_buf = Some("▁HE Y ▁J AR V IS @HEY_JARVIS\n".to_string());
+    config.keywords_buf = Some(
+        keyword_line("hey jarvis", &vocabulary, 0.5)
+            .unwrap_or_else(|| "▁HE LL O ▁WORLD @HELLO_WORLD\n".to_string()),
+    );
     let spotter = KeywordSpotter::create(&config)
         .ok_or_else(|| "the wake word model could not be loaded".to_string())?;
     Ok(Wake {
@@ -361,6 +387,15 @@ mod tests {
             keyword_tokens("hey jarvis", &vocabulary).unwrap(),
             vec!["▁HEY", "▁J", "AR", "V", "IS"]
         );
+    }
+
+    #[test]
+    fn shouting_transcripts_become_sentences() {
+        assert_eq!(tidy("WHAT TIME IS IT"), "What time is it");
+        assert_eq!(tidy("  I THINK I'M LATE  "), "I think I'm late");
+        assert_eq!(tidy("TELL ME WHAT I'LL NEED"), "Tell me what I'll need");
+        assert_eq!(tidy("Already fine, Thanks"), "Already fine, Thanks");
+        assert_eq!(tidy("   "), "");
     }
 
     #[test]

@@ -108,6 +108,7 @@ struct FakeSpeaker {
     stops: AtomicUsize,
     begins: AtomicUsize,
     level: Mutex<f32>,
+    queue_empty: AtomicBool,
 }
 
 impl Speaker for FakeSpeaker {
@@ -127,6 +128,9 @@ impl Speaker for FakeSpeaker {
     }
     fn level(&self) -> f32 {
         *self.level.lock().unwrap()
+    }
+    fn drained(&self) -> bool {
+        self.finished.load(Ordering::SeqCst) && self.queue_empty.load(Ordering::SeqCst)
     }
 }
 
@@ -781,10 +785,97 @@ fn a_device_failure_mid_turn_drops_it() {
     rig.settings(|_| {});
     rig.controller.handle(Msg::Arm);
     rig.controller.handle(Msg::Press(PressAction::BeginTalk));
-    rig.controller
-        .handle(Msg::AudioFailed(AudioError::NoDevice("unplugged".into())));
+    rig.controller.handle(Msg::MicFailed {
+        generation: 1,
+        error: AudioError::NoDevice("unplugged".into()),
+    });
     assert_eq!(rig.controller.phase(), Phase::Off);
     assert!(rig.out.notices().contains(&"mic_missing".to_string()));
+}
+
+#[test]
+fn an_error_from_a_microphone_that_was_already_closed_is_ignored() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Arm);
+    rig.controller.handle(Msg::Disarm);
+    assert_eq!(rig.mic_live(), 0);
+    rig.controller.handle(Msg::MicFailed {
+        generation: 1,
+        error: AudioError::Other("I/O error".into()),
+    });
+    assert!(rig.out.notices().is_empty());
+    rig.controller.handle(Msg::Arm);
+    rig.controller.handle(Msg::MicFailed {
+        generation: 1,
+        error: AudioError::Other("stale".into()),
+    });
+    assert_eq!(rig.mic_live(), 1);
+    assert!(rig.out.notices().is_empty());
+    rig.controller.handle(Msg::MicFailed {
+        generation: 2,
+        error: AudioError::Other("real".into()),
+    });
+    assert_eq!(rig.mic_live(), 0);
+    assert_eq!(rig.out.notices(), vec!["mic_failed".to_string()]);
+}
+
+#[test]
+fn a_failing_speaker_is_retried_and_then_reported() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Speak {
+        text: "Hello there.".into(),
+    });
+    rig.pump();
+    assert_eq!(rig.engines.synths.lock().unwrap().len(), 1);
+    let failure = |generation| Msg::SpeakerFailed {
+        generation,
+        error: AudioError::Other("I/O error".into()),
+    };
+    rig.controller.handle(failure(1));
+    assert_eq!(rig.controller.phase(), Phase::Speaking);
+    rig.pump();
+    assert_eq!(rig.engines.synths.lock().unwrap().len(), 2);
+    rig.controller.handle(failure(1));
+    assert_eq!(rig.engines.synths.lock().unwrap().len(), 2);
+    rig.controller.handle(failure(2));
+    rig.pump();
+    assert_eq!(rig.engines.synths.lock().unwrap().len(), 3);
+    assert!(rig.out.notices().is_empty());
+    rig.controller.handle(failure(3));
+    assert_eq!(rig.controller.phase(), Phase::Off);
+    assert_eq!(rig.out.notices(), vec!["speaker_failed".to_string()]);
+}
+
+#[test]
+fn a_speaker_error_after_the_last_sample_counts_as_finished_not_failed() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Speak {
+        text: "Hello there.".into(),
+    });
+    rig.pump();
+    rig.hw.speaker.queue_empty.store(true, Ordering::SeqCst);
+    rig.controller.handle(Msg::SpeakerFailed {
+        generation: 1,
+        error: AudioError::Other("I/O error".into()),
+    });
+    assert_eq!(rig.controller.phase(), Phase::Off);
+    assert!(rig.out.notices().is_empty());
+    assert_eq!(rig.engines.synths.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_speaker_error_after_the_speech_ended_is_ignored() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::SpeakerFailed {
+        generation: 1,
+        error: AudioError::Other("late".into()),
+    });
+    assert!(rig.out.notices().is_empty());
+    assert_eq!(rig.controller.phase(), Phase::Off);
 }
 
 #[test]
@@ -832,6 +923,67 @@ fn the_test_turn_listens_without_opening_the_overlay() {
     rig.frames(&quiet(), 50);
     rig.pump();
     assert_eq!(rig.out.finals()[0].1, Source::Test);
+}
+
+#[test]
+fn the_wake_phrase_is_removed_from_what_was_heard() {
+    let mut rig = rig();
+    *rig.engines.reply.lock().unwrap() = vec!["hey", "jarvis", "what", "time", "is", "it"];
+    rig.settings(wake_on);
+    rig.frames(&quiet(), 30);
+    rig.frames(&wake_marker(), 1);
+    rig.frames(&loud(), 40);
+    rig.frames(&quiet(), 60);
+    rig.pump();
+    assert_eq!(
+        rig.out.finals(),
+        vec![("What time is it".to_string(), Source::Wake)]
+    );
+    assert!(rig
+        .out
+        .partials()
+        .iter()
+        .all(|p| !p.to_lowercase().contains("jarvis")));
+}
+
+#[test]
+fn only_wake_turns_get_the_phrase_stripped() {
+    let mut rig = rig();
+    *rig.engines.reply.lock().unwrap() = vec!["jarvis", "is", "great"];
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Arm);
+    rig.controller.handle(Msg::Press(PressAction::BeginTalk));
+    rig.frames(&loud(), 5);
+    rig.controller.handle(Msg::Press(PressAction::EndTalk));
+    rig.pump();
+    assert_eq!(rig.out.finals()[0].0, "jarvis is great");
+}
+
+#[test]
+fn speech_that_follows_the_wake_word_closely_is_not_lost() {
+    let mut rig = rig();
+    rig.settings(wake_on);
+    rig.frames(&quiet(), 30);
+    let before = rig.engines.pushes.load(Ordering::SeqCst);
+    rig.frames(&wake_marker(), 1);
+    assert_eq!(rig.controller.phase(), Phase::Listening);
+    let seeded = rig.engines.pushes.load(Ordering::SeqCst) - before;
+    assert_eq!(seeded, 31);
+}
+
+#[test]
+fn a_pause_right_after_the_wake_word_does_not_end_the_turn() {
+    let mut rig = rig();
+    rig.settings(wake_on);
+    rig.frames(&wake_marker(), 1);
+    rig.frames(&loud(), 8);
+    rig.frames(&quiet(), 60);
+    assert_eq!(rig.controller.phase(), Phase::Listening);
+    rig.frames(&loud(), 30);
+    rig.frames(&quiet(), 50);
+    assert_eq!(rig.controller.phase(), Phase::Transcribing);
+    rig.pump();
+    assert_eq!(rig.out.finals().len(), 1);
 }
 
 #[test]

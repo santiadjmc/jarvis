@@ -11,3 +11,4 @@ pub mod sentence;
 pub mod server;
 pub mod settings;
 pub mod vad;
+pub mod wakephrase;

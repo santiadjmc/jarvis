@@ -15,13 +15,20 @@ use super::sentence;
 use super::server::{self, ServerMsg, ServerStt, SttOptions, Transport, TtsOptions};
 use super::settings::{Location, VoiceSettings};
 use super::vad::{Endpoint, EndpointConfig, Endpointer, Gate};
+use super::wakephrase;
 
 const LEVEL_EVERY: Duration = Duration::from_millis(50);
 const PREROLL_FRAMES: usize = 40;
 const LOOKBACK_FRAMES: usize = 12;
+const HISTORY_FRAMES: usize = 100;
 const SPEAKER_IDLE: Duration = Duration::from_secs(6);
 const FINAL_TIMEOUT: Duration = Duration::from_secs(25);
 const SPEAK_CHARS: usize = 220;
+const WAKE_SETTLE_MS: u32 = 200;
+const FRAME_MS: u32 = 20;
+const WAKE_LAG_MS: u32 = 400;
+const MAX_SPEAK_RETRIES: u8 = 2;
+const WAKE_SEED_MS: u32 = 1800;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -103,6 +110,7 @@ pub trait Speaker: Send + Sync {
     fn finish(&self);
     fn stop(&self);
     fn level(&self) -> f32;
+    fn drained(&self) -> bool;
 }
 
 pub trait Hardware: Send + Sync {
@@ -171,7 +179,14 @@ pub enum Msg {
         generation: u64,
         ms: u64,
     },
-    AudioFailed(AudioError),
+    MicFailed {
+        generation: u64,
+        error: AudioError,
+    },
+    SpeakerFailed {
+        generation: u64,
+        error: AudioError,
+    },
     Tick,
 }
 
@@ -186,6 +201,7 @@ struct Turn {
     recognizer: Recognizer,
     endpointer: Option<Endpointer>,
     samples: Vec<i16>,
+    frames: usize,
 }
 
 struct Pending {
@@ -219,20 +235,25 @@ pub struct Controller {
     phase: Phase,
     source: Option<Source>,
     mic: Option<Box<dyn Mic>>,
+    mic_generation: u64,
     mic_error: Option<AudioError>,
     meter_users: u32,
     wake: Option<Box<dyn WakeDetector>>,
     wake_build_error: Option<String>,
     gate: Gate,
     lookback: VecDeque<Vec<i16>>,
+    history: VecDeque<Vec<i16>>,
     preroll: VecDeque<Vec<i16>>,
     armed_for_talk: bool,
     turn: Option<Turn>,
     pending: Option<Pending>,
     next_turn: u64,
     speaker: Option<Arc<dyn Speaker>>,
+    speaker_generation: u64,
     speaker_last_used: Instant,
     speech: Option<Speech>,
+    last_text: Option<String>,
+    speak_retries: u8,
     generation: Arc<AtomicU64>,
     last_level: Instant,
     last_published: Option<StateInfo>,
@@ -249,20 +270,25 @@ impl Controller {
             phase: Phase::Off,
             source: None,
             mic: None,
+            mic_generation: 0,
             mic_error: None,
             meter_users: 0,
             wake: None,
             wake_build_error: None,
             gate: Gate::default(),
             lookback: VecDeque::new(),
+            history: VecDeque::new(),
             preroll: VecDeque::new(),
             armed_for_talk: false,
             turn: None,
             pending: None,
             next_turn: 1,
             speaker: None,
+            speaker_generation: 0,
             speaker_last_used: Instant::now(),
             speech: None,
+            last_text: None,
+            speak_retries: 0,
             generation: Arc::new(AtomicU64::new(0)),
             last_level: Instant::now(),
             last_published: None,
@@ -303,7 +329,8 @@ impl Controller {
             Msg::Transcribed { turn, result } => self.on_transcribed(turn, result),
             Msg::PlaybackDone(generation) => self.on_playback_done(generation),
             Msg::FirstAudio { generation, ms } => self.on_first_audio(generation, ms),
-            Msg::AudioFailed(error) => self.on_audio_failed(error),
+            Msg::MicFailed { generation, error } => self.on_mic_failed(generation, error),
+            Msg::SpeakerFailed { generation, error } => self.on_speaker_failed(generation, error),
             Msg::Tick => self.tick(),
         }
     }
@@ -381,6 +408,8 @@ impl Controller {
             self.mic = None;
             self.preroll.clear();
             self.lookback.clear();
+            self.history.clear();
+            self.history.clear();
         }
     }
 
@@ -389,9 +418,11 @@ impl Controller {
         let frames: FrameSink = Arc::new(move |frame| {
             let _ = frames_tx.send(Msg::Frame(frame));
         });
+        self.mic_generation += 1;
+        let generation = self.mic_generation;
         let errors_tx = self.tx.clone();
         let errors: ErrorSink = Arc::new(move |error| {
-            let _ = errors_tx.send(Msg::AudioFailed(error));
+            let _ = errors_tx.send(Msg::MicFailed { generation, error });
         });
         match self
             .deps
@@ -413,13 +444,48 @@ impl Controller {
         }
     }
 
-    fn on_audio_failed(&mut self, error: AudioError) {
+    fn on_mic_failed(&mut self, generation: u64, error: AudioError) {
+        if generation != self.mic_generation || self.mic.is_none() {
+            return;
+        }
         self.mic = None;
         self.mic_error = Some(error.clone());
         self.notice(error.code(), error.message(), self.source);
         self.drop_turn();
         self.armed_for_talk = false;
         self.settle();
+    }
+
+    fn on_speaker_failed(&mut self, generation: u64, error: AudioError) {
+        if generation != self.speaker_generation || self.speaker.is_none() {
+            return;
+        }
+        let drained = self.speaker.as_ref().is_some_and(|s| s.drained());
+        self.speaker = None;
+        let Some(generation) = self.speech.as_ref().map(|s| s.generation) else {
+            log::debug!("voice: speaker closed with {error}");
+            return;
+        };
+        if drained {
+            log::debug!("voice: speaker closed after the last sample with {error}");
+            self.on_playback_done(generation);
+            return;
+        }
+        let local = matches!(
+            self.speech.as_ref().map(|s| &s.kind),
+            Some(SpeakKind::Local)
+        );
+        if local && self.speak_retries < MAX_SPEAK_RETRIES {
+            if let Some(text) = self.last_text.clone() {
+                self.speak_retries += 1;
+                log::warn!("voice: speaker failed ({error}), trying again");
+                self.speech = None;
+                self.speak_local(text);
+                return;
+            }
+        }
+        self.notice("speaker_failed", error.message(), None);
+        self.stop_speaking();
     }
 
     fn apply_settings(&mut self, next: VoiceSettings) {
@@ -470,6 +536,7 @@ impl Controller {
         self.paused = paused;
         self.mic_error = None;
         self.lookback.clear();
+        self.history.clear();
         self.gate = Gate::default();
         self.settle();
     }
@@ -571,17 +638,30 @@ impl Controller {
         self.mic_error = None;
         let id = self.next_turn;
         self.next_turn += 1;
-        let endpointer =
-            (source != Source::Talk).then(|| Endpointer::new(EndpointConfig::default()));
+        let endpointer = (source != Source::Talk).then(|| {
+            Endpointer::new(EndpointConfig {
+                settle_ms: if source == Source::Wake {
+                    WAKE_SETTLE_MS
+                } else {
+                    0
+                },
+                ..EndpointConfig::default()
+            })
+        });
         self.turn = Some(Turn {
             id,
             source,
             recognizer,
             endpointer,
             samples: Vec::new(),
+            frames: 0,
         });
         self.source = Some(source);
         self.armed_for_talk = false;
+        log::info!(
+            "voice: turn {id} ({source:?}) started, {} seed frames",
+            self.preroll.len()
+        );
         if source != Source::Test {
             self.deps.out.show_overlay();
         }
@@ -592,8 +672,11 @@ impl Controller {
             return;
         }
         let seed: Vec<Vec<i16>> = self.preroll.drain(..).collect();
-        for frame in seed {
-            self.feed_turn(&frame, false);
+        let lag_frames = (WAKE_LAG_MS / FRAME_MS) as usize;
+        let total = seed.len();
+        for (index, frame) in seed.iter().enumerate() {
+            let endpoint = source != Source::Talk && index + lag_frames >= total;
+            self.feed_turn(frame, endpoint);
         }
         self.phase = Phase::Listening;
         self.publish();
@@ -610,6 +693,7 @@ impl Controller {
     fn feed_turn(&mut self, frame: &[i16], endpoint: bool) -> Option<Endpoint> {
         let keep = self.settings.keep_recordings;
         let turn = self.turn.as_mut()?;
+        turn.frames += 1;
         if keep {
             turn.samples.extend_from_slice(frame);
         }
@@ -634,11 +718,14 @@ impl Controller {
             None
         };
         if let Some(text) = partial {
-            self.deps.out.event(Event::Partial {
-                turn: id,
-                text,
-                source,
-            });
+            let text = self.spoken_text(source, &text);
+            if !text.is_empty() {
+                self.deps.out.event(Event::Partial {
+                    turn: id,
+                    text,
+                    source,
+                });
+            }
         }
         verdict
     }
@@ -686,6 +773,10 @@ impl Controller {
         if !self.wake_active() {
             return;
         }
+        self.history.push_back(frame.clone());
+        while self.history.len() > HISTORY_FRAMES {
+            self.history.pop_front();
+        }
         if !self.gate.pass(&frame) {
             self.lookback.push_back(frame);
             while self.lookback.len() > LOOKBACK_FRAMES {
@@ -702,7 +793,11 @@ impl Controller {
             hit |= wake.feed(&frame);
         }
         if hit {
+            log::info!("voice: wake word heard");
             self.gate = Gate::default();
+            let keep = ((WAKE_SEED_MS / FRAME_MS) as usize).min(self.history.len());
+            let skip = self.history.len() - keep;
+            self.preroll = self.history.iter().skip(skip).cloned().collect();
             self.begin_turn(Source::Wake);
         }
     }
@@ -724,6 +819,12 @@ impl Controller {
             return;
         };
         let now = Instant::now();
+        log::info!(
+            "voice: turn {} ({:?}) ended after {} frames",
+            turn.id,
+            turn.source,
+            turn.frames
+        );
         if self.settings.keep_recordings && !turn.samples.is_empty() {
             self.deps.out.recording(std::mem::take(&mut turn.samples));
         }
@@ -772,11 +873,19 @@ impl Controller {
         }
     }
 
+    fn spoken_text(&self, source: Source, text: &str) -> String {
+        if source == Source::Wake {
+            wakephrase::strip(text, &self.settings.wake_phrase)
+        } else {
+            text.trim().to_string()
+        }
+    }
+
     fn deliver(&mut self, text: String) {
         let Some(pending) = self.pending.take() else {
             return;
         };
-        let text = text.trim().to_string();
+        let text = self.spoken_text(pending.source, &text);
         if text.is_empty() {
             self.notice("no_speech", "I did not catch that.", Some(pending.source));
         } else {
@@ -826,7 +935,10 @@ impl Controller {
                     .filter(|p| p.request_id.as_deref() == Some(request_id.as_str()))
                     .map(|p| (p.id, p.source));
                 if let Some((turn, source)) = active.or(waiting) {
-                    self.deps.out.event(Event::Partial { turn, text, source });
+                    let text = self.spoken_text(source, &text);
+                    if !text.is_empty() {
+                        self.deps.out.event(Event::Partial { turn, text, source });
+                    }
                 }
             }
             ServerMsg::SttFinal { request_id, text } => {
@@ -909,9 +1021,11 @@ impl Controller {
         if let Some(speaker) = &self.speaker {
             return Some(speaker.clone());
         }
+        self.speaker_generation += 1;
+        let generation = self.speaker_generation;
         let tx = self.tx.clone();
         let errors: ErrorSink = Arc::new(move |error| {
-            let _ = tx.send(Msg::AudioFailed(error));
+            let _ = tx.send(Msg::SpeakerFailed { generation, error });
         });
         match self
             .deps
@@ -1015,6 +1129,12 @@ impl Controller {
 
     fn speak(&mut self, text: &str) {
         let spoken = sentence::spoken(text);
+        log::info!(
+            "voice: speak request, {} chars, {:?}, listening: {}",
+            spoken.len(),
+            self.settings.location,
+            self.turn.is_some()
+        );
         if spoken.trim().is_empty() {
             return;
         }
@@ -1024,6 +1144,7 @@ impl Controller {
         if self.speech.is_some() {
             self.stop_speaking();
         }
+        self.speak_retries = 0;
         match self.settings.location {
             Location::Local => self.speak_local(spoken),
             Location::Server => self.speak_server(spoken),
@@ -1031,6 +1152,7 @@ impl Controller {
     }
 
     fn speak_local(&mut self, text: String) {
+        self.last_text = Some(text.clone());
         let id = self.settings.local_tts.clone();
         if !self.deps.engines.tts_installed(&id) {
             self.notice(
@@ -1123,6 +1245,7 @@ impl Controller {
         let Some(speech) = self.speech.take() else {
             return;
         };
+        log::info!("voice: speech stopped");
         self.generation.fetch_add(1, Ordering::SeqCst);
         if let Some(speaker) = &self.speaker {
             speaker.stop();
@@ -1144,6 +1267,7 @@ impl Controller {
             return;
         }
         self.speech = None;
+        log::info!("voice: playback finished");
         self.deps.out.event(Event::Level {
             level: 0.0,
             speaking: true,

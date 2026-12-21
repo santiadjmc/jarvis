@@ -120,6 +120,16 @@ impl Player {
         *self.on_drain.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
+    pub fn drained(&self) -> bool {
+        self.shared.finished.load(Ordering::SeqCst)
+            && self
+                .shared
+                .queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty()
+    }
+
     pub fn level(&self) -> f32 {
         f32::from_bits(self.shared.level.load(Ordering::Relaxed))
     }

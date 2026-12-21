@@ -19,6 +19,7 @@ pub struct EndpointConfig {
     pub end_silence_ms: u32,
     pub min_speech_ms: u32,
     pub max_ms: u32,
+    pub settle_ms: u32,
 }
 
 impl Default for EndpointConfig {
@@ -28,6 +29,7 @@ impl Default for EndpointConfig {
             end_silence_ms: 900,
             min_speech_ms: 160,
             max_ms: 30_000,
+            settle_ms: 0,
         }
     }
 }
@@ -81,8 +83,9 @@ impl Endpointer {
         }
         let level = rms(frame);
         self.elapsed_ms += FRAME_MS;
-        let voiced = level > self.threshold();
-        if !voiced && !self.speaking {
+        let settled = self.elapsed_ms > self.config.settle_ms;
+        let voiced = settled && level > self.threshold();
+        if settled && !voiced && !self.speaking {
             self.floor = (self.floor * 0.95 + level * 0.05).min(0.05);
         }
         if voiced {
@@ -188,6 +191,28 @@ mod tests {
         assert_eq!(feed(&mut endpointer, &quiet(), 49), Endpoint::Waiting);
         assert_eq!(feed(&mut endpointer, &quiet(), 1), Endpoint::NoSpeech);
         assert_eq!(feed(&mut endpointer, &loud(), 5), Endpoint::NoSpeech);
+    }
+
+    #[test]
+    fn the_tail_of_the_wake_word_does_not_count_as_the_question() {
+        let mut endpointer = Endpointer::new(EndpointConfig {
+            settle_ms: 600,
+            ..EndpointConfig::default()
+        });
+        feed(&mut endpointer, &loud(), 20);
+        assert_eq!(feed(&mut endpointer, &quiet(), 60), Endpoint::Waiting);
+        assert_eq!(feed(&mut endpointer, &loud(), 30), Endpoint::Speaking);
+        assert_eq!(feed(&mut endpointer, &quiet(), 50), Endpoint::Ended);
+    }
+
+    #[test]
+    fn continuous_speech_after_the_wake_word_is_still_heard() {
+        let mut endpointer = Endpointer::new(EndpointConfig {
+            settle_ms: 600,
+            ..EndpointConfig::default()
+        });
+        assert_eq!(feed(&mut endpointer, &loud(), 80), Endpoint::Speaking);
+        assert_eq!(feed(&mut endpointer, &quiet(), 50), Endpoint::Ended);
     }
 
     #[test]

@@ -56,6 +56,9 @@ impl Speaker for PlayerSpeaker {
     fn level(&self) -> f32 {
         self.0.level()
     }
+    fn drained(&self) -> bool {
+        self.0.drained()
+    }
 }
 
 struct RealHardware;
@@ -222,12 +225,21 @@ impl Engines for RealEngines {
         let tts = settings.local_tts.clone();
         let language = settings.language.clone();
         std::thread::spawn(move || {
+            let started = std::time::Instant::now();
             if caches.store.is_installed(&stt) {
-                let _ = caches.stt_engine(&stt, language.as_deref());
+                if let Err(error) = caches.stt_engine(&stt, language.as_deref()) {
+                    log::warn!("voice: could not load {stt}: {error}");
+                }
             }
             if caches.store.is_installed(&tts) {
-                let _ = caches.tts_engine(&tts);
+                if let Err(error) = caches.tts_engine(&tts) {
+                    log::warn!("voice: could not load {tts}: {error}");
+                }
             }
+            log::info!(
+                "voice: local models ready in {} ms",
+                started.elapsed().as_millis()
+            );
             caches.warming.store(false, Ordering::SeqCst);
         });
     }
@@ -381,7 +393,11 @@ impl VoiceService {
         let initial = settings::load(app);
         let store = Arc::new(ModelStore::new(
             models_dir(app),
-            app.state::<AppState>().http.clone(),
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::limited(5))
+                .connect_timeout(Duration::from_secs(20))
+                .build()
+                .unwrap_or_default(),
         ));
         let engines = Arc::new(RealEngines::new(store.clone()));
         let (tx, rx) = channel::<Msg>();

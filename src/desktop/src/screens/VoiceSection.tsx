@@ -138,7 +138,7 @@ function ModelRow({
         ) : null}
         {progress?.state === "failed" ? (
           <p className="voice-model__detail" role="alert">
-            Download failed: {progress.error}
+            {progress.error}
           </p>
         ) : null}
       </div>

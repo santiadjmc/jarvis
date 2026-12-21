@@ -14,7 +14,7 @@ The desktop app lives in `src/desktop`. It is built with Tauri 2, React and Type
 - **Memory**: stats, search, browse and delete what Jarvis remembers; export all chats to a file or delete them all. Both ask for confirmation first.
 - **Settings**: server address, the "Allow insecure LAN" switch and key re-entry; appearance; system notifications for proactive messages; the summon shortcut, overlay, tray and startup options; full autonomous mode (admin key); the Google account connect flow.
 
-The core also has a listening look and takes an audio level, ready for when talking to Jarvis from the app is built. The sidebar still has a Voice entry that is not ready. In Settings, the choice between processing your voice on this computer or on the server is shown but disabled until talking to Jarvis from the app is built.
+- **Voice**: talk to Jarvis from the app with a wake word ("Hey Jarvis" by default), push to talk, or both. See [Voice](#voice).
 
 Adding or editing providers and API keys is done with the [CLI](cli.md), not in the app, so keys never pass through it. The Models screen shows the command to use.
 
@@ -27,7 +27,7 @@ The memory, stats and schedule views need a server that has the `data_stats`, `m
 - On Debian and Ubuntu, the Tauri build libraries:
 
 ```bash
-sudo apt install build-essential curl wget file libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+sudo apt install build-essential curl wget file libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev
 ```
 
 ## Run and build
@@ -96,12 +96,28 @@ Then log out and back in (group changes only apply to new sessions) and reopen J
 
 The tray needs a status notifier on Linux. GNOME needs the AppIndicator extension. Without a tray the close-to-tray and start-minimized options stay off so the window can never get lost.
 
+## Voice
+
+Settings has a Voice section. Wake word and push to talk are independent switches, so you can use either, both or neither.
+
+- **Where voice is processed**: "This computer" runs the wake word, speech to text and the voices locally. "Server" sends your speech to your Jarvis server for transcription and plays the voices the server streams back, which keeps the load off this computer. The Server option needs a speech engine on the server (`STT_*` and `TTS_*` in [configuration](configuration.md)); the engine and voice lists come from the server, with cloud engines marked as such. The wake word is always detected on this computer.
+- **Wake word**: a small local keyword model (sherpa-onnx, no account or licence key). Type any English phrase and set the sensitivity. Nothing is recorded or sent anywhere until the phrase is heard; then the overlay opens in listening mode, shows live text and sends when you stop talking. Say it again while Jarvis is speaking to interrupt it.
+- **Push to talk**: tap the summon shortcut to toggle the overlay as before, or hold it (about a third of a second) to talk and release to send. You can also set a separate talk shortcut, off by default.
+- **Speech to text** (this computer): Zipformer English (streaming, live partial text), Whisper tiny and base. **Voices** (this computer): Piper Lessac, Ryan and Alan, and Kokoro (11 voices). Models are downloaded from the sherpa-onnx releases into the app data folder when you ask, with size and progress shown, and can be removed again. No model ships with the app.
+- **Read replies aloud**: always, only after you asked by voice, or never. Starting a new request or a new voice turn stops the current speech.
+- **Microphone**: pick the input and output device, watch the level meter and try "Say something" or "Play sample". Esc in the overlay cancels listening or speaking.
+
+Privacy: the microphone is closed unless the wake word is on or you are holding to talk. A red dot in the title bar, the overlay and the tray icon shows whenever it is open, and "Pause listening" in the tray menu (or Settings) closes it. Recordings are not kept unless you turn on "Keep recordings", which saves each turn as a WAV file in the app data folder.
+
+Microphone permission: macOS asks the first time and lists Jarvis under System Settings, Privacy & Security, Microphone; Windows needs "Let desktop apps access your microphone" in Privacy & security; on Linux the sound server decides. A blocked microphone is reported with the place to fix it.
+
 ## Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
 | Ctrl+Alt+Space (changeable) | Show or hide the overlay from anywhere |
-| Esc | Hide the overlay |
+| Hold the summon shortcut | Talk, release to send (push to talk) |
+| Esc | Hide the overlay, or cancel listening and speaking |
 | Ctrl/Cmd+N | New chat |
 | Ctrl/Cmd+K | Search chats |
 | Ctrl/Cmd+Shift+P | Open or leave Presence |
@@ -112,7 +128,7 @@ The tray needs a status notifier on Linux. GNOME needs the AppIndicator extensio
 ## Layout
 
 - `src/desktop/src`: React app (`screens`, `components`, `state` stores, `lib`).
-- `src/desktop/src-tauri`: Rust side (`connection`, `keychain`, `attachments`, `commands`, plus `hotkey`, `input`, `service`, `overlay`, `tray`, `settings` and `fanout` for the shortcut, overlay and tray) and its tests.
+- `src/desktop/src-tauri`: Rust side (`connection`, `keychain`, `attachments`, `commands`, plus `hotkey`, `input`, `service`, `overlay`, `tray`, `settings` and `fanout` for the shortcut, overlay and tray, and `voice` for capture, wake word, speech to text, voices and the server speech flow) and its tests.
 - `src/desktop/e2e`: harness that runs the app's tests against a real backend.
 
 Tests and checks are in [testing](testing.md). Security notes for the IPC layer are in [security notes](security-notes.md).

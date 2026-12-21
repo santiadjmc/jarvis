@@ -82,6 +82,7 @@ export function createStores(
       catalog.getState().start(),
       chat.getState().start(),
       desktop.getState().start(),
+      server.getState().start(),
       voice.getState().start(),
     ];
     return () => stops.forEach((stop) => stop());
