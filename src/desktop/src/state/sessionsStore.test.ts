@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHarness, defaultReplies, type Harness } from "@/test/harness";
-import { mergePage, sortSessions } from "./sessionsStore";
+import { mergePage, pinProactive, sortSessions } from "./sessionsStore";
 
 let harness: Harness | null = null;
 
@@ -80,6 +80,22 @@ describe("pagination", () => {
   it("keeps the newer copy when a page is stale", () => {
     const merged = mergePage([session("a", 90)], [session("a", 10)]);
     expect(merged[0].updatedAt).toBe(90);
+  });
+
+  it("pins the Jarvis session to the top", () => {
+    const items = [
+      session("a", 9),
+      session("b", 8),
+      session("jarvis-proactive", 1),
+      session("c", 0),
+    ];
+    expect(pinProactive(items).map((item) => item.sessionId)).toEqual([
+      "jarvis-proactive",
+      "a",
+      "b",
+      "c",
+    ]);
+    expect(pinProactive([session("a", 9)])).toHaveLength(1);
   });
 
   it("sorts newest first", () => {

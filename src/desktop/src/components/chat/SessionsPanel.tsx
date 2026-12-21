@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { SessionSummary } from "@shared/protocol";
 import { Button, Dialog, Icon, Spinner } from "@/components/ui";
 import { relativeTime } from "@/lib/format";
@@ -13,7 +13,7 @@ import {
   useUi,
   useUiStore,
 } from "@/state/context";
-import { PROACTIVE_SESSION_ID } from "@/state/sessionsStore";
+import { PROACTIVE_SESSION_ID, pinProactive } from "@/state/sessionsStore";
 
 const SEARCH_DELAY_MS = 250;
 
@@ -141,7 +141,8 @@ export function SessionsPanel() {
   const chat = useChatStore();
   const ui = useUiStore();
   const platform = useConnection((state) => state.platform);
-  const items = useSessions((state) => state.items);
+  const stored = useSessions((state) => state.items);
+  const items = useMemo(() => pinProactive(stored), [stored]);
   const loading = useSessions((state) => state.loading);
   const loadingMore = useSessions((state) => state.loadingMore);
   const loaded = useSessions((state) => state.loaded);

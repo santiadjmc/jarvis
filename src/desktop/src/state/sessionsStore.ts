@@ -36,6 +36,12 @@ export function sortSessions(items: SessionSummary[]): SessionSummary[] {
   );
 }
 
+export function pinProactive(items: SessionSummary[]): SessionSummary[] {
+  const index = items.findIndex((item) => item.sessionId === PROACTIVE_SESSION_ID);
+  if (index <= 0) return items;
+  return [items[index], ...items.slice(0, index), ...items.slice(index + 1)];
+}
+
 export function mergePage(existing: SessionSummary[], page: SessionSummary[]): SessionSummary[] {
   const byId = new Map(existing.map((item) => [item.sessionId, item]));
   for (const item of page) {
