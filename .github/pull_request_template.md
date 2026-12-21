@@ -12,6 +12,7 @@
 - [ ] `npm test`
 - [ ] `npm run analyze:app`
 - [ ] `npm run test:app`
+- [ ] `npm run desktop:test` (desktop changes)
 - [ ] Manual testing (describe below)
 
 ## Screenshots
