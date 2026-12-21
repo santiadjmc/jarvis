@@ -24,6 +24,16 @@ describe("matchShortcut", () => {
     expect(matchShortcut(key({ key: "Backspace", ctrlKey: true }), "linux")).toBeNull();
   });
 
+  it("opens Presence with the modifier and shift", () => {
+    expect(matchShortcut(key({ key: "P", ctrlKey: true, shiftKey: true }), "linux")).toBe(
+      "presence",
+    );
+    expect(matchShortcut(key({ key: "P", metaKey: true, shiftKey: true }), "macos")).toBe(
+      "presence",
+    );
+    expect(matchShortcut(key({ key: "p", ctrlKey: true }), "linux")).toBeNull();
+  });
+
   it("maps a bare Escape to stop and ignores modified ones", () => {
     expect(matchShortcut(key({ key: "Escape" }), "linux")).toBe("stop");
     expect(matchShortcut(key({ key: "Escape", shiftKey: true }), "linux")).toBeNull();

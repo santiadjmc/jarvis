@@ -431,3 +431,36 @@ describe("memory and data", () => {
     );
   });
 });
+
+describe("presence navigation and settings", () => {
+  it("opens Presence from the sidebar and toggles it with the shortcut", async () => {
+    const { ui } = await mount();
+    go("Presence");
+    expect(await screen.findByRole("region", { name: "Presence" })).toBeInTheDocument();
+    expect(ui.getState().view).toBe("presence");
+    fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+    await screen.findByLabelText("Message");
+    expect(ui.getState().view).toBe("chat");
+    go("Memory");
+    fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
+    expect(await screen.findByRole("region", { name: "Presence" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Leave Presence" }));
+    expect(ui.getState().view).toBe("memory");
+  });
+
+  it("lets the core animation level be chosen in Settings", async () => {
+    const { ui } = await mount();
+    go("Settings");
+    const group = await screen.findByRole("radiogroup", { name: "Core animation" });
+    expect(within(group).getByRole("radio", { name: "Full" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    fireEvent.click(within(group).getByRole("radio", { name: "Off" }));
+    expect(ui.getState().coreIntensity).toBe("off");
+    fireEvent.click(within(group).getByRole("radio", { name: "Reduced" }));
+    expect(ui.getState().coreIntensity).toBe("reduced");
+    fireEvent.click(screen.getByRole("switch", { name: "Show frame rate on Presence" }));
+    expect(ui.getState().showFrameRate).toBe(true);
+  });
+});

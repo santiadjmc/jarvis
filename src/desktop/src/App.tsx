@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { AppShell } from "@/components/shell/AppShell";
+import { useSystemReducedMotion } from "@/components/core/useReducedMotion";
 import { Loader, ToastViewport } from "@/components/ui";
 import { resolvePerformance, resolveReducedMotion } from "@/lib/platform";
 import { useConnection, useConnectionStore, useUi, useUiStore } from "@/state/context";
 import { StoresProvider } from "@/state/StoresProvider";
 import { createStores } from "@/state/createStores";
 import type { NativeBridge } from "@/lib/bridge";
+import { matchShortcut } from "@/lib/shortcuts";
 import { ChatScreen } from "@/screens/ChatScreen";
 import type { ConnectionStore } from "@/state/connectionStore";
 import type { UiStore, View } from "@/state/uiStore";
@@ -13,26 +15,10 @@ import { ConnectingScreen, DisconnectedScreen } from "@/screens/ConnectingScreen
 import { HomeScreen } from "@/screens/HomeScreen";
 import { MemoryScreen } from "@/screens/MemoryScreen";
 import { ModelsScreen } from "@/screens/ModelsScreen";
+import { PresenceScreen } from "@/screens/PresenceScreen";
 import { SettingsScreen } from "@/screens/SettingsScreen";
 import { SubagentsScreen } from "@/screens/SubagentsScreen";
 import { SetupScreen } from "@/screens/SetupScreen";
-
-const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
-
-function subscribeReducedMotion(notify: () => void): () => void {
-  if (typeof window.matchMedia !== "function") return () => undefined;
-  const media = window.matchMedia(REDUCED_MOTION_QUERY);
-  media.addEventListener("change", notify);
-  return () => media.removeEventListener("change", notify);
-}
-
-function readReducedMotion(): boolean {
-  return typeof window.matchMedia === "function" && window.matchMedia(REDUCED_MOTION_QUERY).matches;
-}
-
-function useSystemReducedMotion(): boolean {
-  return useSyncExternalStore(subscribeReducedMotion, readReducedMotion, () => false);
-}
 
 function useApplyPrefs() {
   const performance = useUi((state) => state.performance);
@@ -63,6 +49,22 @@ function usePersistWarning() {
   }, [warning, connection, ui]);
 }
 
+function usePresenceShortcut(enabled: boolean) {
+  const ui = useUiStore();
+  const platform = useConnection((state) => state.platform);
+  useEffect(() => {
+    if (!enabled) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (matchShortcut(event, platform) === "presence") {
+        event.preventDefault();
+        ui.getState().togglePresence();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [enabled, platform, ui]);
+}
+
 function Screen({ view }: { view: View }) {
   switch (view) {
     case "chat":
@@ -75,6 +77,8 @@ function Screen({ view }: { view: View }) {
       return <MemoryScreen />;
     case "settings":
       return <SettingsScreen />;
+    case "presence":
+      return <PresenceScreen />;
     default:
       return <HomeScreen />;
   }
@@ -88,6 +92,7 @@ function Root() {
   const started = useRef(false);
   useApplyPrefs();
   usePersistWarning();
+  usePresenceShortcut(phase === "connected" || phase === "reconnecting");
 
   useEffect(() => {
     if (started.current) return;
@@ -112,7 +117,14 @@ function Root() {
       break;
     case "reconnecting":
       sidebar = true;
-      body = view === "chat" ? <ChatScreen /> : <ConnectingScreen />;
+      body =
+        view === "chat" ? (
+          <ChatScreen />
+        ) : view === "presence" ? (
+          <PresenceScreen />
+        ) : (
+          <ConnectingScreen />
+        );
       break;
     case "connecting":
       body = <ConnectingScreen />;

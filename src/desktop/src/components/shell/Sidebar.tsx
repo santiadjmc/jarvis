@@ -13,6 +13,7 @@ interface NavItem {
 
 const ITEMS: NavItem[] = [
   { id: "home", label: "Home", icon: "home", ready: true, view: "home" },
+  { id: "presence", label: "Presence", icon: "sparkles", ready: true, view: "presence" },
   { id: "chat", label: "Chat", icon: "chat", ready: true, view: "chat" },
   { id: "subagents", label: "Subagents", icon: "bot", ready: true, view: "subagents" },
   { id: "models", label: "Models", icon: "models", ready: true, view: "models" },
