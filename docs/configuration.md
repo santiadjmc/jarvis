@@ -30,7 +30,38 @@ All configuration lives in environment variables, loaded from `.env` in the repo
 | `OLLAMA_BASE_URL` | `AI_BASE_URL` without `/v1` | Native Ollama API, used for embeddings and model discovery. |
 | `OLLAMA_EMBEDDING_MODEL` | *(none)* | Embedding model for memory recall. Unset means no embedding role and keyword-only recall. |
 
-> **Multiple providers / models:** Anthropic (API key), OpenAI and any number of OpenAI-compatible endpoints can be configured side by side with `<provider>/<model>` refs. The `AI_*` variables above keep working when no config file exists; they only define the models you actually set.
+> **Multiple providers / models:** Anthropic (API key), your Claude subscription through the Claude CLI, OpenAI and any number of OpenAI-compatible endpoints can be configured side by side with `<provider>/<model>` refs. The `AI_*` variables above keep working when no config file exists; they only define the models you actually set.
+
+### Claude subscription (`claude-cli` provider)
+
+A `claude-cli` provider runs Jarvis on your own Claude subscription by driving the official Claude Code CLI (`claude`) as a subprocess instead of calling the Anthropic API. It uses whatever login the local `claude` already has: there is no API key, and Jarvis never reads, copies or reuses the CLI's credentials or calls Anthropic endpoints itself. It is meant for personal use of your own subscription, and it is subject to that subscription's usage limits and to Anthropic's terms.
+
+```bash
+claude auth login
+npm run jarvis -- providers add --type claude-cli --id claude
+npm run jarvis -- models discover --provider claude
+npm run jarvis -- models roles --fast claude/sonnet --deep claude/opus --subagent claude/haiku
+```
+
+Model refs are `<provider>/<model>` where the model is anything `claude --model` accepts: the aliases `opus`, `sonnet` and `haiku`, or a full model id. Fields in `jarvis.config.json` (all optional):
+
+| Field | Default | Purpose |
+| --- | --- | --- |
+| `binaryPath` | `claude` from `PATH` | Path to the Claude Code binary. |
+| `defaultModel` | `haiku` | Model used by the health probe. |
+| `extraArgs` | `[]` | Extra flags appended to every `claude` call. |
+| `allowedBuiltinTools` | `[]` | Claude Code built-in tools to allow (for example `["Read", "Grep"]`). Everything else, including `Bash`, `Edit`, `Write` and `WebFetch`, stays disabled. |
+| `maxConcurrent` | `2` | Maximum simultaneous `claude` processes; further runs wait. |
+| `timeoutMs` | `600000` | Per-process timeout, approval waits included. The process group is killed when it expires. |
+| `fallbackModel` | *(off)* | `<provider>/<model>` to answer instead when the usage or rate limit is hit before any output. |
+
+How it behaves:
+
+- **Sessions.** Each Jarvis conversation maps to one Claude CLI session (stored in the `claude_cli_sessions` table). Later turns resume it and send only the new message. If the session is gone, or the conversation was continued by another model in between, Jarvis starts a new session and replays a compact transcript. Subagent runs get their own sessions.
+- **Tools.** Jarvis tools reach Claude through a local MCP server bound to `127.0.0.1` with a random per-run token, so every call goes through the normal tool registry, approval prompts, autonomy rules and device tools. Claude Code's own tools are off unless listed in `allowedBuiltinTools`.
+- **Limits and errors.** A usage limit, rate limit, missing login or missing binary is reported as a plain message (with the reset time when the CLI gives one). `jarvis providers test` and the models screen run a tiny prompt and report the CLI version and login state.
+- **Not supported.** Embeddings (the embedding role refuses this provider) and sampling options such as temperature; Claude Code's own system prompt is replaced by Jarvis's.
+- **Environment.** `JARVIS_*`, `AI_*`, `ANTHROPIC_*` and `OPENAI_*` variables are not passed to the subprocess, so an `ANTHROPIC_API_KEY` in the server environment never switches the CLI to API billing.
 
 > **Changing the embedding model:** every memory vector is stored with the model that produced it, and recall only compares vectors from the current embedding model, so two models never mix. After the `embedding` role changes, Jarvis re-embeds in the background (rate limited, resumable, progress in the log). `jarvis data reembed` does the same from the CLI, and `--dry-run` shows what is pending.
 

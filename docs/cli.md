@@ -5,7 +5,7 @@
 | Command | What it does |
 | --- | --- |
 | `setup` | First-run wizard: data directory, server settings, master key, provider, models, roles and optional features. |
-| `providers [list\|add\|edit\|remove\|test]` | Manage model providers. Secrets come from a masked prompt, `--api-key-stdin` or `--api-key-from-env NAME`. |
+| `providers [list\|add\|edit\|remove\|test]` | Manage model providers (`anthropic`, `openai`, `openai-compatible`, `claude-cli`). Secrets come from a masked prompt, `--api-key-stdin` or `--api-key-from-env NAME`; `claude-cli` takes none. `test` runs a real round trip and prints the CLI version and login state for `claude-cli`. |
 | `models [list\|discover\|add\|alias\|remove\|roles]` | Register models and assign the `fast`, `deep`, `embedding` and `subagent` roles. |
 | `config [list\|get\|set\|unset\|edit\|path]` | Read and change any `.env` setting, validated, secrets masked, with an automatic backup. |
 | `data [stats\|memories\|conversations\|reembed\|export\|clear]` | Inspect, search, export and clear what Jarvis stored. `clear` always writes a backup first. |
@@ -18,9 +18,12 @@ The CLI edits files on disk, so a running server picks up most changes only afte
 
 ```bash
 npm run jarvis -- providers add --type anthropic --id claude --api-key-stdin <<< "$KEY"
+npm run jarvis -- providers add --type claude-cli --id claude-cli --binary /usr/local/bin/claude --builtin-tools Read,Grep --fallback-model local/llama3.2
 npm run jarvis -- models roles --fast claude/claude-sonnet-5-5 --embedding local/nomic-embed-text
 npm run jarvis -- data reembed --dry-run
 npm run jarvis -- status --json
 ```
+
+`providers add|edit` with `--type claude-cli` also accepts `--binary PATH`, `--default-model M`, `--extra-args "<flags>"`, `--builtin-tools A,B`, `--max-concurrent N`, `--timeout MS` and `--fallback-model <provider>/<model>`. See [configuration](configuration.md#claude-subscription-claude-cli-provider).
 
 Every setting you can change with `config` is documented in [configuration](configuration.md).
