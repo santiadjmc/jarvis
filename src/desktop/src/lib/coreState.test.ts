@@ -32,6 +32,14 @@ describe("deriveCoreState", () => {
     expect(deriveCoreState({ ...base, turn: "error" })).toBe("error");
   });
 
+  it("shows the replying look while a reply is spoken and nothing else is going on", () => {
+    expect(deriveCoreState({ ...base, speaking: true })).toBe("streaming");
+    expect(deriveCoreState({ ...base, speaking: true, listening: true })).toBe("streaming");
+    expect(deriveCoreState({ ...base, speaking: true, turn: "tool_calling" })).toBe("tool");
+    expect(deriveCoreState({ ...base, speaking: true, online: false })).toBe("offline");
+    expect(deriveCoreState({ ...base, speaking: true, approvals: 1 })).toBe("approval");
+  });
+
   it("lets the voice listening flag show only when no turn is active", () => {
     expect(deriveCoreState({ ...base, listening: true })).toBe("listening");
     expect(deriveCoreState({ ...base, listening: true, turn: "generating" })).toBe("streaming");

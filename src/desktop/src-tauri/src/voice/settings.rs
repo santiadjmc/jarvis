@@ -1,0 +1,237 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tauri::AppHandle;
+use tauri_plugin_store::StoreExt;
+
+const FILE: &str = "voice.json";
+const KEY: &str = "settings";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum Location {
+    #[default]
+    Local,
+    Server,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum SpeakMode {
+    Always,
+    #[default]
+    Voice,
+    Never,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VoiceSettings {
+    pub location: Location,
+    pub wake_enabled: bool,
+    pub wake_phrase: String,
+    pub wake_sensitivity: f32,
+    pub ptt_enabled: bool,
+    pub talk_shortcut: Option<String>,
+    pub input_device: Option<String>,
+    pub output_device: Option<String>,
+    pub speak_mode: SpeakMode,
+    pub language: Option<String>,
+    pub local_stt: String,
+    pub local_tts: String,
+    pub local_tts_voice: i32,
+    pub server_stt_engine: Option<String>,
+    pub server_tts_engine: Option<String>,
+    pub server_tts_voice: Option<String>,
+    pub keep_recordings: bool,
+}
+
+pub const DEFAULT_PHRASE: &str = "Hey Jarvis";
+pub const DEFAULT_LOCAL_STT: &str = "zipformer-en-20m";
+pub const DEFAULT_LOCAL_TTS: &str = "piper-lessac";
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self {
+            location: Location::Local,
+            wake_enabled: false,
+            wake_phrase: DEFAULT_PHRASE.into(),
+            wake_sensitivity: 0.5,
+            ptt_enabled: true,
+            talk_shortcut: None,
+            input_device: None,
+            output_device: None,
+            speak_mode: SpeakMode::Voice,
+            language: None,
+            local_stt: DEFAULT_LOCAL_STT.into(),
+            local_tts: DEFAULT_LOCAL_TTS.into(),
+            local_tts_voice: 0,
+            server_stt_engine: None,
+            server_tts_engine: None,
+            server_tts_voice: None,
+            keep_recordings: false,
+        }
+    }
+}
+
+fn clean(value: Option<String>) -> Option<String> {
+    value.and_then(|text| {
+        let trimmed = text.trim().to_string();
+        (!trimmed.is_empty()).then_some(trimmed)
+    })
+}
+
+impl VoiceSettings {
+    pub fn sanitised(mut self) -> Self {
+        self.wake_phrase = normalise_phrase(&self.wake_phrase);
+        if self.wake_phrase.is_empty() {
+            self.wake_phrase = DEFAULT_PHRASE.into();
+        }
+        self.wake_sensitivity = if self.wake_sensitivity.is_finite() {
+            self.wake_sensitivity.clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        self.talk_shortcut = clean(self.talk_shortcut);
+        self.input_device = clean(self.input_device);
+        self.output_device = clean(self.output_device);
+        self.language = clean(self.language);
+        self.server_stt_engine = clean(self.server_stt_engine);
+        self.server_tts_engine = clean(self.server_tts_engine);
+        self.server_tts_voice = clean(self.server_tts_voice);
+        if self.local_stt.trim().is_empty() {
+            self.local_stt = DEFAULT_LOCAL_STT.into();
+        }
+        if self.local_tts.trim().is_empty() {
+            self.local_tts = DEFAULT_LOCAL_TTS.into();
+        }
+        self.local_tts_voice = self.local_tts_voice.clamp(0, 255);
+        self
+    }
+
+    pub fn merged(&self, patch: &Value) -> Option<Self> {
+        let mut base = serde_json::to_value(self).ok()?;
+        let target = base.as_object_mut()?;
+        for (key, value) in patch.as_object()? {
+            target.insert(key.clone(), value.clone());
+        }
+        serde_json::from_value::<Self>(base)
+            .ok()
+            .map(Self::sanitised)
+    }
+}
+
+pub fn normalise_phrase(raw: &str) -> String {
+    raw.split_whitespace()
+        .map(|word| {
+            word.chars()
+                .filter(|c| c.is_alphanumeric() || *c == '\'')
+                .collect::<String>()
+        })
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub fn parse(value: Option<Value>) -> VoiceSettings {
+    value
+        .and_then(|raw| serde_json::from_value::<VoiceSettings>(raw).ok())
+        .unwrap_or_default()
+        .sanitised()
+}
+
+pub fn load(app: &AppHandle) -> VoiceSettings {
+    parse(app.store(FILE).ok().and_then(|store| store.get(KEY)))
+}
+
+pub fn save(app: &AppHandle, settings: &VoiceSettings) -> Result<(), tauri_plugin_store::Error> {
+    let store = app.store(FILE)?;
+    store.set(KEY, json!(settings));
+    store.save()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_keep_the_always_on_mic_opt_in() {
+        let settings = VoiceSettings::default();
+        assert_eq!(settings.location, Location::Local);
+        assert!(!settings.wake_enabled);
+        assert!(settings.ptt_enabled);
+        assert_eq!(settings.wake_phrase, "Hey Jarvis");
+        assert_eq!(settings.speak_mode, SpeakMode::Voice);
+        assert!(!settings.keep_recordings);
+        assert!(settings.talk_shortcut.is_none());
+    }
+
+    #[test]
+    fn round_trips_through_json() {
+        let mut settings = VoiceSettings {
+            location: Location::Server,
+            wake_enabled: true,
+            talk_shortcut: Some("Ctrl+Alt+T".into()),
+            server_tts_voice: Some("amy".into()),
+            ..VoiceSettings::default()
+        };
+        settings.speak_mode = SpeakMode::Always;
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["location"], "server");
+        assert_eq!(json["speakMode"], "always");
+        assert_eq!(json["talkShortcut"], "Ctrl+Alt+T");
+        assert_eq!(parse(Some(json)), settings);
+    }
+
+    #[test]
+    fn unknown_or_broken_stored_values_fall_back_to_defaults() {
+        assert_eq!(parse(None), VoiceSettings::default());
+        assert_eq!(parse(Some(json!("nope"))), VoiceSettings::default());
+        assert_eq!(
+            parse(Some(json!({"location": "moon"}))),
+            VoiceSettings::default()
+        );
+        let partial = parse(Some(json!({"wakeEnabled": true})));
+        assert!(partial.wake_enabled);
+        assert!(partial.ptt_enabled);
+    }
+
+    #[test]
+    fn sanitising_trims_and_clamps() {
+        let settings = VoiceSettings {
+            wake_phrase: "  hey,  jarvis!! ".into(),
+            wake_sensitivity: 4.0,
+            input_device: Some("  ".into()),
+            local_tts_voice: -3,
+            ..VoiceSettings::default()
+        }
+        .sanitised();
+        assert_eq!(settings.wake_phrase, "hey jarvis");
+        assert_eq!(settings.wake_sensitivity, 1.0);
+        assert_eq!(settings.input_device, None);
+        assert_eq!(settings.local_tts_voice, 0);
+        let empty = VoiceSettings {
+            wake_phrase: "!!".into(),
+            wake_sensitivity: f32::NAN,
+            ..VoiceSettings::default()
+        }
+        .sanitised();
+        assert_eq!(empty.wake_phrase, DEFAULT_PHRASE);
+        assert_eq!(empty.wake_sensitivity, 0.5);
+    }
+
+    #[test]
+    fn merging_a_patch_changes_only_the_named_fields() {
+        let base = VoiceSettings::default();
+        let next = base
+            .merged(&json!({"location": "server", "wakeEnabled": true, "inputDevice": "USB mic"}))
+            .unwrap();
+        assert_eq!(next.location, Location::Server);
+        assert!(next.wake_enabled);
+        assert_eq!(next.input_device.as_deref(), Some("USB mic"));
+        assert_eq!(next.wake_phrase, base.wake_phrase);
+        assert!(base.merged(&json!({"location": "moon"})).is_none());
+        assert!(base.merged(&json!(5)).is_none());
+        let cleared = next.merged(&json!({"inputDevice": null})).unwrap();
+        assert_eq!(cleared.input_device, None);
+    }
+}

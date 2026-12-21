@@ -101,3 +101,7 @@ export function formatClock(at: number): { time: string; date: string } {
     date: when.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }),
   };
 }
+
+export function formatSize(megabytes: number): string {
+  return megabytes >= 1000 ? `${(megabytes / 1000).toFixed(1)} GB` : `${Math.round(megabytes)} MB`;
+}

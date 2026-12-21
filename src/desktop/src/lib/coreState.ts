@@ -22,6 +22,7 @@ export interface CoreSignals {
   replying?: boolean;
   subagentsRunning: number;
   listening?: boolean;
+  speaking?: boolean;
 }
 
 export function deriveCoreState(signals: CoreSignals): CoreState {
@@ -31,6 +32,7 @@ export function deriveCoreState(signals: CoreSignals): CoreState {
   if (signals.toolRunning || signals.turn === "tool_calling") return "tool";
   if (signals.turn === "generating" && signals.replying !== false) return "streaming";
   if (signals.turn !== null && isActive(signals.turn)) return "thinking";
+  if (signals.speaking) return "streaming";
   if (signals.listening) return "listening";
   if (signals.subagentsRunning > 0) return "thinking";
   return "idle";

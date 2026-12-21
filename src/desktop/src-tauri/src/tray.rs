@@ -1,4 +1,5 @@
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 use tauri::image::Image;
@@ -12,6 +13,7 @@ pub const OPEN: &str = "open";
 pub const SUMMON: &str = "summon";
 pub const PRESENCE: &str = "presence";
 pub const PAUSE: &str = "pause";
+pub const LISTEN: &str = "listen";
 pub const SETTINGS: &str = "settings";
 pub const QUIT: &str = "quit";
 
@@ -23,6 +25,7 @@ pub enum TrayAction {
     Summon,
     Presence,
     TogglePause,
+    ToggleListening,
     Settings,
     Quit,
 }
@@ -34,6 +37,7 @@ impl TrayAction {
             SUMMON => Self::Summon,
             PRESENCE => Self::Presence,
             PAUSE => Self::TogglePause,
+            LISTEN => Self::ToggleListening,
             SETTINGS => Self::Settings,
             QUIT => Self::Quit,
             _ => return None,
@@ -42,7 +46,7 @@ impl TrayAction {
 }
 
 #[cfg(test)]
-const MENU_IDS: [&str; 6] = [OPEN, SUMMON, PRESENCE, PAUSE, SETTINGS, QUIT];
+const MENU_IDS: [&str; 7] = [OPEN, SUMMON, PRESENCE, PAUSE, LISTEN, SETTINGS, QUIT];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,7 +80,40 @@ impl TrayState {
     }
 }
 
+const MIC_DOT: [u8; 3] = [255, 70, 70];
+
+#[cfg(test)]
 pub fn icon_rgba(state: TrayState) -> Vec<u8> {
+    icon_rgba_with_mic(state, false)
+}
+
+pub fn icon_rgba_with_mic(state: TrayState, mic: bool) -> Vec<u8> {
+    let mut pixels = base_pixels(state);
+    if mic {
+        let size = SIZE as f32;
+        let (cx, cy) = (size - 8.0, size - 8.0);
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let dx = x as f32 - cx;
+                let dy = y as f32 - cy;
+                let distance = (dx * dx + dy * dy).sqrt();
+                if distance <= 7.5 {
+                    let offset = ((y * SIZE + x) * 4) as usize;
+                    let colour = if distance <= 5.5 {
+                        MIC_DOT
+                    } else {
+                        [5, 11, 20]
+                    };
+                    pixels[offset..offset + 4]
+                        .copy_from_slice(&[colour[0], colour[1], colour[2], 255]);
+                }
+            }
+        }
+    }
+    pixels
+}
+
+fn base_pixels(state: TrayState) -> Vec<u8> {
     let [r, g, b] = state.color();
     let centre = (SIZE as f32 - 1.0) / 2.0;
     let mut pixels = vec![0u8; (SIZE * SIZE * 4) as usize];
@@ -100,8 +137,16 @@ pub fn icon_rgba(state: TrayState) -> Vec<u8> {
     pixels
 }
 
-fn icon(state: TrayState) -> Image<'static> {
-    Image::new_owned(icon_rgba(state), SIZE, SIZE)
+fn icon(state: TrayState, mic: bool) -> Image<'static> {
+    Image::new_owned(icon_rgba_with_mic(state, mic), SIZE, SIZE)
+}
+
+pub fn tooltip_for(state: TrayState, mic: bool) -> String {
+    if mic {
+        format!("{} (microphone on)", state.tooltip())
+    } else {
+        state.tooltip().to_string()
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -131,6 +176,9 @@ pub fn host_available() -> bool {
 pub struct TrayHandles {
     tray: Mutex<Option<TrayIcon>>,
     pause: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    listen: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    state: Mutex<TrayState>,
+    mic: AtomicBool,
 }
 
 impl TrayHandles {
@@ -138,6 +186,9 @@ impl TrayHandles {
         Self {
             tray: Mutex::new(None),
             pause: Mutex::new(None),
+            listen: Mutex::new(None),
+            state: Mutex::new(TrayState::Connecting),
+            mic: AtomicBool::new(false),
         }
     }
 
@@ -166,6 +217,12 @@ pub fn run_action(app: &AppHandle, action: TrayAction) {
             current.notifications_paused = !current.notifications_paused;
             shell::store_settings(app, current);
         }
+        TrayAction::ToggleListening => {
+            if let Some(voice) = app.try_state::<Arc<crate::voice::runtime::VoiceService>>() {
+                let paused = voice.state().is_some_and(|state| state.paused);
+                voice.send(crate::voice::controller::Msg::Paused(!paused));
+            }
+        }
         TrayAction::Quit => shell::quit(app),
     }
 }
@@ -183,6 +240,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         paused,
         None::<&str>,
     )?;
+    let listen = CheckMenuItem::with_id(app, LISTEN, "Pause listening", true, false, None::<&str>)?;
     let preferences = MenuItem::with_id(app, SETTINGS, "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT, "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
@@ -193,13 +251,14 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             &presence,
             &PredefinedMenuItem::separator(app)?,
             &pause,
+            &listen,
             &preferences,
             &PredefinedMenuItem::separator(app)?,
             &quit,
         ],
     )?;
     let tray = TrayIconBuilder::with_id("jarvis")
-        .icon(icon(TrayState::Connecting))
+        .icon(icon(TrayState::Connecting, false))
         .tooltip(TrayState::Connecting.tooltip())
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -222,15 +281,46 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let handles = app.state::<TrayHandles>();
     *handles.tray.lock().unwrap_or_else(|e| e.into_inner()) = Some(tray);
     *handles.pause.lock().unwrap_or_else(|e| e.into_inner()) = Some(pause);
+    *handles.listen.lock().unwrap_or_else(|e| e.into_inner()) = Some(listen);
     Ok(())
 }
 
-pub fn set_state(app: &AppHandle, state: TrayState) {
-    let handles = app.state::<TrayHandles>();
+fn refresh(app: &AppHandle) {
+    let Some(handles) = app.try_state::<TrayHandles>() else {
+        return;
+    };
+    let state = *handles.state.lock().unwrap_or_else(|e| e.into_inner());
+    let mic = handles.mic.load(Ordering::Relaxed);
     let guard = handles.tray.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(tray) = guard.as_ref() {
-        let _ = tray.set_icon(Some(icon(state)));
-        let _ = tray.set_tooltip(Some(state.tooltip()));
+        let _ = tray.set_icon(Some(icon(state, mic)));
+        let _ = tray.set_tooltip(Some(tooltip_for(state, mic)));
+    }
+}
+
+pub fn set_state(app: &AppHandle, state: TrayState) {
+    if let Some(handles) = app.try_state::<TrayHandles>() {
+        *handles.state.lock().unwrap_or_else(|e| e.into_inner()) = state;
+    }
+    refresh(app);
+}
+
+pub fn set_mic_live(app: &AppHandle, live: bool) {
+    if let Some(handles) = app.try_state::<TrayHandles>() {
+        if handles.mic.swap(live, Ordering::Relaxed) == live {
+            return;
+        }
+    }
+    refresh(app);
+}
+
+pub fn sync_listen_pause(app: &AppHandle, paused: bool) {
+    let Some(handles) = app.try_state::<TrayHandles>() else {
+        return;
+    };
+    let guard = handles.listen.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(item) = guard.as_ref() {
+        let _ = item.set_checked(paused);
     }
 }
 
@@ -259,6 +349,7 @@ mod tests {
                 TrayAction::Summon,
                 TrayAction::Presence,
                 TrayAction::TogglePause,
+                TrayAction::ToggleListening,
                 TrayAction::Settings,
                 TrayAction::Quit,
             ]
@@ -285,6 +376,28 @@ mod tests {
                 assert_ne!(left, right);
             }
         }
+    }
+
+    #[test]
+    fn the_mic_dot_changes_the_icon_without_changing_its_size() {
+        for state in [TrayState::Idle, TrayState::Busy, TrayState::Offline] {
+            let plain = icon_rgba_with_mic(state, false);
+            let live = icon_rgba_with_mic(state, true);
+            assert_eq!(plain, icon_rgba(state));
+            assert_eq!(plain.len(), live.len());
+            assert_ne!(plain, live);
+            let red = live
+                .chunks(4)
+                .filter(|p| p[0] == 255 && p[1] == 70 && p[2] == 70)
+                .count();
+            assert!(red > 40);
+        }
+    }
+
+    #[test]
+    fn the_tooltip_mentions_a_live_microphone() {
+        assert_eq!(tooltip_for(TrayState::Idle, false), "Jarvis: ready");
+        assert!(tooltip_for(TrayState::Idle, true).contains("microphone on"));
     }
 
     #[test]

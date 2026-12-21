@@ -31,9 +31,16 @@ fn autostart() -> tauri::plugin::TauriPlugin<Wry> {
 fn global_shortcut() -> tauri::plugin::TauriPlugin<Wry> {
     use tauri_plugin_global_shortcut::ShortcutState;
     tauri_plugin_global_shortcut::Builder::new()
-        .with_handler(|app, _shortcut, event| {
+        .with_handler(|app, shortcut, event| {
+            let pressed = event.state() == ShortcutState::Pressed;
+            if let Some(talk) = app.try_state::<crate::voice::runtime::TalkService>() {
+                if talk.0.owns(shortcut) {
+                    talk.0.plugin_event(pressed);
+                    return;
+                }
+            }
             if let Some(service) = app.try_state::<crate::service::HotkeyService>() {
-                service.plugin_event(event.state() == ShortcutState::Pressed);
+                service.plugin_event(pressed);
             }
         })
         .build()

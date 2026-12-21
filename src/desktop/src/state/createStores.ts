@@ -13,6 +13,7 @@ import { createProactiveStore } from "./proactiveStore";
 import { createServerStore } from "./serverStore";
 import { createSessionsStore } from "./sessionsStore";
 import { createSubagentsStore } from "./subagentsStore";
+import { createVoiceStore } from "./voiceStore";
 import type { UiStore } from "./uiStore";
 
 export function createStores(
@@ -26,7 +27,25 @@ export function createStores(
   const desktop = createDesktopStore(bridge.desktop);
   const catalog = createCatalogStore(connection);
   const sessions = createSessionsStore(connection);
-  const chat = createChatStore({ connection, catalog, ui, bridge, memory, ...overrides });
+  const server = createServerStore({ connection, bridge });
+  const voice = createVoiceStore({
+    api: bridge.voice,
+    ui,
+    serverCanSpeak: () => server.getState().speechAvailable(),
+  });
+  const chat = createChatStore({
+    connection,
+    catalog,
+    ui,
+    bridge,
+    memory,
+    voice: {
+      plan: (spoken) => voice.getState().plan(spoken),
+      speak: (text) => voice.getState().speak(text),
+      interrupt: () => voice.getState().stopSpeaking(),
+    },
+    ...overrides,
+  });
   const proactive = createProactiveStore({
     connection,
     ui,
@@ -40,7 +59,6 @@ export function createStores(
     },
     windowFocused: () => document.visibilityState === "visible" && document.hasFocus(),
   });
-  const server = createServerStore({ connection, bridge });
   const subagents = createSubagentsStore(connection);
   const data = createDataStore({ connection, bridge });
   const agenda = createAgendaStore(connection);
@@ -55,11 +73,18 @@ export function createStores(
       data.getState().start(),
       agenda.getState().start(),
       desktop.getState().start(),
+      voice.getState().start(),
     ];
     return () => stops.forEach((stop) => stop());
   };
   const startOverlay = () => {
-    const stops = [catalog.getState().start(), chat.getState().start(), desktop.getState().start()];
+    const stops = [
+      catalog.getState().start(),
+      chat.getState().start(),
+      desktop.getState().start(),
+      server.getState().start(),
+      voice.getState().start(),
+    ];
     return () => stops.forEach((stop) => stop());
   };
   const images = createImageLoader(bridge);
@@ -77,6 +102,7 @@ export function createStores(
     data,
     agenda,
     desktop,
+    voice,
     startAll,
     startOverlay,
   };

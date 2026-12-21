@@ -15,5 +15,10 @@
         "backgroundColor": "#050B14"
       }
     ]
+  },
+  "bundle": {
+    "macOS": {
+      "entitlements": "Entitlements.plist"
+    }
   }
 }

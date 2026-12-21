@@ -11,6 +11,7 @@ import {
   Switch,
 } from "@/components/ui";
 import { DesktopSection } from "@/screens/DesktopSection";
+import { VoiceSection } from "@/screens/VoiceSection";
 import { checkServerAddress } from "@/lib/address";
 import { hostLabel } from "@/lib/format";
 import { createNotifier } from "@/lib/notify";
@@ -347,85 +348,6 @@ function IntegrationsSection() {
           {error}
         </Note>
       ) : null}
-    </Panel>
-  );
-}
-
-function VoiceSection() {
-  const caps = useServer((state) => state.voice);
-  const features = useConnection((state) => state.connected?.features ?? []);
-  const offered = features.includes("voice");
-  const tts = caps?.tts;
-  const stt = caps?.stt;
-  const ttsReady = Boolean(tts?.enabled && tts.engines.some((engine) => engine.available));
-  const sttReady = Boolean(stt?.enabled && stt.engines.some((engine) => engine.available));
-  return (
-    <Panel title="Voice" actions={<span className="tag">Preview</span>}>
-      <div className="settings-block">
-        <h3 className="settings-block__title">Server voice</h3>
-        {!offered ? (
-          <p className="settings-block__hint">
-            This server has no speech engine set up, so voice is off.
-          </p>
-        ) : (
-          <ul className="voice-engines">
-            <li>
-              <Icon name={ttsReady ? "success" : "info"} size={15} />
-              <span>
-                Read replies aloud:{" "}
-                {ttsReady
-                  ? `ready (${tts?.engines.find((engine) => engine.available)?.label})`
-                  : "no speech engine is available"}
-              </span>
-            </li>
-            <li>
-              <Icon name={sttReady ? "success" : "info"} size={15} />
-              <span>
-                Speech to text on the server:{" "}
-                {sttReady
-                  ? `ready (${stt?.engines.find((engine) => engine.available)?.label})`
-                  : "not available"}
-              </span>
-            </li>
-          </ul>
-        )}
-        {ttsReady ? (
-          <p className="settings-block__hint">
-            Use the speaker button under a reply in the chat to hear it.
-          </p>
-        ) : null}
-      </div>
-      <div className="settings-block">
-        <h3 className="settings-block__title">Where to process your voice</h3>
-        <div
-          className="segmented segmented--disabled"
-          role="radiogroup"
-          aria-label="Voice processing location"
-        >
-          <button
-            type="button"
-            role="radio"
-            aria-checked="true"
-            disabled
-            className="segmented__item"
-          >
-            This computer
-          </button>
-          <button
-            type="button"
-            role="radio"
-            aria-checked="false"
-            disabled
-            className="segmented__item"
-          >
-            Server
-          </button>
-        </div>
-        <p className="settings-block__hint">
-          Coming soon. Talking to Jarvis from this app, with the wake word, push to talk and the
-          choice of processing on this computer or offloading to the server, is not built yet.
-        </p>
-      </div>
     </Panel>
   );
 }

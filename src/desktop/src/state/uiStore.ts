@@ -28,6 +28,7 @@ export interface ToastInput {
 
 export interface CoreInput {
   listening: boolean;
+  speaking: boolean;
   level: number;
 }
 
@@ -82,7 +83,7 @@ export function createUiStore(storage: PrefsStorage = createPrefsStorage()): UiS
       ...DEFAULT_PREFS,
       view: "chat",
       returnView: "chat",
-      coreInput: { listening: false, level: 0 },
+      coreInput: { listening: false, speaking: false, level: 0 },
       searchFocus: 0,
       composerFocus: 0,
       pendingDelete: null,
@@ -118,6 +119,7 @@ export function createUiStore(storage: PrefsStorage = createPrefsStorage()): UiS
         set((state) => ({
           coreInput: {
             listening: input.listening ?? state.coreInput.listening,
+            speaking: input.speaking ?? state.coreInput.speaking,
             level: Math.min(1, Math.max(0, input.level ?? state.coreInput.level)),
           },
         }));

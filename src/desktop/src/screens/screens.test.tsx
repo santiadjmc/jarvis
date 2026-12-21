@@ -216,16 +216,6 @@ describe("settings", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps voice processing location disabled as coming soon", async () => {
-    await mount({}, ["history", "voice"]);
-    go("Settings");
-    const local = await screen.findByRole("radio", { name: "This computer" });
-    expect(local).toBeDisabled();
-    expect(screen.getByRole("radio", { name: "Server" })).toBeDisabled();
-    expect(screen.getByText(/Coming soon\./)).toBeInTheDocument();
-    expect(await screen.findByText(/Piper \(local\)/)).toBeInTheDocument();
-  });
-
   it("saves the notification and insecure LAN preferences", async () => {
     const { ui } = await mount();
     go("Settings");

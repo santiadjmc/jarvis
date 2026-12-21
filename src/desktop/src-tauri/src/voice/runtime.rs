@@ -1,0 +1,546 @@
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::connection::LinkState;
+use crate::fanout::Tap;
+use crate::hotkey::{HotkeyEvent, Phase as KeyPhase};
+use crate::overlay;
+use crate::service::HotkeyService;
+use crate::state::AppState;
+use crate::tray;
+
+use super::capture::{AudioError, Capture, ErrorSink, FrameSink};
+use super::controller::{
+    Controller, Deps, Engines, Event, Hardware, Mic, Msg, Out, Speaker, StateInfo, TransportSource,
+    WakeDetector,
+};
+use super::local::{self, SttEngine, Transcribe, TtsEngine, Wake};
+use super::models::{self, ModelStore};
+use super::pcm::wav_bytes;
+use super::playback::{DrainSink, Player};
+use super::router::{Armed, PressAction, SummonRouter, TalkRouter};
+use super::server::{self, ServerMsg, Transport};
+use super::settings::{self, VoiceSettings};
+
+pub const EVENT: &str = "jarvis://voice";
+pub const MODEL_EVENT: &str = "jarvis://voice-model";
+pub const PLACEHOLDER_TALK: &str = "Ctrl+Alt+T";
+
+pub struct TalkService(pub HotkeyService);
+
+struct CaptureMic(#[allow(dead_code)] Capture);
+
+impl Mic for CaptureMic {}
+
+struct PlayerSpeaker(Player);
+
+impl Speaker for PlayerSpeaker {
+    fn begin(&self, on_drain: DrainSink) {
+        self.0.begin(on_drain);
+    }
+    fn push(&self, samples: &[f32], rate: u32) {
+        self.0.push(samples, rate);
+    }
+    fn finish(&self) {
+        self.0.finish();
+    }
+    fn stop(&self) {
+        self.0.stop();
+    }
+    fn level(&self) -> f32 {
+        self.0.level()
+    }
+    fn drained(&self) -> bool {
+        self.0.drained()
+    }
+}
+
+struct RealHardware;
+
+impl Hardware for RealHardware {
+    fn open_mic(
+        &self,
+        device: Option<&str>,
+        frames: FrameSink,
+        errors: ErrorSink,
+    ) -> Result<Box<dyn Mic>, AudioError> {
+        Capture::start(device, frames, errors).map(|capture| Box::new(CaptureMic(capture)) as _)
+    }
+
+    fn open_speaker(
+        &self,
+        device: Option<&str>,
+        errors: ErrorSink,
+    ) -> Result<Arc<dyn Speaker>, AudioError> {
+        Player::start(device, errors).map(|player| Arc::new(PlayerSpeaker(player)) as _)
+    }
+}
+
+struct RealWake {
+    wake: Arc<Wake>,
+    session: local::WakeSession,
+}
+
+impl WakeDetector for RealWake {
+    fn feed(&mut self, frame: &[i16]) -> bool {
+        self.wake.feed(&mut self.session, frame)
+    }
+}
+
+type Slot<T> = Mutex<Option<(String, T)>>;
+
+struct Caches {
+    store: Arc<ModelStore>,
+    stt: Slot<SttEngine>,
+    tts: Slot<Arc<TtsEngine>>,
+    wake: Mutex<Option<Arc<Wake>>>,
+    warming: AtomicBool,
+}
+
+pub struct RealEngines(Arc<Caches>);
+
+impl Caches {
+    fn stt_engine(&self, id: &str, language: Option<&str>) -> Result<SttEngine, String> {
+        let mut slot = self.stt.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((loaded, engine)) = slot.as_ref() {
+            if loaded == id {
+                return Ok(engine.clone());
+            }
+        }
+        let spec = models::spec(id).ok_or("unknown speech model")?;
+        let engine = local::load_stt(spec, &self.store.dir(id), language)?;
+        *slot = Some((id.to_string(), engine.clone()));
+        Ok(engine)
+    }
+
+    fn tts_engine(&self, id: &str) -> Result<Arc<TtsEngine>, String> {
+        let mut slot = self.tts.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((loaded, engine)) = slot.as_ref() {
+            if loaded == id {
+                return Ok(engine.clone());
+            }
+        }
+        let spec = models::spec(id).ok_or("unknown voice")?;
+        let engine = Arc::new(local::load_tts(spec, &self.store.dir(id))?);
+        *slot = Some((id.to_string(), engine.clone()));
+        Ok(engine)
+    }
+
+    fn wake_engine(&self) -> Result<Arc<Wake>, String> {
+        let mut slot = self.wake.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(wake) = slot.as_ref() {
+            return Ok(wake.clone());
+        }
+        let wake = Arc::new(local::load_wake(&self.store.dir("kws-zipformer"))?);
+        *slot = Some(wake.clone());
+        Ok(wake)
+    }
+}
+
+impl RealEngines {
+    pub fn new(store: Arc<ModelStore>) -> Self {
+        Self(Arc::new(Caches {
+            store,
+            stt: Mutex::new(None),
+            tts: Mutex::new(None),
+            wake: Mutex::new(None),
+            warming: AtomicBool::new(false),
+        }))
+    }
+
+    pub fn wake_supports(&self, phrase: &str) -> Option<bool> {
+        if !self.0.store.is_installed("kws-zipformer") {
+            return None;
+        }
+        self.0.wake_engine().ok().map(|wake| wake.supports(phrase))
+    }
+
+    pub fn forget(&self, id: &str) {
+        let mut stt = self.0.stt.lock().unwrap_or_else(|e| e.into_inner());
+        if stt.as_ref().is_some_and(|(loaded, _)| loaded == id) {
+            *stt = None;
+        }
+        drop(stt);
+        let mut tts = self.0.tts.lock().unwrap_or_else(|e| e.into_inner());
+        if tts.as_ref().is_some_and(|(loaded, _)| loaded == id) {
+            *tts = None;
+        }
+        drop(tts);
+        if id == "kws-zipformer" {
+            *self.0.wake.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+    }
+}
+
+impl Engines for RealEngines {
+    fn stt_installed(&self, id: &str) -> bool {
+        self.0.store.is_installed(id)
+    }
+
+    fn stt_session(&self, id: &str, language: Option<&str>) -> Result<Box<dyn Transcribe>, String> {
+        Ok(self.0.stt_engine(id, language)?.session())
+    }
+
+    fn tts_installed(&self, id: &str) -> bool {
+        self.0.store.is_installed(id)
+    }
+
+    fn synth(&self, id: &str, text: &str, voice: i32) -> Result<(Vec<f32>, u32), String> {
+        let engine = self.0.tts_engine(id)?;
+        engine
+            .synth(text, voice, 1.0)
+            .map(|samples| (samples, engine.sample_rate))
+            .ok_or_else(|| "the voice could not speak that".to_string())
+    }
+
+    fn wake_installed(&self) -> bool {
+        self.0.store.is_installed("kws-zipformer")
+    }
+
+    fn wake_session(
+        &self,
+        phrase: &str,
+        sensitivity: f32,
+    ) -> Result<Box<dyn WakeDetector>, String> {
+        let wake = self.0.wake_engine()?;
+        let session = wake.session(phrase, sensitivity)?;
+        Ok(Box::new(RealWake { wake, session }))
+    }
+
+    fn prewarm(&self, settings: &VoiceSettings) {
+        if settings.location != settings::Location::Local {
+            return;
+        }
+        if self.0.warming.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let caches = self.0.clone();
+        let stt = settings.local_stt.clone();
+        let tts = settings.local_tts.clone();
+        let language = settings.language.clone();
+        std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            if caches.store.is_installed(&stt) {
+                if let Err(error) = caches.stt_engine(&stt, language.as_deref()) {
+                    log::warn!("voice: could not load {stt}: {error}");
+                }
+            }
+            if caches.store.is_installed(&tts) {
+                if let Err(error) = caches.tts_engine(&tts) {
+                    log::warn!("voice: could not load {tts}: {error}");
+                }
+            }
+            log::info!(
+                "voice: local models ready in {} ms",
+                started.elapsed().as_millis()
+            );
+            caches.warming.store(false, Ordering::SeqCst);
+        });
+    }
+}
+
+pub struct ConnTransport {
+    app: AppHandle,
+}
+
+impl Transport for ConnTransport {
+    fn send_text(&self, text: String) -> Result<(), String> {
+        let state = self.app.state::<AppState>();
+        let guard = state.connection.lock().unwrap_or_else(|e| e.into_inner());
+        let handle = guard.as_ref().ok_or("not connected")?;
+        handle.send_text(text).map_err(|e| e.to_string())
+    }
+
+    fn send_audio(&self, request_id: &str, seq: u32, payload: &[u8]) -> Result<(), String> {
+        let state = self.app.state::<AppState>();
+        let guard = state.connection.lock().unwrap_or_else(|e| e.into_inner());
+        let handle = guard.as_ref().ok_or("not connected")?;
+        handle
+            .send_audio(request_id, seq, payload)
+            .map_err(|e| e.to_string())
+    }
+}
+
+fn transport_source(app: &AppHandle) -> TransportSource {
+    let app = app.clone();
+    Arc::new(move || {
+        let state = app.state::<AppState>();
+        let open = {
+            let guard = state.connection.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .as_ref()
+                .is_some_and(|handle| handle.status().state == LinkState::Open)
+        };
+        open.then(|| Arc::new(ConnTransport { app: app.clone() }) as Arc<dyn Transport>)
+    })
+}
+
+struct TauriOut {
+    app: AppHandle,
+    last: Arc<Mutex<Option<StateInfo>>>,
+}
+
+impl Out for TauriOut {
+    fn event(&self, event: Event) {
+        if let Event::State(info) = &event {
+            *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(info.clone());
+            tray::sync_listen_pause(&self.app, info.paused);
+        }
+        let _ = self.app.emit(EVENT, &event);
+    }
+
+    fn show_overlay(&self) {
+        overlay::show(&self.app);
+    }
+
+    fn mic_live(&self, live: bool) {
+        tray::set_mic_live(&self.app, live);
+    }
+
+    fn recording(&self, samples: Vec<i16>) {
+        let Ok(dir) = self.app.path().app_data_dir() else {
+            return;
+        };
+        let dir = dir.join("recordings");
+        if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = std::fs::write(
+            dir.join(format!("turn-{stamp}.wav")),
+            wav_bytes(&samples, super::pcm::TARGET_RATE),
+        );
+    }
+}
+
+struct VoiceTap {
+    tx: Sender<Msg>,
+    speaking: Mutex<HashSet<String>>,
+}
+
+impl Tap for VoiceTap {
+    fn text(&self, data: &str) {
+        if !server::wants(data) {
+            return;
+        }
+        let Some(message) = server::parse(data) else {
+            return;
+        };
+        {
+            let mut speaking = self.speaking.lock().unwrap_or_else(|e| e.into_inner());
+            match &message {
+                ServerMsg::TtsStart { request_id, .. } => {
+                    speaking.insert(request_id.clone());
+                }
+                ServerMsg::TtsEnd { request_id, .. } => {
+                    speaking.remove(request_id);
+                }
+                _ => {}
+            }
+        }
+        let _ = self.tx.send(Msg::Server(message));
+    }
+
+    fn binary(&self, data: &[u8]) -> bool {
+        let Ok(frame) = crate::framing::decode(data) else {
+            return false;
+        };
+        let owned = self
+            .speaking
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&frame.request_id);
+        if owned {
+            let _ = self.tx.send(Msg::ServerAudio {
+                request_id: frame.request_id,
+                pcm: frame.payload,
+            });
+        }
+        owned
+    }
+}
+
+pub struct VoiceService {
+    app: AppHandle,
+    tx: Sender<Msg>,
+    settings: Mutex<VoiceSettings>,
+    pub store: Arc<ModelStore>,
+    pub engines: Arc<RealEngines>,
+    last: Arc<Mutex<Option<StateInfo>>>,
+    summon: Mutex<SummonRouter>,
+    talk: Mutex<TalkRouter>,
+    talk_started: AtomicBool,
+}
+
+pub fn models_dir(app: &AppHandle) -> PathBuf {
+    app.path()
+        .app_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("jarvis"))
+        .join("voice-models")
+}
+
+impl VoiceService {
+    pub fn start(app: &AppHandle) -> Arc<Self> {
+        let initial = settings::load(app);
+        let store = Arc::new(ModelStore::new(
+            models_dir(app),
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::limited(5))
+                .connect_timeout(Duration::from_secs(20))
+                .build()
+                .unwrap_or_default(),
+        ));
+        let engines = Arc::new(RealEngines::new(store.clone()));
+        let (tx, rx) = channel::<Msg>();
+        let last = Arc::new(Mutex::new(None));
+        let deps = Deps {
+            out: Arc::new(TauriOut {
+                app: app.clone(),
+                last: last.clone(),
+            }),
+            hw: Arc::new(RealHardware),
+            engines: engines.clone(),
+            transport: transport_source(app),
+        };
+        let mut controller = Controller::new(deps, tx.clone());
+        let _ = tx.send(Msg::Settings(Box::new(initial.clone())));
+        std::thread::Builder::new()
+            .name("jarvis-voice".into())
+            .spawn(move || loop {
+                let wait = if controller.busy() {
+                    Duration::from_millis(50)
+                } else {
+                    Duration::from_secs(1)
+                };
+                match rx.recv_timeout(wait) {
+                    Ok(message) => controller.handle(message),
+                    Err(RecvTimeoutError::Timeout) => controller.handle(Msg::Tick),
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            })
+            .ok();
+        let service = Arc::new(Self {
+            app: app.clone(),
+            tx: tx.clone(),
+            summon: Mutex::new(SummonRouter::new(initial.ptt_enabled)),
+            settings: Mutex::new(initial),
+            store,
+            engines,
+            last,
+            talk: Mutex::new(TalkRouter::default()),
+            talk_started: AtomicBool::new(false),
+        });
+        app.state::<AppState>().fanout.set_tap(Arc::new(VoiceTap {
+            tx,
+            speaking: Mutex::new(HashSet::new()),
+        }));
+        service
+    }
+
+    pub fn send(&self, message: Msg) {
+        let _ = self.tx.send(message);
+    }
+
+    pub fn settings(&self) -> VoiceSettings {
+        self.settings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn state(&self) -> Option<StateInfo> {
+        self.last.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn talk_started(&self) -> bool {
+        self.talk_started.load(Ordering::SeqCst)
+    }
+
+    pub fn mark_talk_started(&self) {
+        self.talk_started.store(true, Ordering::SeqCst);
+    }
+
+    pub fn apply(&self, next: VoiceSettings) -> Result<(), tauri_plugin_store::Error> {
+        settings::save(&self.app, &next)?;
+        self.summon
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_ptt(next.ptt_enabled);
+        *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = next.clone();
+        self.send(Msg::Settings(Box::new(next)));
+        Ok(())
+    }
+
+    pub fn on_summon(self: &Arc<Self>, event: HotkeyEvent) {
+        let (action, armed) = {
+            let mut router = self.summon.lock().unwrap_or_else(|e| e.into_inner());
+            let ptt = self.settings().ptt_enabled;
+            router.set_ptt(ptt);
+            router.on_event(&event)
+        };
+        if event.phase == KeyPhase::Down && self.settings().ptt_enabled {
+            self.send(Msg::Arm);
+        }
+        if let Armed::After(delay) = armed {
+            let generation = self
+                .summon
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .generation();
+            let this = self.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(delay);
+                let action = this
+                    .summon
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .on_timer(generation);
+                if let Some(action) = action {
+                    this.perform(action);
+                }
+            });
+        }
+        if let Some(action) = action {
+            self.perform(action);
+        }
+    }
+
+    pub fn on_talk(&self, event: HotkeyEvent) {
+        if self.settings().talk_shortcut.is_none() {
+            return;
+        }
+        let action = self
+            .talk
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .on_event(&event);
+        match action {
+            Some(PressAction::BeginTalk) => {
+                self.send(Msg::Arm);
+                self.send(Msg::Press(PressAction::BeginTalk));
+            }
+            Some(action) => self.send(Msg::Press(action)),
+            None => {}
+        }
+    }
+
+    fn perform(&self, action: PressAction) {
+        match action {
+            PressAction::Toggle => {
+                self.send(Msg::Disarm);
+                overlay::toggle(&self.app);
+            }
+            PressAction::BeginTalk => self.send(Msg::Press(PressAction::BeginTalk)),
+            PressAction::EndTalk => self.send(Msg::Press(PressAction::EndTalk)),
+        }
+    }
+}

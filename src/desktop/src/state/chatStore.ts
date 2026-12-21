@@ -31,6 +31,7 @@ import {
   mergeTail,
   newAssistant,
   type AssistantItem,
+  assistantText,
   type AttachmentView,
   type ChatItem,
   type RequestSnapshot,
@@ -105,6 +106,7 @@ export interface ChatState {
   selectModel(ref: string | null): Promise<boolean>;
   sendBlock(): AttachmentIssue | null;
   send(): boolean;
+  sendSpoken(text: string): boolean;
   cancel(requestId: string): void;
   stopActive(): boolean;
   retry(key: string): boolean;
@@ -115,7 +117,16 @@ export interface ChatState {
 
 export type ChatStore = StoreApi<ChatState>;
 
+import type { ServerSpeech } from "./voiceStore";
+
+export interface VoiceHooks {
+  plan(spoken: boolean): { serverSpeech: ServerSpeech | null; local: boolean };
+  speak(text: string): void;
+  interrupt(): void;
+}
+
 export interface ChatDeps {
+  voice?: VoiceHooks;
   connection: ConnectionStore;
   catalog: CatalogStore;
   ui: UiStore;
@@ -181,6 +192,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
   const now = deps.now ?? Date.now;
   const uuid = deps.uuid ?? (() => crypto.randomUUID());
   const requestSession = new Map<string, string>();
+  const speakOnEnd = new Set<string>();
   const tokenBuffer = new Map<string, Array<{ kind: "assistant" | "thinking"; text: string }>>();
   let cancelFlush: (() => void) | null = null;
   let restored = false;
@@ -322,6 +334,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           if (!adoptProactive(frame)) return;
           updateTurn(frame.requestId, (item) => applyStreamEnd(item, frame));
           dropApprovals(frame.requestId);
+          speakReply(frame.requestId);
         }),
         client.on("tool_call", (frame) => {
           flushTokens();
@@ -359,6 +372,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           flushTokens();
           if (!frame.requestId || !requestSession.has(frame.requestId)) return;
           const requestId = frame.requestId;
+          speakOnEnd.delete(requestId);
           updateTurn(requestId, (item) => applyError(item, frame));
           dropApprovals(requestId);
           const sessionId = requestSession.get(requestId);
@@ -492,8 +506,14 @@ export function createChatStore(deps: ChatDeps): ChatStore {
       });
     };
 
-    const dispatch = (sessionId: string, snapshot: RequestSnapshot): boolean => {
+    const dispatch = (
+      sessionId: string,
+      snapshot: RequestSnapshot,
+      spoken: boolean = false,
+    ): boolean => {
       const client = liveClient(connection);
+      const plan = deps.voice?.plan(spoken) ?? null;
+      deps.voice?.interrupt();
       const requestId = uuid();
       const created = now();
       const user: UserItem = {
@@ -524,6 +544,8 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           content: snapshot.content,
           sessionId,
           stream: true,
+          ...(spoken ? { voice: true } : {}),
+          ...(plan?.serverSpeech ? { speak: true, speech: plan.serverSpeech } : {}),
           ...(snapshot.tier === "auto" ? {} : { tier: snapshot.tier }),
           ...(snapshot.thinking ? { thinking: true } : {}),
           ...(snapshot.attachments.length > 0
@@ -550,7 +572,20 @@ export function createChatStore(deps: ChatDeps): ChatStore {
         );
         return false;
       }
+      if (plan?.local) speakOnEnd.add(requestId);
       return true;
+    };
+
+    const speakReply = (requestId: string) => {
+      if (!speakOnEnd.delete(requestId)) return;
+      const sessionId = requestSession.get(requestId);
+      const chat = sessionId ? get().chats[sessionId] : undefined;
+      const reply = chat?.items.find(
+        (item): item is AssistantItem => item.kind === "assistant" && item.requestId === requestId,
+      );
+      if (!reply || reply.status !== "done") return;
+      const text = assistantText(reply).trim();
+      if (text !== "") deps.voice?.speak(text);
     };
 
     const thinkingSupported = () => {
@@ -777,7 +812,19 @@ export function createChatStore(deps: ChatDeps): ChatStore {
         return ok;
       },
 
+      sendSpoken(text) {
+        const state = get();
+        const content = text.trim();
+        if (!state.online || content === "") return false;
+        return dispatch(
+          state.activeId,
+          { content, attachments: [], tier: state.tier, thinking: false },
+          true,
+        );
+      },
+
       cancel(requestId) {
+        speakOnEnd.delete(requestId);
         flushTokens();
         const client = liveClient(connection);
         try {

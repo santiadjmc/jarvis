@@ -89,6 +89,32 @@ impl HotkeyService {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    pub fn owns(&self, shortcut: &tauri_plugin_global_shortcut::Shortcut) -> bool {
+        let accelerator = self.lock().accelerator.clone();
+        Chord::parse(&accelerator)
+            .ok()
+            .and_then(|chord| {
+                chord
+                    .accelerator()
+                    .parse::<tauri_plugin_global_shortcut::Shortcut>()
+                    .ok()
+            })
+            .is_some_and(|own| &own == shortcut)
+    }
+
+    pub fn release(&self, app: &AppHandle) {
+        let (backend, accelerator) = {
+            let inner = self.lock();
+            (inner.backend, inner.accelerator.clone())
+        };
+        if backend == Backend::Plugin {
+            if let Ok(chord) = Chord::parse(&accelerator) {
+                unregister(app, &chord);
+            }
+        }
+        self.lock().registered = false;
+    }
+
     pub fn plugin_event(&self, pressed: bool) {
         let edge = if pressed {
             Edge::Pressed
@@ -96,6 +122,11 @@ impl HotkeyService {
             Edge::Released
         };
         self.shared.edge(edge, Instant::now());
+    }
+
+    pub fn start_with(&self, app: &AppHandle, chord: Chord) -> HotkeyStatus {
+        self.shared.rebind(chord, Instant::now());
+        self.start(app)
     }
 
     pub fn start(&self, app: &AppHandle) -> HotkeyStatus {

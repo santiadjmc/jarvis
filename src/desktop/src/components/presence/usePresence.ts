@@ -76,6 +76,7 @@ export function usePresence(): Presence {
       replying: turn.replying,
       subagentsRunning: running.length,
       listening: input.listening,
+      speaking: input.speaking,
     });
     const tools = live
       ? Object.values(live.tools)

@@ -3,8 +3,14 @@ use std::sync::{Arc, Mutex};
 
 use crate::connection::{EventSink, LinkState, StatusEvent};
 
+pub trait Tap: Send + Sync + 'static {
+    fn text(&self, data: &str);
+    fn binary(&self, data: &[u8]) -> bool;
+}
+
 #[derive(Default)]
 struct Inner {
+    tap: Option<Arc<dyn Tap>>,
     primary: Option<Arc<dyn EventSink>>,
     attached: HashMap<String, Arc<dyn EventSink>>,
     status: Option<StatusEvent>,
@@ -83,6 +89,14 @@ impl Fanout {
         }
     }
 
+    pub fn set_tap(&self, tap: Arc<dyn Tap>) {
+        self.lock().tap = Some(tap);
+    }
+
+    fn tap(&self) -> Option<Arc<dyn Tap>> {
+        self.lock().tap.clone()
+    }
+
     pub fn attached(&self) -> usize {
         self.lock().attached.len()
     }
@@ -114,6 +128,9 @@ impl Fanout {
     }
 
     fn emit_text(&self, data: String) {
+        if let Some(tap) = self.tap() {
+            tap.text(&data);
+        }
         {
             let mut inner = self.lock();
             if inner.awaiting_hello {
@@ -127,6 +144,11 @@ impl Fanout {
     }
 
     fn emit_binary(&self, data: Vec<u8>) {
+        if let Some(tap) = self.tap() {
+            if tap.binary(&data) {
+                return;
+            }
+        }
         for sink in self.sinks() {
             sink.binary(data.clone());
         }
@@ -241,6 +263,37 @@ mod tests {
         assert_eq!(fanout.attached(), 1);
         assert!(lines(&first).is_empty());
         assert_eq!(lines(&second), ["text:hi"]);
+    }
+
+    #[derive(Default)]
+    struct Spy {
+        texts: Mutex<Vec<String>>,
+        claim: Mutex<bool>,
+    }
+
+    impl Tap for Spy {
+        fn text(&self, data: &str) {
+            self.texts.lock().unwrap().push(data.to_string());
+        }
+        fn binary(&self, _data: &[u8]) -> bool {
+            *self.claim.lock().unwrap()
+        }
+    }
+
+    #[test]
+    fn a_tap_sees_every_message_and_can_claim_binary_frames() {
+        let fanout = Arc::new(Fanout::new());
+        let primary = Arc::new(Log::default());
+        let sink = fanout.begin(primary.clone());
+        let spy = Arc::new(Spy::default());
+        fanout.set_tap(spy.clone());
+        sink.text("one".into());
+        sink.binary(vec![1, 2, 3]);
+        *spy.claim.lock().unwrap() = true;
+        sink.binary(vec![9]);
+        sink.text("two".into());
+        assert_eq!(*spy.texts.lock().unwrap(), ["one", "two"]);
+        assert_eq!(lines(&primary), ["text:one", "binary:3", "text:two"]);
     }
 
     #[test]
