@@ -3,6 +3,7 @@ use tauri_plugin_log::{Target, TargetKind};
 
 pub fn register(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
     let builder = single_instance(builder);
+    let builder = updater(builder);
     builder
         .plugin(logging())
         .plugin(tauri_plugin_store::Builder::new().build())
@@ -77,4 +78,12 @@ fn logging() -> tauri::plugin::TauriPlugin<Wry> {
         builder = builder.target(Target::new(TargetKind::Stdout));
     }
     builder.build()
+}
+
+fn updater(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
+    if crate::updater::ENABLED {
+        builder.plugin(tauri_plugin_updater::Builder::new().build())
+    } else {
+        builder
+    }
 }

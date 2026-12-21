@@ -10,6 +10,7 @@ import {
   Switch,
 } from "@/components/ui";
 import { AutonomyControl } from "@/components/shell/AutonomyControl";
+import { AboutSection } from "@/screens/AboutSection";
 import { BriefingsSection } from "@/screens/BriefingsSection";
 import { DesktopSection } from "@/screens/DesktopSection";
 import { VoiceSection } from "@/screens/VoiceSection";
@@ -302,7 +303,6 @@ function IntegrationsSection() {
 }
 
 export function SettingsScreen() {
-  const appVersion = useConnection((state) => state.appVersion);
   const url = useConnection((state) => state.url);
   return (
     <div className="screen">
@@ -320,7 +320,7 @@ export function SettingsScreen() {
         <SafetySection />
         <IntegrationsSection />
         <VoiceSection />
-        {appVersion ? <p className="screen__footnote">Jarvis desktop {appVersion}</p> : null}
+        <AboutSection />
       </div>
     </div>
   );

@@ -8,6 +8,7 @@ import type {
   StoredConnection,
   UploadedAttachment,
 } from "@/lib/bridge";
+import { createBrowserUpdater, type UpdaterApi } from "@/lib/updater";
 import { createBrowserDesktop, type DesktopApi } from "@/lib/desktop";
 import { createBrowserBriefing, type BriefingApi } from "@/lib/briefing";
 import { createBrowserVoice, type VoiceApi } from "@/lib/voice";
@@ -65,6 +66,7 @@ export interface FakeOptions {
   autoReply?: (frame: Record<string, unknown>) => Array<Record<string, unknown>> | undefined;
   attachmentBytes?: Uint8Array;
   desktop?: Partial<DesktopApi>;
+  updater?: Partial<UpdaterApi>;
   voice?: Partial<VoiceApi>;
   widgets?: Partial<WidgetsApi>;
   briefing?: Partial<BriefingApi>;
@@ -119,6 +121,7 @@ export function createFakeBridge(options: FakeOptions = {}): FakeBridge {
     voice: { ...createBrowserVoice(), ...options.voice },
     widgets: { ...createBrowserWidgets(), ...options.widgets },
     briefing: { ...createBrowserBriefing(), ...options.briefing },
+    updater: { ...createBrowserUpdater(), ...options.updater },
     openExternal: async (url) => {
       opened.push(url);
     },
