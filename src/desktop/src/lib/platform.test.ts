@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { normalisePlatform, resolvePerformance, resolveReducedMotion } from "./platform";
+import {
+  normalisePlatform,
+  resolveCoreIntensity,
+  resolvePerformance,
+  resolveReducedMotion,
+} from "./platform";
 import { DEFAULT_PREFS, sanitisePrefs } from "./prefs";
 
 describe("performance mode", () => {
@@ -48,5 +53,27 @@ describe("platform and prefs", () => {
     });
     expect(sanitisePrefs({ insecureLan: "yes", notifications: 0 })).toEqual(DEFAULT_PREFS);
     expect(sanitisePrefs(null)).toEqual(DEFAULT_PREFS);
+  });
+});
+
+describe("core intensity", () => {
+  it("follows the preference when nothing restricts it", () => {
+    expect(resolveCoreIntensity("full", "full", false)).toBe("full");
+    expect(resolveCoreIntensity("reduced", "lite", false)).toBe("reduced");
+    expect(resolveCoreIntensity("full", "lite", false)).toBe("reduced");
+    expect(resolveCoreIntensity("off", "full", false)).toBe("off");
+  });
+
+  it("shows a still core for reduced motion or visual effects set to off", () => {
+    expect(resolveCoreIntensity("full", "full", true)).toBe("off");
+    expect(resolveCoreIntensity("reduced", "full", true)).toBe("off");
+    expect(resolveCoreIntensity("full", "off", false)).toBe("off");
+  });
+
+  it("persists the setting and falls back to full", () => {
+    expect(sanitisePrefs({ coreIntensity: "reduced" }).coreIntensity).toBe("reduced");
+    expect(sanitisePrefs({ coreIntensity: "wild" }).coreIntensity).toBe("full");
+    expect(sanitisePrefs({ showFrameRate: true }).showFrameRate).toBe(true);
+    expect(sanitisePrefs({ showFrameRate: 1 }).showFrameRate).toBe(false);
   });
 });

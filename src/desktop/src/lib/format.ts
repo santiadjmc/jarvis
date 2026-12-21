@@ -93,3 +93,11 @@ export function repeatLabel(everyMs: number | null): string | null {
   if (hours >= 1 && Number.isInteger(hours)) return hours === 1 ? "hourly" : `every ${hours} hours`;
   return `every ${Math.max(1, Math.round(everyMs / 60_000))} min`;
 }
+
+export function formatClock(at: number): { time: string; date: string } {
+  const when = new Date(at);
+  return {
+    time: when.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }),
+    date: when.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }),
+  };
+}

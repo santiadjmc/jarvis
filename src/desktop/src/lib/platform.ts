@@ -32,3 +32,16 @@ export function resolveReducedMotion(
   if (preference === "system") return systemReduced;
   return preference === "reduced";
 }
+
+export type CoreIntensity = "full" | "reduced" | "off";
+export const CORE_INTENSITIES: readonly CoreIntensity[] = ["full", "reduced", "off"];
+
+export function resolveCoreIntensity(
+  preference: CoreIntensity,
+  performance: ResolvedPerformance,
+  reducedMotion: boolean,
+): CoreIntensity {
+  if (reducedMotion || performance === "off") return "off";
+  if (performance === "lite" && preference === "full") return "reduced";
+  return preference;
+}
