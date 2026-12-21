@@ -5,13 +5,14 @@ The desktop app lives in `src/desktop`. It is built with Tauri 2, React and Type
 ## What works today
 
 - **Home**: a daily overview with what is coming up (calendar events and scheduled tasks for the next two days), proactive messages from Jarvis, recent chats and server status.
+- **Presence**: a full-window view built around an animated core that reflects what Jarvis is doing: idle, thinking, replying, using a tool, waiting for your approval, an error, or offline. Next to it you see the connection, the reply as it streams, running tools and subagents, a pending approval you can approve or deny (also with A and D), the latest proactive message, a quick input that sends to the current chat, and the clock. Open it from the sidebar or with Ctrl/Cmd+Shift+P.
 - **Chat** with streaming markdown and code highlighting, tool approvals, file and image attachments, saved chats with a history sidebar and search, and a speaker button to hear a reply when the server has a speech engine.
 - **Subagents**: active runs with live progress and a cancel button, plus run history.
 - **Models**: providers with health and a connection test, the models behind them, and the fast, deep, subagent and embedding roles (editable with the admin key).
 - **Memory**: stats, search, browse and delete what Jarvis remembers; export all chats to a file or delete them all. Both ask for confirmation first.
 - **Settings**: server address, the "Allow insecure LAN" switch and key re-entry; appearance; system notifications for proactive messages; full autonomous mode (admin key); the Google account connect flow.
 
-The sidebar still has a Voice entry that is not ready. In Settings, the choice between processing your voice on this computer or on the server is shown but disabled until talking to Jarvis from the app is built.
+The core also has a listening look and takes an audio level, ready for when talking to Jarvis from the app is built. The sidebar still has a Voice entry that is not ready. In Settings, the choice between processing your voice on this computer or on the server is shown but disabled until talking to Jarvis from the app is built.
 
 Adding or editing providers and API keys is done with the [CLI](cli.md), not in the app, so keys never pass through it. The Models screen shows the command to use.
 
@@ -50,12 +51,18 @@ Plain `http://` and `ws://` addresses are blocked unless you turn on "Allow inse
 
 Exports are saved to your Downloads folder and never overwrite an existing file.
 
+## Presence and animation
+
+The core is drawn on a canvas with a single animation loop. It slows down when nothing is happening, stops when the window is hidden or has been out of focus for 30 seconds, and lowers its frame rate by itself if frames start arriving late. In Settings, under Appearance, "Core animation" can be Full, Reduced (slower, fewer particles, lower frame rate) or Off (a still core). Your system's reduced-motion setting, or visual effects set to Off, always show a still core, and Lite visual effects (the default on Linux) cap it at Reduced. "Show frame rate on Presence" adds a small readout under the core.
+
 ## Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
 | Ctrl/Cmd+N | New chat |
 | Ctrl/Cmd+K | Search chats |
+| Ctrl/Cmd+Shift+P | Open or leave Presence |
+| A / D | Approve or deny a pending action (Presence) |
 | Esc | Stop a running reply |
 | Ctrl/Cmd+Shift+Backspace | Delete the current chat |
 

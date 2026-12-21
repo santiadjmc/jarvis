@@ -7,6 +7,8 @@ vi.stubGlobal(
   Object.assign(URL, { createObjectURL: () => "blob:preview", revokeObjectURL: () => undefined }),
 );
 
+HTMLCanvasElement.prototype.getContext = () => null;
+
 afterEach(() => {
   cleanup();
 });

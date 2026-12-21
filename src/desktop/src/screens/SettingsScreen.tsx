@@ -16,7 +16,9 @@ import { createNotifier } from "@/lib/notify";
 import {
   MOTION_PREFERENCES,
   PERFORMANCE_MODES,
+  CORE_INTENSITIES,
   resolvePerformance,
+  type CoreIntensity,
   type MotionPreference,
   type PerformanceMode,
 } from "@/lib/platform";
@@ -33,6 +35,12 @@ const PERFORMANCE_LABELS: Record<PerformanceMode, string> = {
   auto: "Auto",
   full: "Full",
   lite: "Lite",
+  off: "Off",
+};
+
+const INTENSITY_LABELS: Record<CoreIntensity, string> = {
+  full: "Full",
+  reduced: "Reduced",
   off: "Off",
 };
 
@@ -139,6 +147,8 @@ function AppearanceSection() {
   const ui = useUiStore();
   const performance = useUi((state) => state.performance);
   const motion = useUi((state) => state.motion);
+  const intensity = useUi((state) => state.coreIntensity);
+  const showFrameRate = useUi((state) => state.showFrameRate);
   const platform = useConnection((state) => state.platform);
   const resolved = resolvePerformance(performance, platform);
   return (
@@ -179,6 +189,33 @@ function AppearanceSection() {
             </button>
           ))}
         </div>
+      </div>
+      <div className="settings-block">
+        <h3 className="settings-block__title">Core animation</h3>
+        <div className="segmented" role="radiogroup" aria-label="Core animation">
+          {CORE_INTENSITIES.map((value) => (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={intensity === value}
+              className="segmented__item"
+              onClick={() => ui.getState().setCoreIntensity(value)}
+            >
+              {INTENSITY_LABELS[value]}
+            </button>
+          ))}
+        </div>
+        <p className="settings-block__hint">
+          How much the Presence core moves. Reduced slows it down and drops the particles, Off shows
+          a still core. Reduced motion in your system or above, or visual effects set to Off, always
+          show a still core.
+        </p>
+        <Switch
+          label="Show frame rate on Presence"
+          checked={showFrameRate}
+          onChange={(value) => ui.getState().setShowFrameRate(value)}
+        />
       </div>
     </Panel>
   );

@@ -1,6 +1,6 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { createPrefsStorage, DEFAULT_PREFS, type PrefsStorage } from "@/lib/prefs";
-import type { MotionPreference, PerformanceMode } from "@/lib/platform";
+import type { CoreIntensity, MotionPreference, PerformanceMode } from "@/lib/platform";
 
 export type ToastTone = "info" | "success" | "warning" | "danger";
 
@@ -26,14 +26,23 @@ export interface ToastInput {
   action?: ToastAction;
 }
 
-export type View = "home" | "chat" | "models" | "subagents" | "memory" | "settings";
+export interface CoreInput {
+  listening: boolean;
+  level: number;
+}
+
+export type View = "home" | "chat" | "models" | "subagents" | "memory" | "settings" | "presence";
 
 export interface UiState {
   performance: PerformanceMode;
   motion: MotionPreference;
+  coreIntensity: CoreIntensity;
+  showFrameRate: boolean;
   insecureLan: boolean;
   notifications: boolean;
   view: View;
+  returnView: View;
+  coreInput: CoreInput;
   searchFocus: number;
   composerFocus: number;
   pendingDelete: string | null;
@@ -41,6 +50,10 @@ export interface UiState {
   loadPrefs(): Promise<void>;
   setPerformance(mode: PerformanceMode): void;
   setMotion(preference: MotionPreference): void;
+  setCoreIntensity(intensity: CoreIntensity): void;
+  setShowFrameRate(value: boolean): void;
+  togglePresence(): void;
+  setCoreInput(input: Partial<CoreInput>): void;
   setInsecureLan(value: boolean): void;
   setNotifications(value: boolean): void;
   openSettings(): void;
@@ -59,12 +72,17 @@ export function createUiStore(storage: PrefsStorage = createPrefsStorage()): UiS
   let nextToast = 1;
   return createStore<UiState>()((set, get) => {
     const persist = () => {
-      const { performance, motion, insecureLan, notifications } = get();
-      storage.save({ performance, motion, insecureLan, notifications }).catch(() => undefined);
+      const { performance, motion, coreIntensity, showFrameRate, insecureLan, notifications } =
+        get();
+      storage
+        .save({ performance, motion, coreIntensity, showFrameRate, insecureLan, notifications })
+        .catch(() => undefined);
     };
     return {
       ...DEFAULT_PREFS,
       view: "chat",
+      returnView: "chat",
+      coreInput: { listening: false, level: 0 },
       searchFocus: 0,
       composerFocus: 0,
       pendingDelete: null,
@@ -74,6 +92,8 @@ export function createUiStore(storage: PrefsStorage = createPrefsStorage()): UiS
         set({
           performance: prefs.performance,
           motion: prefs.motion,
+          coreIntensity: prefs.coreIntensity,
+          showFrameRate: prefs.showFrameRate,
           insecureLan: prefs.insecureLan,
           notifications: prefs.notifications,
         });
@@ -85,6 +105,29 @@ export function createUiStore(storage: PrefsStorage = createPrefsStorage()): UiS
       setMotion(preference) {
         set({ motion: preference });
         persist();
+      },
+      setCoreIntensity(intensity) {
+        set({ coreIntensity: intensity });
+        persist();
+      },
+      setShowFrameRate(value) {
+        set({ showFrameRate: value });
+        persist();
+      },
+      setCoreInput(input) {
+        set((state) => ({
+          coreInput: {
+            listening: input.listening ?? state.coreInput.listening,
+            level: Math.min(1, Math.max(0, input.level ?? state.coreInput.level)),
+          },
+        }));
+      },
+      togglePresence() {
+        set((state) =>
+          state.view === "presence"
+            ? { view: state.returnView }
+            : { view: "presence", returnView: state.view },
+        );
       },
       setInsecureLan(value) {
         set({ insecureLan: value });
@@ -98,7 +141,11 @@ export function createUiStore(storage: PrefsStorage = createPrefsStorage()): UiS
         set({ view: "settings" });
       },
       setView(view) {
-        set({ view });
+        set((state) =>
+          view === "presence" && state.view !== "presence"
+            ? { view, returnView: state.view }
+            : { view },
+        );
       },
       focusSearch() {
         set((state) => ({ view: "chat", searchFocus: state.searchFocus + 1 }));
