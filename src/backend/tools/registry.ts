@@ -32,6 +32,7 @@ const GOOGLE_TOOL_PREFIX = /^(gmail_|google_calendar_|google_drive_|youtube_)/;
 class ToolRegistry {
     private specs = new Map<string, ToolSpec>();
     private initialized = false;
+    private dynamic = new Map<string, Set<string>>();
 
     private init(): void {
         if (this.initialized) return;
@@ -40,6 +41,23 @@ class ToolRegistry {
             this.specs.set(spec.name, spec);
         }
         Log.info("Tool registry initialized", { tools: this.specs.size });
+    }
+
+    replaceDynamic(owner: string, specs: ToolSpec[]): void {
+        this.init();
+        for (const name of this.dynamic.get(owner) ?? []) this.specs.delete(name);
+        const names = new Set<string>();
+        for (const spec of specs) {
+            if (this.specs.has(spec.name)) continue;
+            this.specs.set(spec.name, spec);
+            names.add(spec.name);
+        }
+        this.dynamic.set(owner, names);
+    }
+
+    clearDynamic(owner: string): void {
+        this.replaceDynamic(owner, []);
+        this.dynamic.delete(owner);
     }
 
     enabled(name: string): boolean {

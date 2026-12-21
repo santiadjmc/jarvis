@@ -13,6 +13,7 @@
 | `status` | Is the server answering `/health`, and what does the process manager say? |
 | `voice [status\|models list\|models download <name>]` | Show which speech engines are usable and download local models. |
 | `agents [list\|show\|create\|edit\|duplicate\|delete\|validate\|runs\|settings]` | Manage subagent presets (`subagents` is an alias). |
+| `mcp [list\|add\|edit\|remove\|test]` | Register local MCP servers (a stdio command or a `127.0.0.1` URL) whose tools Jarvis re-exposes. `test` starts the server and lists its tools. |
 
 The CLI edits files on disk, so a running server picks up most changes only after a restart (changing a model role from the app reloads providers without one). The prompt library is only loaded for interactive use, so scripted calls need nothing extra.
 
@@ -25,5 +26,13 @@ npm run jarvis -- status --json
 ```
 
 `providers add|edit` with `--type claude-cli` also accepts `--binary PATH`, `--default-model M`, `--extra-args "<flags>"`, `--pass-env A,B`, `--idle-timeout MS`, `--max-concurrent N`, `--timeout MS` and `--fallback-model <provider>/<model>`. See [configuration](configuration.md#claude-subscription-claude-cli-provider).
+
+```bash
+npm run jarvis -- mcp add files --command npx --args "-y @modelcontextprotocol/server-filesystem /home/me/notes"
+npm run jarvis -- mcp add notes --url http://127.0.0.1:8123/mcp --auto-approve
+npm run jarvis -- mcp test files
+```
+
+`mcp add|edit` take `--command`, `--args "<A B>"`, `--cwd`, `--set-env K=V,K2=V2`, `--pass-env A,B`, `--url`, `--auto-approve`, `--timeout MS` and `--enabled|--disabled`. See [local MCP servers](configuration.md#local-mcp-servers).
 
 Every setting you can change with `config` is documented in [configuration](configuration.md).

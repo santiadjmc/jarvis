@@ -22,6 +22,8 @@ import { registerMessageHandlers } from "./server/ws/registerHandlers";
 import { memoryReembedder, warnIfNoEmbeddingRole } from "./agent/Memory/reembed";
 import { startAttachmentRetention } from "./attachments/retention";
 import { startHousekeeping } from "./utils/housekeeping";
+import localMcp from "./mcp/manager";
+import { loadConfig } from "./config/jarvisConfig";
 
 const PORT = parseInt(process.env.PORT || "3000", 10);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -49,6 +51,13 @@ async function boot(): Promise<void> {
     await ttsService.init();
 
     registerMessageHandlers();
+
+    try {
+        localMcp.configure(loadConfig().config.mcpServers);
+        void localMcp.start();
+    } catch (err: any) {
+        Log.warn("Local MCP servers were not started", { error: err.message });
+    }
 
     const server = new Server(PORT, HOST);
     await server.start();
@@ -107,6 +116,7 @@ async function boot(): Promise<void> {
         Log.info("Shutting down Jarvis...");
         conversationManager.stop();
         await closeBrowser();
+        await localMcp.close();
         await cacheManager.shutdown();
         await server.stop();
         process.exit(0);
@@ -116,6 +126,7 @@ async function boot(): Promise<void> {
         Log.info("Shutting down Jarvis...");
         conversationManager.stop();
         await closeBrowser();
+        await localMcp.close();
         await cacheManager.shutdown();
         await server.stop();
         process.exit(0);

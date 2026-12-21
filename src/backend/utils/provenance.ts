@@ -49,6 +49,18 @@ const TAINT_SOURCES = new Set([
     "device_read_screen", "device_get_clipboard", "device_run_command",
 ]);
 
+const DYNAMIC_TAINT_SOURCES = new Map<string, Set<string>>();
+
+export function setDynamicTaintSources(owner: string, names: string[]): void {
+    if (names.length) DYNAMIC_TAINT_SOURCES.set(owner, new Set(names));
+    else DYNAMIC_TAINT_SOURCES.delete(owner);
+}
+
+function isDynamicTaintSource(name: string): boolean {
+    for (const names of DYNAMIC_TAINT_SOURCES.values()) if (names.has(name)) return true;
+    return false;
+}
+
 /** Memory tools only taint when they return an entry stored as untrusted. */
 const MEMORY_READERS = new Set(["recall", "list_memories", "search_history"]);
 
@@ -89,7 +101,7 @@ export function originOf(provenance: Provenance | undefined): Origin {
 /** True when the given tool result puts external content into the model's context. */
 export function isTaintingResult(name: string, result: ToolResult): boolean {
     if (!result.success) return false;
-    if (TAINT_SOURCES.has(name)) return true;
+    if (TAINT_SOURCES.has(name) || isDynamicTaintSource(name)) return true;
     if (SUBAGENT_RESULT_TOOLS.has(name)) return subagentResultTainted(result.data);
     if (MEMORY_READERS.has(name)) return containsUntrusted(result.data);
     return false;

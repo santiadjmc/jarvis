@@ -1,8 +1,8 @@
 import { upsertEnvKey, removeEnvKey, defaultEnvPath } from "./envFile";
 import {
-    addProvider, configPath, loadConfig, removeProvider, saveConfig, setRole, updateProvider, upsertModel, removeModel,
+    addMcpServer, addProvider, configPath, loadConfig, removeMcpServer, removeProvider, saveConfig, setRole, updateMcpServer, updateProvider, upsertModel, removeModel,
 } from "./jarvisConfig";
-import { providerKeyEnvName, type JarvisConfig, type ModelEntry, type ProviderConfig, type Roles } from "./schema";
+import { providerKeyEnvName, type JarvisConfig, type McpServerConfig, type ModelEntry, type ProviderConfig, type Roles } from "./schema";
 import { createAdapter, type EnvLike } from "../ai/providers/factory";
 import type { ConnectionTestResult, DiscoveredModel, FetchLike } from "../ai/providers/types";
 
@@ -99,4 +99,16 @@ export async function testProvider(idOrConfig: string | ProviderConfig, o: Admin
     const env = ctx(o).env;
     const adapter = typeof idOrConfig === "string" ? adapterFor(getConfig(o), idOrConfig, o) : createAdapter(idOrConfig, env, o.fetchImpl);
     return adapter.testConnection();
+}
+
+export function addMcpServerConfig(server: Partial<McpServerConfig> & Pick<McpServerConfig, "id">, o: AdminOptions = {}): JarvisConfig {
+    return mutate(o, c => addMcpServer(c, server));
+}
+
+export function updateMcpServerConfig(id: string, patch: Partial<Omit<McpServerConfig, "id">>, o: AdminOptions = {}): JarvisConfig {
+    return mutate(o, c => updateMcpServer(c, id, patch));
+}
+
+export function removeMcpServerConfig(id: string, o: AdminOptions = {}): JarvisConfig {
+    return mutate(o, c => removeMcpServer(c, id));
 }

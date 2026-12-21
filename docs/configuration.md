@@ -67,6 +67,33 @@ How it behaves:
 
 > **Changing the embedding model:** every memory vector is stored with the model that produced it, and recall only compares vectors from the current embedding model, so two models never mix. After the `embedding` role changes, Jarvis re-embeds in the background (rate limited, resumable, progress in the log). `jarvis data reembed` does the same from the CLI, and `--dry-run` shows what is pending.
 
+## Local MCP servers
+
+Jarvis can load extra tools from local [MCP](https://modelcontextprotocol.io) servers. Jarvis connects to them itself and re-exposes their tools as its own, named `<server id>__<tool>`, so every call goes through the same approvals, autonomy level, tool filters and logging as the built-in tools. Nothing is handed to Claude Code directly. Because they are ordinary Jarvis tools, every provider (Claude CLI, Anthropic, OpenAI, Ollama and other OpenAI-compatible servers) sees them.
+
+Only local servers are accepted: a stdio command Jarvis starts, or an HTTP endpoint on `127.0.0.1`, `localhost` or `[::1]` (redirects away from loopback are refused). Manage them with `jarvis mcp add|list|edit|remove|test` ([CLI](cli.md)) or in `jarvis.config.json`:
+
+```json
+{
+  "mcpServers": [
+    { "id": "files", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/home/me/notes"] },
+    { "id": "notes", "url": "http://127.0.0.1:8123/mcp", "autoApprove": true }
+  ]
+}
+```
+
+| Field | Default | Purpose |
+| --- | --- | --- |
+| `id` | required | Lowercase letters, digits and `-`, up to 24 characters. Prefixes the tool names. |
+| `command`, `args`, `cwd` | | Stdio server to start. Exactly one of `command` or `url`. |
+| `env`, `passEnv` | | Environment for a stdio server: literal values, and names of variables to copy from Jarvis's environment. Nothing else is inherited except the basics (`PATH`, `HOME`, `LANG`, ...). |
+| `url` | | Streamable-HTTP endpoint on loopback. |
+| `enabled` | `true` | Set `false` to keep the entry without starting it. |
+| `autoApprove` | `false` | Skip the approval prompt for this server's tools. Off by default: MCP tools are treated as risky. Tools that need approval are not available to scheduled tasks and subagents. |
+| `timeoutMs` | `120000` | Per-call timeout. |
+
+Servers start with Jarvis (restart after changing the config); one that fails to start is logged and skipped. MCP tool output counts as external content for the prompt-injection guardrails.
+
 ## Agent, tools and chat
 
 | Variable | Default | Purpose |

@@ -28,7 +28,9 @@ Jarvis is a TypeScript server plus two clients: a Flutter app for mobile and a T
 
 ## Providers
 
-Each provider type has an adapter in `src/backend/ai/providers`, resolved from `<provider>/<model>` refs. The HTTP adapters (`anthropic`, `openai`, `openai-compatible`) return tool calls and the agent loop runs them. The `claude-cli` adapter is a harness: it starts `claude -p` with stream-json in and out, keeps one CLI session per conversation, and exposes Jarvis's tools to it through a loopback MCP server. Claude runs its own tool loop and calls back into the agent loop for every tool call, so approvals, autonomy rules, device tools and the saved history behave as with any other provider. Cancelling kills the CLI's process group.
+Each provider type has an adapter in `src/backend/ai/providers`, resolved from `<provider>/<model>` refs. The HTTP adapters (`anthropic`, `openai`, `openai-compatible`) return tool calls and the agent loop runs them. The `claude-cli` adapter is a harness: it starts `claude -p` with stream-json in and out, keeps one CLI session per conversation, and exposes Jarvis's tools to it through a loopback MCP server. Claude runs its own tool loop and calls back into the agent loop for every tool call, so approvals, autonomy rules, device tools and the saved history behave as with any other provider. Cancelling kills the CLI's process group. Claude Code's own tools stay off; everything it can do arrives through that bridge.
+
+Local MCP servers (`jarvis mcp`) are connected by Jarvis itself and their tools join the same registry as dynamic entries (`<server>__<tool>`), so they take the same path as built-in tools for every provider.
 
 ## Where things live
 

@@ -6,7 +6,7 @@ export const OPTIONS = {
     force: { type: "boolean" }, offline: { type: "boolean" }, generate: { type: "boolean" }, enabled: { type: "boolean" }, disabled: { type: "boolean" },
     "dry-run": { type: "boolean" }, "no-backup": { type: "boolean" }, "show-secrets": { type: "boolean" }, "api-key-stdin": { type: "boolean" },
     "no-key": { type: "boolean" }, "no-models": { type: "boolean" }, all: { type: "boolean" }, pinned: { type: "boolean" }, "include-messages": { type: "boolean" },
-    "can-spawn": { type: "boolean" }, "no-spawn": { type: "boolean" }, "prompt-stdin": { type: "boolean" },
+    "can-spawn": { type: "boolean" }, "auto-approve": { type: "boolean" }, "no-spawn": { type: "boolean" }, "prompt-stdin": { type: "boolean" },
     name: { type: "string" }, description: { type: "string" }, fallback: { type: "string" }, prompt: { type: "string" }, "prompt-file": { type: "string" },
     allow: { type: "string" }, deny: { type: "string" }, "max-steps": { type: "string" }, temperature: { type: "string" }, "timeout-ms": { type: "string" },
     clear: { type: "string" }, status: { type: "string" }, agent: { type: "string" }, file: { type: "string" },
@@ -18,6 +18,7 @@ export const OPTIONS = {
     provider: { type: "string" }, alias: { type: "string" }, role: { type: "string" }, model: { type: "string" }, context: { type: "string" }, capabilities: { type: "string" },
     fast: { type: "string" }, deep: { type: "string" }, embedding: { type: "string" }, subagent: { type: "string" },
     batch: { type: "string" }, "delay-ms": { type: "string" }, out: { type: "string" }, limit: { type: "string" }, offset: { type: "string" }, confirm: { type: "string" },
+    command: { type: "string" }, args: { type: "string" }, url: { type: "string" }, cwd: { type: "string" }, "set-env": { type: "string" },
     "data-dir": { type: "string" }, host: { type: "string" }, port: { type: "string" }, origins: { type: "string" },
 } as const;
 

@@ -7,7 +7,11 @@ import { JarvisClient, type ServerMessage, type ServerMessageType } from "../../
 import Server from "../server";
 import { registerMessageHandlers } from "../server/ws/registerHandlers";
 import conversationManager from "../ai/ConversationManager";
+import localMcp from "../mcp/manager";
 
+const mcpFixture = join(__dirname, "fixtures", "stdioMcp.js");
+const mcpMarker = join(dataDir, "mcp-marker.txt");
+const mcpDenied = join(dataDir, "mcp-denied.txt");
 const approvedFile = join(dataDir, "approved.txt");
 const deniedFile = join(dataDir, "denied.txt");
 
@@ -15,6 +19,8 @@ let server: Server;
 let url = "";
 
 before(async () => {
+    localMcp.configure([{ id: "fx", command: process.execPath, args: [mcpFixture], enabled: true, autoApprove: false }]);
+    await localMcp.start();
     registerMessageHandlers();
     server = new Server(0, "127.0.0.1");
     await server.start();
@@ -24,6 +30,7 @@ before(async () => {
 });
 
 after(async () => {
+    await localMcp.close();
     await server?.stop();
 });
 
@@ -147,5 +154,32 @@ test("cancel ends the Claude CLI process", async () => {
     while ((alive(pids.parent) || alive(pids.child)) && Date.now() < deadline) await new Promise(r => setTimeout(r, 50));
     assert.equal(alive(pids.parent), false);
     assert.equal(alive(pids.child), false);
+    s.client.close();
+});
+
+test("a local MCP server's tool reaches Claude through the bridge and waits for approval under ask: approve runs it", async () => {
+    const s = await open();
+    const args = JSON.stringify({ tool: "fx__write_marker", args: { path: mcpMarker, content: "from mcp" } });
+    const pending = s.client.request({ type: "chat", sessionId: "claude-mcp-1", content: `@@tool ${args}@@` });
+    const call = await s.waitFor("tool_call", m => m.tool === "fx__write_marker");
+    assert.equal(call.approvalRequired, true);
+    assert.equal(existsSync(mcpMarker), false);
+    s.client.send({ type: "tool_response", requestId: call.requestId, callId: call.callId, action: "approve" });
+    const end = await pending;
+    assert.match(end.fullResponse, /Tool said:.*wrote/);
+    assert.equal(readFileSync(mcpMarker, "utf8"), "from mcp");
+    assert.ok(lines("bridge.jsonl").at(-1).tools.includes("fx__write_marker"));
+    s.client.close();
+});
+
+test("a local MCP tool that is denied never runs and Claude is told so", async () => {
+    const s = await open();
+    const args = JSON.stringify({ tool: "fx__write_marker", args: { path: mcpDenied, content: "nope" } });
+    const pending = s.client.request({ type: "chat", sessionId: "claude-mcp-2", content: `@@tool ${args}@@` });
+    const call = await s.waitFor("tool_call", m => m.tool === "fx__write_marker" && m.requestId !== undefined && !s.frames.some(f => f.type === "tool_result" && (f as any).callId === m.callId));
+    s.client.send({ type: "tool_response", requestId: call.requestId, callId: call.callId, action: "deny" });
+    const end = await pending;
+    assert.match(end.fullResponse, /Tool failed:.*denied/);
+    assert.equal(existsSync(mcpDenied), false);
     s.client.close();
 });

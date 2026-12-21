@@ -4,7 +4,7 @@ import { homedir } from "os";
 import { randomBytes } from "crypto";
 import {
     ConfigValidationError, providerKeyEnvName, validateConfig,
-    type JarvisConfig, type ModelEntry, type ProviderConfig, type Roles,
+    type JarvisConfig, type McpServerConfig, type ModelEntry, type ProviderConfig, type Roles,
 } from "./schema";
 import type { EnvLike } from "../ai/providers/factory";
 
@@ -158,4 +158,19 @@ export function upsertModel(cfg: JarvisConfig, model: ModelEntry): JarvisConfig 
 export function removeModel(cfg: JarvisConfig, ref: string): JarvisConfig {
     for (const [role, r] of Object.entries(cfg.roles)) if (r === ref) throw new Error(`Model "${ref}" is assigned to the "${role}" role; reassign it first`);
     return validateConfig({ ...cfg, models: cfg.models.filter(m => m.ref !== ref) });
+}
+
+export function addMcpServer(cfg: JarvisConfig, server: Partial<McpServerConfig> & Pick<McpServerConfig, "id">): JarvisConfig {
+    if (cfg.mcpServers.some(m => m.id === server.id)) throw new Error(`MCP server "${server.id}" already exists`);
+    return validateConfig({ ...cfg, mcpServers: [...cfg.mcpServers, server] });
+}
+
+export function updateMcpServer(cfg: JarvisConfig, id: string, patch: Partial<Omit<McpServerConfig, "id">>): JarvisConfig {
+    if (!cfg.mcpServers.some(m => m.id === id)) throw new Error(`Unknown MCP server "${id}"`);
+    return validateConfig({ ...cfg, mcpServers: cfg.mcpServers.map(m => (m.id === id ? { ...m, ...patch, id } : m)) });
+}
+
+export function removeMcpServer(cfg: JarvisConfig, id: string): JarvisConfig {
+    if (!cfg.mcpServers.some(m => m.id === id)) throw new Error(`Unknown MCP server "${id}"`);
+    return validateConfig({ ...cfg, mcpServers: cfg.mcpServers.filter(m => m.id !== id) });
 }
