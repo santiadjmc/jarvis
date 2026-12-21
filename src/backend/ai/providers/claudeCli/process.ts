@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { createInterface } from "node:readline";
+import { StringDecoder } from "node:string_decoder";
 import { binaryMissing } from "./errors";
 import { ProviderError } from "../types";
 
@@ -10,6 +10,9 @@ export interface SpawnOptions {
     cwd: string;
     env: NodeJS.ProcessEnv;
     timeoutMs: number;
+    idleTimeoutMs?: number;
+    maxLineBytes?: number;
+    maxOutputBytes?: number;
     signal?: AbortSignal;
 }
 
@@ -19,6 +22,8 @@ export interface ExitInfo {
     stderr: string;
     stray: string;
     timedOut: boolean;
+    idleTimedOut: boolean;
+    overflow?: "line" | "output";
     aborted: boolean;
     spawnError?: ProviderError;
 }
@@ -28,11 +33,15 @@ export interface RunningProcess {
     done: Promise<ExitInfo>;
     kill(): void;
     idle(): Promise<void>;
+    hold(): () => void;
 }
 
 const active = new Set<ChildProcess>();
 const KILL_GRACE_MS = 3000;
 const MAX_CAPTURE = 64 * 1024;
+export const DEFAULT_IDLE_TIMEOUT_MS = 120_000;
+export const DEFAULT_MAX_LINE_BYTES = 8 * 1024 * 1024;
+export const DEFAULT_MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 let exitHookInstalled = false;
 
 function signalGroup(child: ChildProcess, sig: NodeJS.Signals): void {
@@ -62,6 +71,8 @@ export function spawnProcess(opts: SpawnOptions): RunningProcess {
     let stderr = "";
     let stray = "";
     let timedOut = false;
+    let idleTimedOut = false;
+    let overflow: "line" | "output" | undefined;
     let aborted = false;
     let killTimer: NodeJS.Timeout | undefined;
     let spawnError: ProviderError | undefined;
@@ -81,6 +92,30 @@ export function spawnProcess(opts: SpawnOptions): RunningProcess {
     };
 
     const timer = setTimeout(() => { timedOut = true; kill(); }, opts.timeoutMs);
+    const idleLimit = opts.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+    const maxLine = opts.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES;
+    const maxOutput = opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+    let idleTimer: NodeJS.Timeout | undefined;
+    let holds = 0;
+    const armIdle = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = undefined;
+        if (idleLimit <= 0 || holds > 0 || ended) return;
+        idleTimer = setTimeout(() => { idleTimedOut = true; kill(); }, idleLimit);
+        idleTimer.unref();
+    };
+    const hold = () => {
+        holds++;
+        armIdle();
+        let released = false;
+        return () => {
+            if (released) return;
+            released = true;
+            holds--;
+            armIdle();
+        };
+    };
+    armIdle();
     const onAbort = () => { aborted = true; kill(); };
     if (opts.signal) {
         if (opts.signal.aborted) onAbort();
@@ -89,15 +124,45 @@ export function spawnProcess(opts: SpawnOptions): RunningProcess {
 
     child.stderr!.setEncoding("utf8");
     child.stderr!.on("data", d => { if (stderr.length < MAX_CAPTURE) stderr += d; });
-    const rl = createInterface({ input: child.stdout!, crlfDelay: Infinity });
-    rl.on("line", line => {
+    const decoder = new StringDecoder("utf8");
+    let pending = "";
+    let total = 0;
+    let stopped = false;
+    const handleLine = (line: string) => {
         const trimmed = line.trim();
         if (!trimmed) return;
         try {
             queue.push(JSON.parse(trimmed));
         } catch {
-            if (stray.length < MAX_CAPTURE) stray += `${trimmed}\n`;
+            if (stray.length < MAX_CAPTURE) stray += `${trimmed.slice(0, 2000)}\n`;
         }
+    };
+    const trip = (kind: "line" | "output") => {
+        overflow = kind;
+        stopped = true;
+        pending = "";
+        kill();
+    };
+    child.stdout!.on("data", (chunk: Buffer) => {
+        if (stopped) return;
+        armIdle();
+        total += chunk.length;
+        if (total > maxOutput) return trip("output");
+        pending += decoder.write(chunk);
+        let nl = pending.indexOf("\n");
+        while (nl >= 0) {
+            handleLine(pending.slice(0, nl));
+            pending = pending.slice(nl + 1);
+            nl = pending.indexOf("\n");
+        }
+        if (pending.length > maxLine) return trip("line");
+        wake();
+    });
+    child.stdout!.on("end", () => {
+        if (stopped) return;
+        pending += decoder.end();
+        if (pending) handleLine(pending);
+        pending = "";
         wake();
     });
 
@@ -110,13 +175,14 @@ export function spawnProcess(opts: SpawnOptions): RunningProcess {
             if (finished) return;
             finished = true;
             clearTimeout(timer);
+            if (idleTimer) clearTimeout(idleTimer);
             if (killTimer) clearTimeout(killTimer);
             opts.signal?.removeEventListener("abort", onAbort);
             active.delete(child);
             ended = true;
             wake();
             releaseIdle();
-            resolve({ code, signal: sig, stderr, stray, timedOut, aborted, spawnError });
+            resolve({ code, signal: sig, stderr, stray, timedOut, idleTimedOut, overflow, aborted, spawnError });
         };
         child.on("error", err => {
             const e = err as NodeJS.ErrnoException;
@@ -145,5 +211,5 @@ export function spawnProcess(opts: SpawnOptions): RunningProcess {
         else idleWaiters.push(resolve);
     });
 
-    return { events: events(), done, kill, idle };
+    return { events: events(), done, kill, idle, hold };
 }
