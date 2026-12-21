@@ -18,7 +18,9 @@
   },
   "bundle": {
     "macOS": {
-      "entitlements": "Entitlements.plist"
+      "entitlements": "Entitlements.plist",
+      "hardenedRuntime": true,
+      "minimumSystemVersion": "11.0"
     }
   }
 }
