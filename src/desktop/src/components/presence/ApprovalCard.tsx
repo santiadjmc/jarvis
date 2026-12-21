@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Icon } from "@/components/ui";
 import { formatArgValue, secondsLeft, toolTitle } from "@/lib/approvals";
 import { useChatStore } from "@/state/context";
@@ -9,7 +9,17 @@ const MAX_ARGS = 3;
 export function ApprovalCard({ approval, waiting }: { approval: Approval; waiting: number }) {
   const chat = useChatStore();
   const [now, setNow] = useState(() => Date.now());
+  const card = useRef<HTMLElement>(null);
   const { callId } = approval;
+
+  useEffect(() => {
+    const active = document.activeElement;
+    const typing =
+      active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
+        ? active.value !== ""
+        : active instanceof HTMLElement && active.isContentEditable;
+    if (!typing) card.current?.focus({ preventScroll: true });
+  }, [callId]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -46,7 +56,12 @@ export function ApprovalCard({ approval, waiting }: { approval: Approval; waitin
   const left = secondsLeft(approval.expiresAt, now);
   const entries = Object.entries(approval.params);
   return (
-    <section className="presence-card presence-card--approval" aria-label="Approval needed">
+    <section
+      ref={card}
+      tabIndex={-1}
+      className="presence-card presence-card--approval"
+      aria-label="Approval needed"
+    >
       <header className="presence-card__head">
         <Icon name="shield" size={16} />
         <h2 className="presence-card__title">Needs your approval</h2>

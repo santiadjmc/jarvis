@@ -209,6 +209,64 @@ describe("presence screen", () => {
     expect(screen.getByLabelText("Message Jarvis")).toBeDisabled();
   });
 
+  it("replaces the interrupted-reply text with an offline message", async () => {
+    const h = await mount();
+    const requestId = await ask(h, "keep going");
+    act(() => h.emit({ type: "token", requestId, content: "Half an ans", kind: "assistant" }));
+    act(() =>
+      h.fake.emitStatus({ state: "reconnecting", attempt: 1, delayMs: 500, willReconnect: true }),
+    );
+    await waitFor(() => expect(core()).toHaveAttribute("data-state", "offline"));
+    const card = screen.getByRole("region", { name: "Current activity" });
+    expect(card).toHaveTextContent(/Offline/);
+    expect(card).not.toHaveTextContent(/interrupted/i);
+    expect(card).not.toHaveTextContent(/Nothing in progress/);
+  });
+
+  it("leaves the input after sending so an approval can be answered with the keyboard", async () => {
+    const h = await mount();
+    const input = screen.getByLabelText("Message Jarvis");
+    input.focus();
+    const requestId = await ask(h, "write it");
+    expect(input).not.toHaveFocus();
+    act(() =>
+      h.emit({
+        type: "tool_call",
+        requestId,
+        tool: "write_file",
+        callId: "c1",
+        params: { path: "/tmp/a.txt" },
+        approvalRequired: true,
+      }),
+    );
+    const card = await screen.findByRole("region", { name: "Approval needed" });
+    await waitFor(() => expect(card).toHaveFocus());
+    fireEvent.keyDown(card, { key: "a" });
+    expect(h.fake.sentFrames().at(-1)).toMatchObject({ callId: "c1", action: "approve" });
+  });
+
+  it("does not pull focus out of an input that has text in it", async () => {
+    const h = await mount();
+    const requestId = await ask(h, "write it");
+    const input = screen.getByLabelText("Message Jarvis");
+    input.focus();
+    fireEvent.change(input, { target: { value: "one more thing" } });
+    act(() =>
+      h.emit({
+        type: "tool_call",
+        requestId,
+        tool: "write_file",
+        callId: "c1",
+        params: { path: "/tmp/a.txt" },
+        approvalRequired: true,
+      }),
+    );
+    await screen.findByRole("region", { name: "Approval needed" });
+    expect(input).toHaveFocus();
+    fireEvent.keyDown(input, { key: "a" });
+    expect(h.fake.sentFrames().some((frame) => frame.type === "tool_response")).toBe(false);
+  });
+
   it("uses the animation intensity setting and reduced motion", async () => {
     const h = await mount();
     act(() => h.ui.getState().setPerformance("full"));

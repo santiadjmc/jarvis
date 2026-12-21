@@ -448,3 +448,11 @@
 :root[data-perf="off"] .holo-core::before {
   display: none;
 }
+
+.presence-card--approval:focus {
+  outline: none;
+}
+
+.presence-card--approval:focus-visible {
+  box-shadow: 0 0 0 2px var(--alert);
+}
