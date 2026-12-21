@@ -164,7 +164,7 @@ test("migration 7 upgrades a v6 database without touching stored vectors", () =>
     assert.equal(currentVersion(db), 6);
     db.prepare("INSERT INTO memories (id, content, content_hash, type, created_at, updated_at) VALUES ('m', 'c', 'h', 'fact', 1, 1)").run();
     db.prepare("INSERT INTO memory_embeddings (memory_id, model, dim, vector) VALUES ('m', 'nomic-embed-text', 2, ?)").run(Buffer.from(new Float32Array([1, 2]).buffer));
-    assert.deepEqual(runMigrations(db), [7]);
+    assert.deepEqual(runMigrations(db, MIGRATIONS.filter(m => m.version <= 7)), [7]);
     assert.equal(currentVersion(db), 7);
     assert.equal((db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_memory_embeddings_model'").all() as unknown[]).length, 1);
     const row = db.prepare("SELECT model, dim FROM memory_embeddings WHERE memory_id = 'm'").get() as { model: string; dim: number };
