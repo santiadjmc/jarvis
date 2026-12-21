@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit",
     "desktop:dev": "npm --prefix src/desktop run dev",
     "desktop:build": "npm --prefix src/desktop run build",
+    "desktop:version": "node src/desktop/scripts/version.mjs",
     "desktop:test": "npm --prefix src/desktop run typecheck && npm --prefix src/desktop run lint && npm --prefix src/desktop run test && npm --prefix src/desktop run test:rust"
   },
   "keywords": [
