@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { AppShell } from "@/components/shell/AppShell";
-import { SettingsDialog } from "@/components/shell/SettingsDialog";
 import { Loader, ToastViewport } from "@/components/ui";
 import { resolvePerformance, resolveReducedMotion } from "@/lib/platform";
 import { useConnection, useConnectionStore, useUi, useUiStore } from "@/state/context";
@@ -9,9 +8,13 @@ import { createStores } from "@/state/createStores";
 import type { NativeBridge } from "@/lib/bridge";
 import { ChatScreen } from "@/screens/ChatScreen";
 import type { ConnectionStore } from "@/state/connectionStore";
-import type { UiStore } from "@/state/uiStore";
+import type { UiStore, View } from "@/state/uiStore";
 import { ConnectingScreen, DisconnectedScreen } from "@/screens/ConnectingScreen";
 import { HomeScreen } from "@/screens/HomeScreen";
+import { MemoryScreen } from "@/screens/MemoryScreen";
+import { ModelsScreen } from "@/screens/ModelsScreen";
+import { SettingsScreen } from "@/screens/SettingsScreen";
+import { SubagentsScreen } from "@/screens/SubagentsScreen";
 import { SetupScreen } from "@/screens/SetupScreen";
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
@@ -60,6 +63,23 @@ function usePersistWarning() {
   }, [warning, connection, ui]);
 }
 
+function Screen({ view }: { view: View }) {
+  switch (view) {
+    case "chat":
+      return <ChatScreen />;
+    case "models":
+      return <ModelsScreen />;
+    case "subagents":
+      return <SubagentsScreen />;
+    case "memory":
+      return <MemoryScreen />;
+    case "settings":
+      return <SettingsScreen />;
+    default:
+      return <HomeScreen />;
+  }
+}
+
 function Root() {
   const connection = useConnectionStore();
   const ui = useUiStore();
@@ -88,7 +108,7 @@ function Root() {
       break;
     case "connected":
       sidebar = true;
-      body = view === "chat" ? <ChatScreen /> : <HomeScreen />;
+      body = <Screen view={view} />;
       break;
     case "reconnecting":
       sidebar = true;
@@ -107,7 +127,6 @@ function Root() {
   return (
     <>
       <AppShell sidebar={sidebar}>{body}</AppShell>
-      <SettingsDialog />
       <ToastViewport />
     </>
   );

@@ -3,6 +3,7 @@ import { createConnectionStore } from "@/state/connectionStore";
 import { createStores } from "@/state/createStores";
 import { createUiStore } from "@/state/uiStore";
 import { createMemoryStub } from "@/lib/memory";
+import type { Notifier } from "@/lib/notify";
 import { DEFAULT_PREFS, type PrefsStorage } from "@/lib/prefs";
 import { immediateSchedule } from "@/lib/scheduler";
 import { createFakeBridge, type FakeOptions } from "./fakeBridge";
@@ -90,6 +91,17 @@ export interface HarnessOptions extends FakeOptions {
   memory?: Record<string, string>;
 }
 
+export function recordingNotifier() {
+  const sent: Array<{ title: string; body?: string }> = [];
+  const notifier: Notifier = {
+    async send(title, body) {
+      sent.push({ title, body });
+      return true;
+    },
+  };
+  return { sent, notifier };
+}
+
 let counter = 0;
 
 export async function createHarness(options: HarnessOptions = {}) {
@@ -102,10 +114,18 @@ export async function createHarness(options: HarnessOptions = {}) {
   const connection = createConnectionStore(fake.bridge);
   const ui = createUiStore(storage);
   const memory = createMemoryStub(options.memory);
-  const stores = createStores(connection, ui, fake.bridge, memory, {
-    schedule: immediateSchedule,
-    uuid: () => `00000000-0000-4000-8000-${String(++counter).padStart(12, "0")}`,
-  });
+  const notes = recordingNotifier();
+  const stores = createStores(
+    connection,
+    ui,
+    fake.bridge,
+    memory,
+    {
+      schedule: immediateSchedule,
+      uuid: () => `00000000-0000-4000-8000-${String(++counter).padStart(12, "0")}`,
+    },
+    notes.notifier,
+  );
   const { catalog, chat } = stores;
   const stop = stores.startAll();
   await connection.getState().boot();
@@ -122,6 +142,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     connection,
     emit,
     memory,
+    notifications: notes.sent,
     stop,
     ui,
     chat: () => chat.getState(),

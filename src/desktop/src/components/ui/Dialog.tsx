@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "./Icon";
 
 export interface DialogProps {
@@ -53,7 +54,7 @@ export function Dialog({ open, title, onClose, children, footer }: DialogProps) 
   }, [open]);
 
   if (!open) return null;
-  return (
+  return createPortal(
     <div
       className="dialog-backdrop"
       onMouseDown={(event) => {
@@ -78,6 +79,7 @@ export function Dialog({ open, title, onClose, children, footer }: DialogProps) 
         <div className="dialog__body">{children}</div>
         {footer ? <footer className="dialog__footer">{footer}</footer> : null}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

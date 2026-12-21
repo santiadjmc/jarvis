@@ -227,6 +227,32 @@ export const ProactiveAckMessageSchema = z.object({
     ids: z.array(z.string().min(1).max(100)).min(1).max(100),
 });
 
+export const DataStatsMessageSchema = z.object({
+    type: z.literal("data_stats"),
+    id: z.string().uuid(),
+});
+
+export const MemoriesListMessageSchema = z.object({
+    type: z.literal("memories_list"),
+    id: z.string().uuid(),
+    query: z.string().trim().min(1).max(200).optional(),
+    pinnedOnly: z.boolean().optional(),
+    limit: z.number().int().min(1).max(200).optional(),
+    offset: z.number().int().min(0).max(1_000_000).optional(),
+});
+
+export const MemoryDeleteMessageSchema = z.object({
+    type: z.literal("memory_delete"),
+    id: z.string().uuid(),
+    memoryId: z.string().min(1).max(200),
+});
+
+export const AgendaGetMessageSchema = z.object({
+    type: z.literal("agenda_get"),
+    id: z.string().uuid(),
+    horizonHours: z.number().int().min(1).max(24 * 31).optional(),
+});
+
 export const ClientMessageSchema = z.discriminatedUnion("type", [
     ChatMessageSchema,
     SttStartMessageSchema,
@@ -254,4 +280,8 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     SessionRenameMessageSchema,
     SessionDeleteMessageSchema,
     ProactiveAckMessageSchema,
+    DataStatsMessageSchema,
+    MemoriesListMessageSchema,
+    MemoryDeleteMessageSchema,
+    AgendaGetMessageSchema,
 ]);

@@ -1,12 +1,17 @@
 import { createImageLoader } from "@/lib/attachmentImages";
 import { createMemory, type Memory } from "@/lib/memory";
+import { createNotifier, type Notifier } from "@/lib/notify";
 import type { NativeBridge } from "@/lib/bridge";
+import { createAgendaStore } from "./agendaStore";
 import { createCatalogStore } from "./catalogStore";
 import { createChatStore, type ChatDeps } from "./chatStore";
 import type { Stores } from "./context";
 import type { ConnectionStore } from "./connectionStore";
+import { createDataStore } from "./dataStore";
 import { createProactiveStore } from "./proactiveStore";
+import { createServerStore } from "./serverStore";
 import { createSessionsStore } from "./sessionsStore";
+import { createSubagentsStore } from "./subagentsStore";
 import type { UiStore } from "./uiStore";
 
 export function createStores(
@@ -15,6 +20,7 @@ export function createStores(
   bridge: NativeBridge,
   memory: Memory = createMemory(),
   overrides: Pick<ChatDeps, "schedule" | "now" | "uuid"> = {},
+  notifier: Notifier = createNotifier(),
 ): Stores & { startAll(): () => void } {
   const catalog = createCatalogStore(connection);
   const sessions = createSessionsStore(connection);
@@ -26,16 +32,40 @@ export function createStores(
       ui.getState().setView("chat");
       void chat.getState().openSession("jarvis-proactive");
     },
+    notify: (title, body) => void notifier.send(title, body),
+    windowFocused: () => document.visibilityState === "visible" && document.hasFocus(),
   });
+  const server = createServerStore({ connection, bridge });
+  const subagents = createSubagentsStore(connection);
+  const data = createDataStore({ connection, bridge });
+  const agenda = createAgendaStore(connection);
   const startAll = () => {
     const stops = [
       catalog.getState().start(),
       sessions.getState().start(),
       chat.getState().start(),
       proactive.getState().start(),
+      server.getState().start(),
+      subagents.getState().start(),
+      data.getState().start(),
+      agenda.getState().start(),
     ];
     return () => stops.forEach((stop) => stop());
   };
   const images = createImageLoader(bridge);
-  return { connection, ui, bridge, images, catalog, sessions, chat, proactive, startAll };
+  return {
+    connection,
+    ui,
+    bridge,
+    images,
+    catalog,
+    sessions,
+    chat,
+    proactive,
+    server,
+    subagents,
+    data,
+    agenda,
+    startAll,
+  };
 }

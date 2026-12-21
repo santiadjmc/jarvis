@@ -2,12 +2,13 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::attachments::{self, AttachmentError, Uploaded};
 use crate::connection::{
     self, ConnectError, ConnectOptions, Credentials, EventSink, LinkState, SendError, StatusEvent,
 };
+use crate::exports;
 use crate::keychain::KeychainError;
 use crate::state::AppState;
 use crate::store;
@@ -340,4 +341,24 @@ fn decode_name(raw: &str) -> String {
         .next()
         .map(|(_, value)| value.into_owned())
         .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn export_save(app: AppHandle, request: Request<'_>) -> CommandResult<String> {
+    let name = request
+        .headers()
+        .get("x-file-name")
+        .and_then(|value| value.to_str().ok())
+        .map(decode_name)
+        .unwrap_or_default();
+    let body = raw_body(&request)?;
+    let dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().document_dir())
+        .or_else(|_| app.path().app_data_dir())
+        .map_err(|error| CommandError::new("export_failed", error.to_string()))?;
+    let path = exports::write_export(&dir, &name, &body)
+        .map_err(|error| CommandError::new("export_failed", error.to_string()))?;
+    Ok(path.display().to_string())
 }

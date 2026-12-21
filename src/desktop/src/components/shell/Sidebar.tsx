@@ -1,5 +1,6 @@
 import { Icon, type IconName } from "@/components/ui";
-import { useProactive, useUi, useUiStore } from "@/state/context";
+import { useProactive, useSubagents, useUi, useUiStore } from "@/state/context";
+import { isActive } from "@/state/subagentsStore";
 import type { View } from "@/state/uiStore";
 
 interface NavItem {
@@ -13,15 +14,19 @@ interface NavItem {
 const ITEMS: NavItem[] = [
   { id: "home", label: "Home", icon: "home", ready: true, view: "home" },
   { id: "chat", label: "Chat", icon: "chat", ready: true, view: "chat" },
+  { id: "subagents", label: "Subagents", icon: "bot", ready: true, view: "subagents" },
+  { id: "models", label: "Models", icon: "models", ready: true, view: "models" },
+  { id: "memory", label: "Memory", icon: "memory", ready: true, view: "memory" },
   { id: "voice", label: "Voice", icon: "voice", ready: false },
-  { id: "models", label: "Models", icon: "models", ready: false },
-  { id: "memory", label: "Memory", icon: "memory", ready: false },
 ];
 
 export function Sidebar() {
   const ui = useUiStore();
   const view = useUi((state) => state.view);
   const unread = useProactive((state) => state.unread.length);
+  const running = useSubagents(
+    (state) => Object.values(state.runs).filter((run) => isActive(run.status)).length,
+  );
   return (
     <nav className="sidebar" aria-label="Main">
       <ul className="sidebar__list">
@@ -42,6 +47,11 @@ export function Sidebar() {
                   {unread}
                 </span>
               ) : null}
+              {item.id === "subagents" && running > 0 ? (
+                <span className="badge sidebar__badge" aria-label={`${running} subagents running`}>
+                  {running}
+                </span>
+              ) : null}
               {item.ready ? null : <span className="sidebar__soon">Soon</span>}
             </button>
           </li>
@@ -51,6 +61,7 @@ export function Sidebar() {
         <button
           type="button"
           className="sidebar__item"
+          aria-current={view === "settings" ? "page" : undefined}
           onClick={() => ui.getState().openSettings()}
         >
           <Icon name="settings" size={18} />

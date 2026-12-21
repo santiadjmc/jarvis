@@ -1727,6 +1727,57 @@ test("flood control: concurrent chat turns per socket are capped with TOO_MANY_T
     await Promise.all([first, second]);
 }));
 
+test("data api: stats, memory list, search and delete need admin", async () => {
+    const owner = await open();
+    const a = repos().memories.insert({ content: "dashboard zebra fact", type: "fact", source: "test" });
+    repos().memories.insert({ content: "dashboard giraffe note", type: "note", source: "test" });
+    const stats = await owner.client.request({ type: "data_stats" });
+    assert.ok(stats.stats.memories.total >= 2);
+    assert.equal(typeof stats.stats.conversations.messages, "number");
+    assert.ok(!("dbPath" in stats.stats));
+    const page = await owner.client.request({ type: "memories_list", limit: 1 });
+    assert.equal(page.memories.length, 1);
+    assert.equal(page.hasMore, true);
+    const found = await owner.client.request({ type: "memories_list", query: "zebra" });
+    assert.deepEqual(found.memories.map(m => m.id), [a.id]);
+    const gone = await owner.client.request({ type: "memory_delete", memoryId: a.id });
+    assert.equal(gone.deleted, true);
+    const again = await owner.client.request({ type: "memory_delete", memoryId: a.id });
+    assert.equal(again.deleted, false);
+    assert.deepEqual((await owner.client.request({ type: "memories_list", query: "zebra" })).memories, []);
+    owner.close();
+
+    const reader = await open(grantKey("data-reader", ["chat:send", "chat:history"]));
+    for (const request of [{ type: "data_stats" }, { type: "memories_list" }, { type: "memory_delete", memoryId: "x" }] as const) {
+        await assert.rejects(
+            reader.client.request(request as any),
+            (e: unknown) => e instanceof ServerError && e.code === "PERMISSION_DENIED" && !!e.requestId,
+            request.type,
+        );
+    }
+    reader.close();
+});
+
+test("agenda: upcoming tasks and events, history permission required", async () => {
+    const owner = await open();
+    const now = Date.now();
+    const soon = repos().tasks.insert({ instructions: "agenda soon task", dueAt: now + 3_600_000, recurringEveryMs: null, owner: null });
+    repos().tasks.insert({ instructions: "agenda far task", dueAt: now + 90 * 86_400_000, recurringEveryMs: null, owner: null });
+    const event = repos().calendar.insert({ title: "agenda standup", description: null, location: null, startAt: now + 7_200_000, endAt: now + 9_000_000 });
+    const agenda = await owner.client.request({ type: "agenda_get" });
+    assert.ok(agenda.tasks.some(t => t.id === soon.id));
+    assert.ok(!agenda.tasks.some(t => t.instructions === "agenda far task"));
+    assert.ok(agenda.events.some(e => e.id === event.id && e.title === "agenda standup"));
+    owner.close();
+
+    const chatOnly = await open(grantKey("agenda-chat-only", ["chat:send"]));
+    await assert.rejects(
+        chatOnly.client.request({ type: "agenda_get" }),
+        (e: unknown) => e instanceof ServerError && e.code === "PERMISSION_DENIED",
+    );
+    chatOnly.close();
+});
+
 test("lockout: repeated bad keys end in close code 4002", async () => {
     let code = 0;
     for (let i = 0; i < 12 && code !== 4002; i++) {

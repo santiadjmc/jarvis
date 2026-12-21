@@ -1,6 +1,6 @@
 import { Suspense, lazy, memo, useCallback, useState } from "react";
 import { Button, Icon, Spinner } from "@/components/ui";
-import { useBridge, useChatStore } from "@/state/context";
+import { useBridge, useChatStore, useServer, useServerStore } from "@/state/context";
 import { copyText } from "@/lib/clipboard";
 import { clockTime, modelLabel } from "@/lib/format";
 import {
@@ -27,6 +27,27 @@ function useOpenLink() {
       bridge.openExternal(url).catch(() => undefined);
     },
     [bridge],
+  );
+}
+
+function SpeakButton({ id, text }: { id: string; text: string }) {
+  const server = useServerStore();
+  const available = useServer((state) => state.speechAvailable());
+  const speaking = useServer((state) => state.speakingKey === id);
+  if (!available) return null;
+  return (
+    <button
+      type="button"
+      className="msg__action"
+      aria-label={speaking ? "Stop reading" : "Read aloud"}
+      aria-pressed={speaking}
+      title={speaking ? "Stop reading" : "Read aloud"}
+      onClick={() =>
+        speaking ? server.getState().stopSpeaking() : void server.getState().speak(id, text)
+      }
+    >
+      <Icon name={speaking ? "stop" : "speaker"} size={14} />
+    </button>
   );
 }
 
@@ -203,6 +224,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           {meta ? <span className="msg__model">{meta}</span> : null}
           <time>{clockTime(item.createdAt)}</time>
           {text ? <CopyButton text={text} /> : null}
+          {text ? <SpeakButton id={item.key} text={text} /> : null}
         </footer>
       ) : null}
     </article>

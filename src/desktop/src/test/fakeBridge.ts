@@ -43,6 +43,7 @@ export interface FakeBridge {
   sentFrames(): Array<Record<string, unknown>>;
   uploads: Array<{ name: string; mime: string; size: number }>;
   opened: string[];
+  saved: Array<{ name: string; text: string }>;
   mocks: {
     persist: ReturnType<typeof vi.fn>;
     forget: ReturnType<typeof vi.fn>;
@@ -71,6 +72,7 @@ export function createFakeBridge(options: FakeOptions = {}): FakeBridge {
   });
   const uploads: Array<{ name: string; mime: string; size: number }> = [];
   const opened: string[] = [];
+  const saved: Array<{ name: string; text: string }> = [];
   const forget = vi.fn(async () => undefined);
   const disconnect = vi.fn(async () => undefined);
   const connect = vi.fn(async (request: ConnectRequest, onEvent: (event: BridgeEvent) => void) => {
@@ -108,6 +110,10 @@ export function createFakeBridge(options: FakeOptions = {}): FakeBridge {
     openExternal: async (url) => {
       opened.push(url);
     },
+    saveExport: async (name, data) => {
+      saved.push({ name, text: new TextDecoder().decode(data) });
+      return `/home/me/Downloads/${name}`;
+    },
   };
 
   const emitStatus = (overrides: Partial<StatusEvent>) =>
@@ -126,6 +132,7 @@ export function createFakeBridge(options: FakeOptions = {}): FakeBridge {
     sentFrames: () => sent.map((text) => JSON.parse(text) as Record<string, unknown>),
     uploads,
     opened,
+    saved,
     mocks: { persist, forget, disconnect, connect },
   };
 }

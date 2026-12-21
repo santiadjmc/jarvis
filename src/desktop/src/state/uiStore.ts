@@ -26,12 +26,13 @@ export interface ToastInput {
   action?: ToastAction;
 }
 
-export type View = "home" | "chat";
+export type View = "home" | "chat" | "models" | "subagents" | "memory" | "settings";
 
 export interface UiState {
   performance: PerformanceMode;
   motion: MotionPreference;
-  settingsOpen: boolean;
+  insecureLan: boolean;
+  notifications: boolean;
   view: View;
   searchFocus: number;
   composerFocus: number;
@@ -40,8 +41,9 @@ export interface UiState {
   loadPrefs(): Promise<void>;
   setPerformance(mode: PerformanceMode): void;
   setMotion(preference: MotionPreference): void;
+  setInsecureLan(value: boolean): void;
+  setNotifications(value: boolean): void;
   openSettings(): void;
-  closeSettings(): void;
   setView(view: View): void;
   focusSearch(): void;
   focusComposer(): void;
@@ -57,12 +59,11 @@ export function createUiStore(storage: PrefsStorage = createPrefsStorage()): UiS
   let nextToast = 1;
   return createStore<UiState>()((set, get) => {
     const persist = () => {
-      const { performance, motion } = get();
-      storage.save({ performance, motion }).catch(() => undefined);
+      const { performance, motion, insecureLan, notifications } = get();
+      storage.save({ performance, motion, insecureLan, notifications }).catch(() => undefined);
     };
     return {
       ...DEFAULT_PREFS,
-      settingsOpen: false,
       view: "chat",
       searchFocus: 0,
       composerFocus: 0,
@@ -70,7 +71,12 @@ export function createUiStore(storage: PrefsStorage = createPrefsStorage()): UiS
       toasts: [],
       async loadPrefs() {
         const prefs = await storage.load().catch(() => DEFAULT_PREFS);
-        set({ performance: prefs.performance, motion: prefs.motion });
+        set({
+          performance: prefs.performance,
+          motion: prefs.motion,
+          insecureLan: prefs.insecureLan,
+          notifications: prefs.notifications,
+        });
       },
       setPerformance(mode) {
         set({ performance: mode });
@@ -80,11 +86,16 @@ export function createUiStore(storage: PrefsStorage = createPrefsStorage()): UiS
         set({ motion: preference });
         persist();
       },
-      openSettings() {
-        set({ settingsOpen: true });
+      setInsecureLan(value) {
+        set({ insecureLan: value });
+        persist();
       },
-      closeSettings() {
-        set({ settingsOpen: false });
+      setNotifications(value) {
+        set({ notifications: value });
+        persist();
+      },
+      openSettings() {
+        set({ view: "settings" });
       },
       setView(view) {
         set({ view });

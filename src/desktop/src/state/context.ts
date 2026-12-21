@@ -2,11 +2,15 @@ import { createContext, useContext } from "react";
 import { useStore } from "zustand";
 import type { ImageLoader } from "@/lib/attachmentImages";
 import type { NativeBridge } from "@/lib/bridge";
+import type { AgendaState, AgendaStore } from "./agendaStore";
 import type { CatalogState, CatalogStore } from "./catalogStore";
 import type { ChatState, ChatStore } from "./chatStore";
 import type { ConnectionState, ConnectionStore } from "./connectionStore";
+import type { DataState, DataStore } from "./dataStore";
 import type { ProactiveState, ProactiveStore } from "./proactiveStore";
+import type { ServerState, ServerStore } from "./serverStore";
 import type { SessionsState, SessionsStore } from "./sessionsStore";
+import type { SubagentsState, SubagentsStore } from "./subagentsStore";
 import type { UiState, UiStore } from "./uiStore";
 
 export interface Stores {
@@ -18,6 +22,10 @@ export interface Stores {
   sessions: SessionsStore;
   chat: ChatStore;
   proactive: ProactiveStore;
+  server: ServerStore;
+  subagents: SubagentsStore;
+  data: DataStore;
+  agenda: AgendaStore;
 }
 
 export const StoresContext = createContext<Stores | null>(null);
@@ -66,6 +74,42 @@ export function useSessionsStore(): SessionsStore {
 
 export function useCatalog<T>(selector: (state: CatalogState) => T): T {
   return useStore(useStores().catalog, selector);
+}
+
+export function useCatalogStore(): CatalogStore {
+  return useStores().catalog;
+}
+
+export function useServer<T>(selector: (state: ServerState) => T): T {
+  return useStore(useStores().server, selector);
+}
+
+export function useServerStore(): ServerStore {
+  return useStores().server;
+}
+
+export function useSubagents<T>(selector: (state: SubagentsState) => T): T {
+  return useStore(useStores().subagents, selector);
+}
+
+export function useSubagentsStore(): SubagentsStore {
+  return useStores().subagents;
+}
+
+export function useData<T>(selector: (state: DataState) => T): T {
+  return useStore(useStores().data, selector);
+}
+
+export function useDataStore(): DataStore {
+  return useStores().data;
+}
+
+export function useAgenda<T>(selector: (state: AgendaState) => T): T {
+  return useStore(useStores().agenda, selector);
+}
+
+export function useAgendaStore(): AgendaStore {
+  return useStores().agenda;
 }
 
 export function useProactive<T>(selector: (state: ProactiveState) => T): T {

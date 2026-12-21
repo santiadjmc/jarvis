@@ -20,6 +20,7 @@ import { subagentManager } from "../../agent/Subagent/subagentRunner";
 import { ackProactive, pendingFor, wireEntry } from "../../agent/Scheduler/proactiveInbox";
 import { ModelsApi } from "./modelsApi";
 import { registerSessionHandlers } from "./sessionsApi";
+import { registerDataHandlers } from "./dataApi";
 import type { AuthenticatedClient } from "../../types/ws";
 import Log from "../../Log";
 
@@ -169,6 +170,7 @@ export function registerMessageHandlers(): void {
     }
 
     registerSessionHandlers();
+    registerDataHandlers();
 
     messageRouter.register("tool_response", (client, message) => {
         if (message.type === "tool_response") {
