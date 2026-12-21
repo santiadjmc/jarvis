@@ -58,12 +58,14 @@ function splitList(v: string | undefined, sep: RegExp): string[] | undefined {
 
 function claudeCliFields(a: Ctx["args"]): Partial<ProviderConfig> {
     const extraArgs = splitList(flagStr(a, "extra-args"), /\s+/);
-    const builtin = splitList(flagStr(a, "builtin-tools"), /[\s,]+/);
+    if (flagStr(a, "builtin-tools") !== undefined) throw new UsageError("--builtin-tools was removed: Claude Code's own tools are always off. Add a local MCP server instead (`jarvis mcp add`).");
+    const passEnv = splitList(flagStr(a, "pass-env"), /[\s,]+/);
     return {
         ...(flagStr(a, "binary") ? { binaryPath: flagStr(a, "binary") } : {}),
         ...(flagStr(a, "default-model") ? { defaultModel: flagStr(a, "default-model") } : {}),
         ...(extraArgs ? { extraArgs } : {}),
-        ...(builtin ? { allowedBuiltinTools: builtin } : {}),
+        ...(passEnv ? { passEnv } : {}),
+        ...(flagInt(a, "idle-timeout") !== undefined ? { idleTimeoutMs: flagInt(a, "idle-timeout") } : {}),
         ...(flagInt(a, "max-concurrent") ? { maxConcurrent: flagInt(a, "max-concurrent") } : {}),
         ...(flagStr(a, "fallback-model") ? { fallbackModel: flagStr(a, "fallback-model") } : {}),
     };
@@ -182,7 +184,7 @@ export async function providersCommand(ctx: Ctx): Promise<number> {
             return 0;
         }
         case "edit": {
-            if (!idArg) throw new UsageError("usage: jarvis providers edit <id> [--base-url …] [--auth-mode …] [--flavor …] [--timeout ms] [--enabled|--disabled] [--api-key-stdin|--api-key-from-env NAME] [claude-cli: --binary PATH --default-model M --extra-args ‹flags› --builtin-tools A,B --max-concurrent N --fallback-model ref]");
+            if (!idArg) throw new UsageError("usage: jarvis providers edit <id> [--base-url …] [--auth-mode …] [--flavor …] [--timeout ms] [--enabled|--disabled] [--api-key-stdin|--api-key-from-env NAME] [claude-cli: --binary PATH --default-model M --extra-args ‹flags› --pass-env A,B --idle-timeout ms --max-concurrent N --fallback-model ref]");
             const cfg = getConfig(adminOpts(ctx));
             const cur = cfg.providers.find(p => p.id === idArg);
             if (!cur) throw new UsageError(`Unknown provider "${idArg}"`);

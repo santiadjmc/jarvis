@@ -263,6 +263,13 @@ CREATE TABLE claude_cli_sessions (
 CREATE INDEX idx_claude_cli_sessions_updated ON claude_cli_sessions(updated_at);
 `,
     },
+    {
+        version: 9,
+        name: "claude cli session tool set",
+        sql: `
+ALTER TABLE claude_cli_sessions ADD COLUMN tools_hash TEXT NOT NULL DEFAULT '';
+`,
+    },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

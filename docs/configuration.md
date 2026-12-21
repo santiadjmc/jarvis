@@ -49,19 +49,21 @@ Model refs are `<provider>/<model>` where the model is anything `claude --model`
 | --- | --- | --- |
 | `binaryPath` | `claude` from `PATH` | Path to the Claude Code binary. |
 | `defaultModel` | `haiku` | Model used by the health probe. |
-| `extraArgs` | `[]` | Extra flags appended to every `claude` call. |
-| `allowedBuiltinTools` | `[]` | Claude Code built-in tools to allow (for example `["Read", "Grep"]`). Everything else, including `Bash`, `Edit`, `Write` and `WebFetch`, stays disabled. |
+| `extraArgs` | `[]` | Extra flags for every `claude` call. Only `--effort`, `--fallback-model`, `--max-budget-usd`, `--autocompact` and `--name` are accepted; anything that touches permissions, tools, MCP, settings, prompts, sessions or the model is rejected when the config loads. |
+| `passEnv` | `[]` | Names of extra environment variables to pass to `claude` (for example `["HTTPS_PROXY"]`). Reserved names (`NODE_OPTIONS`, `ANTHROPIC_*`, `CLAUDE_CODE_*`, `JARVIS_*`, `OTEL_*` and similar) are refused. |
+| `idleTimeoutMs` | `120000` | Stop a run that prints nothing for this long (`0` turns it off). The timer is paused while a Jarvis tool call is running, so approvals can take as long as they need. |
 | `maxConcurrent` | `2` | Maximum simultaneous `claude` processes; further runs wait. |
 | `timeoutMs` | `600000` | Per-process timeout, approval waits included. The process group is killed when it expires. |
 | `fallbackModel` | *(off)* | `<provider>/<model>` to answer instead when the usage or rate limit is hit before any output. |
 
 How it behaves:
 
-- **Sessions.** Each Jarvis conversation maps to one Claude CLI session (stored in the `claude_cli_sessions` table). Later turns resume it and send only the new message. If the session is gone, or the conversation was continued by another model in between, Jarvis starts a new session and replays a compact transcript. Subagent runs get their own sessions.
-- **Tools.** Jarvis tools reach Claude through a local MCP server bound to `127.0.0.1` with a random per-run token, so every call goes through the normal tool registry, approval prompts, autonomy rules and device tools. Claude Code's own tools are off unless listed in `allowedBuiltinTools`.
+- **Sessions.** Each Jarvis conversation maps to one Claude CLI session (stored in the `claude_cli_sessions` table). Later turns resume it and send only the new message. If the session is gone (Jarvis checks that Claude's transcript file still exists before resuming), the conversation was continued by another model in between, or the set of tools changed, Jarvis starts a new session and replays a compact transcript. Subagent runs get their own sessions.
+- **Tools.** Jarvis tools reach Claude through a local MCP server bound to `127.0.0.1` with a random per-run token, so every call goes through the normal tool registry, approval prompts, autonomy rules and device tools. Claude Code's own tools (`Bash`, `Edit`, `Write`, `Read`, `WebFetch`, background and cron tools, and so on) are always off, so nothing Claude does can skip Jarvis's policy, approvals and logging. With a large tool set Jarvis keeps Claude's read-only `ToolSearch` so tool schemas load on demand instead of filling every prompt. Settings, hooks, plugins, CLAUDE.md files and Claude's auto-memory are switched off for these runs. `allowedBuiltinTools` from older configs is ignored.
 - **Limits and errors.** A usage limit, rate limit, missing login or missing binary is reported as a plain message (with the reset time when the CLI gives one). `jarvis providers test` and the models screen run a tiny prompt and report the CLI version and login state.
 - **Not supported.** Embeddings (the embedding role refuses this provider) and sampling options such as temperature; Claude Code's own system prompt is replaced by Jarvis's.
-- **Environment.** `JARVIS_*`, `AI_*`, `ANTHROPIC_*` and `OPENAI_*` variables are not passed to the subprocess, so an `ANTHROPIC_API_KEY` in the server environment never switches the CLI to API billing.
+- **Environment.** The subprocess gets an allowlist only (`PATH`, `HOME`, `USER`, `LANG`/`LC_*`, `TERM`, `TMPDIR`, `TZ`, `XDG_*`, `CLAUDE_CONFIG_DIR` and the Windows basics) plus whatever you list in `passEnv`. API keys, tokens, proxy and routing variables, `NODE_OPTIONS`, `DEBUG` and `OTEL_*` are never inherited, so an `ANTHROPIC_API_KEY` in the server environment cannot switch the CLI to API billing.
+- **Safety nets.** A run that prints a single line over 8 MiB, or more than 32 MiB in total, is stopped. If the usage limit is hit after a tool already ran, the turn is not retried on the fallback model (that would repeat the tool's effects) and you get a plain error instead. Claude Code 2.1.299 or newer is required.
 
 > **Changing the embedding model:** every memory vector is stored with the model that produced it, and recall only compares vectors from the current embedding model, so two models never mix. After the `embedding` role changes, Jarvis re-embeds in the background (rate limited, resumable, progress in the log). `jarvis data reembed` does the same from the CLI, and `--dry-run` shows what is pending.
 

@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { checkExtraArgs } from "../ai/providers/claudeCli/extraArgs";
+import { passEnvProblem } from "../ai/providers/claudeCli/env";
 
 export const PROVIDER_TYPES = ["anthropic", "openai", "openai-compatible", "claude-cli"] as const;
 export type ProviderType = (typeof PROVIDER_TYPES)[number];
@@ -25,10 +27,14 @@ const providerId = z.string().regex(/^[a-z0-9][a-z0-9_-]*$/, "provider id must b
 const envName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be an environment variable NAME (e.g. JARVIS_PROVIDER_OPENAI_API_KEY), not the secret itself");
 
 function defaultKeylessAuth(value: unknown): unknown {
-    if (value && typeof value === "object" && (value as { type?: unknown }).type === "claude-cli" && (value as { authMode?: unknown }).authMode === undefined) {
-        return { ...value, authMode: "none" };
+    if (!value || typeof value !== "object") return value;
+    let out = value as Record<string, unknown>;
+    if ("allowedBuiltinTools" in out) {
+        const { allowedBuiltinTools: _dropped, ...rest } = out;
+        out = rest;
     }
-    return value;
+    if (out.type === "claude-cli" && out.authMode === undefined) out = { ...out, authMode: "none" };
+    return out;
 }
 
 const ProviderObject = z.object({
@@ -48,7 +54,8 @@ const ProviderObject = z.object({
     binaryPath: z.string().min(1).optional(),
     defaultModel: z.string().min(1).optional(),
     extraArgs: z.array(z.string()).optional(),
-    allowedBuiltinTools: z.array(z.string().min(1)).optional(),
+    passEnv: z.array(z.string().min(1)).optional(),
+    idleTimeoutMs: z.number().int().nonnegative().optional(),
     maxConcurrent: z.number().int().positive().max(16).optional(),
     fallbackModel: modelRefField().optional(),
 });
@@ -64,8 +71,13 @@ export const ProviderSchema = z.preprocess(defaultKeylessAuth, ProviderObject.su
         if (p.authMode !== "none") ctx.addIssue({ code: "custom", path: ["authMode"], message: "claude-cli providers use the local claude login; authMode must be \"none\"" });
         if (p.apiKeyEnv) ctx.addIssue({ code: "custom", path: ["apiKeyEnv"], message: "claude-cli providers take no API key" });
         if (p.baseUrl) ctx.addIssue({ code: "custom", path: ["baseUrl"], message: "claude-cli providers do not use a base URL" });
-    } else if (p.binaryPath || p.defaultModel || p.extraArgs || p.allowedBuiltinTools || p.maxConcurrent || p.fallbackModel) {
-        ctx.addIssue({ code: "custom", path: ["type"], message: "binaryPath, defaultModel, extraArgs, allowedBuiltinTools, maxConcurrent and fallbackModel only apply to claude-cli providers" });
+        for (const problem of checkExtraArgs(p.extraArgs ?? [])) ctx.addIssue({ code: "custom", path: ["extraArgs"], message: problem });
+        for (const name of p.passEnv ?? []) {
+            const problem = passEnvProblem(name);
+            if (problem) ctx.addIssue({ code: "custom", path: ["passEnv"], message: problem });
+        }
+    } else if (p.binaryPath || p.defaultModel || p.extraArgs || p.passEnv || p.idleTimeoutMs !== undefined || p.maxConcurrent || p.fallbackModel) {
+        ctx.addIssue({ code: "custom", path: ["type"], message: "binaryPath, defaultModel, extraArgs, passEnv, idleTimeoutMs, maxConcurrent and fallbackModel only apply to claude-cli providers" });
     }
     if (p.type === "anthropic" && p.authMode === "none") {
         ctx.addIssue({ code: "custom", path: ["authMode"], message: "anthropic providers require authMode \"api-key\"" });

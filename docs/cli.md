@@ -18,12 +18,12 @@ The CLI edits files on disk, so a running server picks up most changes only afte
 
 ```bash
 npm run jarvis -- providers add --type anthropic --id claude --api-key-stdin <<< "$KEY"
-npm run jarvis -- providers add --type claude-cli --id claude-cli --binary /usr/local/bin/claude --builtin-tools Read,Grep --fallback-model local/llama3.2
+npm run jarvis -- providers add --type claude-cli --id claude-cli --binary /usr/local/bin/claude --fallback-model local/llama3.2
 npm run jarvis -- models roles --fast claude/claude-sonnet-5-5 --embedding local/nomic-embed-text
 npm run jarvis -- data reembed --dry-run
 npm run jarvis -- status --json
 ```
 
-`providers add|edit` with `--type claude-cli` also accepts `--binary PATH`, `--default-model M`, `--extra-args "<flags>"`, `--builtin-tools A,B`, `--max-concurrent N`, `--timeout MS` and `--fallback-model <provider>/<model>`. See [configuration](configuration.md#claude-subscription-claude-cli-provider).
+`providers add|edit` with `--type claude-cli` also accepts `--binary PATH`, `--default-model M`, `--extra-args "<flags>"`, `--pass-env A,B`, `--idle-timeout MS`, `--max-concurrent N`, `--timeout MS` and `--fallback-model <provider>/<model>`. See [configuration](configuration.md#claude-subscription-claude-cli-provider).
 
 Every setting you can change with `config` is documented in [configuration](configuration.md).

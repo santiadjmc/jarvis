@@ -13,7 +13,7 @@ export const OPTIONS = {
     "max-concurrent": { type: "string" }, "queue-max": { type: "string" }, "max-depth": { type: "string" },
     env: { type: "string" }, config: { type: "string" },
     id: { type: "string" }, type: { type: "string" }, "base-url": { type: "string" }, "auth-mode": { type: "string" }, flavor: { type: "string" },
-    binary: { type: "string" }, "default-model": { type: "string" }, "extra-args": { type: "string" }, "builtin-tools": { type: "string" }, "fallback-model": { type: "string" },
+    binary: { type: "string" }, "default-model": { type: "string" }, "extra-args": { type: "string" }, "builtin-tools": { type: "string" }, "pass-env": { type: "string" }, "idle-timeout": { type: "string" }, "fallback-model": { type: "string" },
     "api-key": { type: "string" }, "api-key-from-env": { type: "string" }, "api-key-env": { type: "string" }, timeout: { type: "string" },
     provider: { type: "string" }, alias: { type: "string" }, role: { type: "string" }, model: { type: "string" }, context: { type: "string" }, capabilities: { type: "string" },
     fast: { type: "string" }, deep: { type: "string" }, embedding: { type: "string" }, subagent: { type: "string" },

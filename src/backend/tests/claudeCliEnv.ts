@@ -18,12 +18,13 @@ process.env.JARVIS_MASTER_KEY = MASTER_KEY;
 process.env.JARVIS_ROUTING = "always_fast";
 process.env.JARVIS_MEMORY_AUTOLOAD = "0";
 process.env.FAKE_DIR = fakeDir;
+process.env.CLAUDE_CONFIG_DIR = join(dataDir, "claude-config");
 process.env.CORS_ORIGINS = "";
 delete process.env.TRUST_PROXY;
 
 writeFileSync(configFile, JSON.stringify({
     version: 1,
-    providers: [{ id: "claude", type: "claude-cli", authMode: "none", enabled: true, flavor: "auto", binaryPath: binary }],
+    providers: [{ id: "claude", type: "claude-cli", authMode: "none", enabled: true, flavor: "auto", binaryPath: binary, passEnv: ["FAKE_DIR"] }],
     models: [
         { ref: "claude/sonnet", capabilities: ["chat", "tools"] },
         { ref: "claude/opus", capabilities: ["chat", "tools"] },
