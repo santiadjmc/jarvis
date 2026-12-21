@@ -102,7 +102,7 @@ export async function runDoctor(ctx: Ctx, opts: { offline?: boolean } = {}): Pro
             if (opts.offline) { add(`provider:${p.id}`, "skip", `${p.id}: connection test skipped (--offline)`); continue; }
             try {
                 const r = await testProvider(p.id, adminOpts(ctx));
-                add(`provider:${p.id}`, r.ok ? "ok" : "fail", r.ok ? `${p.id}: reachable in ${r.latencyMs} ms` : `${p.id}: ${r.error}`, r.ok ? undefined : "Check the base URL, key and that the server is running (`jarvis providers test`).");
+                add(`provider:${p.id}`, r.ok ? "ok" : "fail", r.ok ? `${p.id}: reachable in ${r.latencyMs} ms${r.detail ? ` (${r.detail})` : ""}` : `${p.id}: ${r.error}`, r.ok ? undefined : "Check the base URL, key and that the server is running (`jarvis providers test`).");
             } catch (e: any) { add(`provider:${p.id}`, "fail", `${p.id}: ${e.message}`); }
         }
         if (cfg.models.length === 0) add("models", "warn", "No models are configured, so the app has nothing to choose from", "Run `jarvis models discover` to list what your providers offer, then `jarvis models add <provider/model>` and `jarvis models roles --fast <ref>`.");

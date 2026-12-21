@@ -13,7 +13,7 @@ function toEntry(providerId: string, m: DiscoveredModel): ModelEntry {
     return {
         ref: `${providerId}/${m.id}`,
         ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}),
-        capabilities: m.kind === "embedding" ? ["embedding"] : m.kind === "chat" ? ["chat"] : [],
+        capabilities: m.capabilities ?? (m.kind === "embedding" ? ["embedding"] : m.kind === "chat" ? ["chat"] : []),
     };
 }
 
