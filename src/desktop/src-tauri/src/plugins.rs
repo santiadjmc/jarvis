@@ -6,6 +6,7 @@ pub fn register(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
     builder
         .plugin(logging())
         .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
 }
 

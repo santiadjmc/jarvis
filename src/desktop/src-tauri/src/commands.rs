@@ -4,6 +4,7 @@ use serde::Serialize;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
 use tauri::{AppHandle, State};
 
+use crate::attachments::{self, AttachmentError, Uploaded};
 use crate::connection::{
     self, ConnectError, ConnectOptions, Credentials, EventSink, LinkState, SendError, StatusEvent,
 };
@@ -13,16 +14,22 @@ use crate::store;
 
 #[derive(Debug, Serialize)]
 pub struct CommandError {
-    code: &'static str,
+    code: String,
     message: String,
 }
 
 impl CommandError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
-            code,
+            code: code.into(),
             message: message.into(),
         }
+    }
+}
+
+impl From<AttachmentError> for CommandError {
+    fn from(error: AttachmentError) -> Self {
+        Self::new(error.code(), error.to_string())
     }
 }
 
@@ -286,4 +293,51 @@ pub fn connection_send_audio(
     with_handle(&state, |handle| {
         handle.send_audio(&request_id, seq, &payload)
     })
+}
+
+fn active_credentials(state: &State<'_, AppState>) -> CommandResult<Credentials> {
+    let guard = state.connection.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .as_ref()
+        .map(|handle| handle.credentials().clone())
+        .ok_or_else(|| CommandError::new("not_connected", SendError::NotConnected.to_string()))
+}
+
+#[tauri::command]
+pub async fn attachment_upload(
+    state: State<'_, AppState>,
+    request: Request<'_>,
+) -> CommandResult<Uploaded> {
+    let header = |name: &str| {
+        request
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string)
+    };
+    let name = header("x-file-name")
+        .map(|raw| decode_name(&raw))
+        .unwrap_or_default();
+    let mime = header("x-file-mime").unwrap_or_default();
+    let body = raw_body(&request)?;
+    let credentials = active_credentials(&state)?;
+    let uploaded = attachments::upload(&state.http, &credentials, &name, &mime, body).await?;
+    Ok(uploaded)
+}
+
+#[tauri::command]
+pub async fn attachment_fetch(
+    state: State<'_, AppState>,
+    reference: String,
+) -> CommandResult<tauri::ipc::Response> {
+    let credentials = active_credentials(&state)?;
+    let bytes = attachments::download(&state.http, &credentials, &reference).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+fn decode_name(raw: &str) -> String {
+    url::form_urlencoded::parse(format!("n={}", raw.replace('+', "%2B")).as_bytes())
+        .next()
+        .map(|(_, value)| value.into_owned())
+        .unwrap_or_default()
 }
