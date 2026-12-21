@@ -3,6 +3,7 @@ import { useStore } from "zustand";
 import type { ImageLoader } from "@/lib/attachmentImages";
 import type { NativeBridge } from "@/lib/bridge";
 import type { AgendaState, AgendaStore } from "./agendaStore";
+import type { BriefingState, BriefingStore } from "./briefingStore";
 import type { CatalogState, CatalogStore } from "./catalogStore";
 import type { ChatState, ChatStore } from "./chatStore";
 import type { ConnectionState, ConnectionStore } from "./connectionStore";
@@ -14,6 +15,8 @@ import type { SessionsState, SessionsStore } from "./sessionsStore";
 import type { SubagentsState, SubagentsStore } from "./subagentsStore";
 import type { UiState, UiStore } from "./uiStore";
 import type { VoiceState, VoiceStore } from "./voiceStore";
+import type { WeatherState, WeatherStore } from "./weatherStore";
+import type { WidgetsState, WidgetsStore } from "./widgetsStore";
 
 export interface Stores {
   connection: ConnectionStore;
@@ -30,6 +33,9 @@ export interface Stores {
   agenda: AgendaStore;
   desktop: DesktopStore;
   voice: VoiceStore;
+  weather: WeatherStore;
+  widgets: WidgetsStore;
+  briefing: BriefingStore;
 }
 
 export const StoresContext = createContext<Stores | null>(null);
@@ -142,4 +148,28 @@ export function useVoice<T>(selector: (state: VoiceState) => T): T {
 
 export function useVoiceStore(): VoiceStore {
   return useStores().voice;
+}
+
+export function useWeather<T>(selector: (state: WeatherState) => T): T {
+  return useStore(useStores().weather, selector);
+}
+
+export function useWeatherStore(): WeatherStore {
+  return useStores().weather;
+}
+
+export function useWidgets<T>(selector: (state: WidgetsState) => T): T {
+  return useStore(useStores().widgets, selector);
+}
+
+export function useWidgetsStore(): WidgetsStore {
+  return useStores().widgets;
+}
+
+export function useBriefing<T>(selector: (state: BriefingState) => T): T {
+  return useStore(useStores().briefing, selector);
+}
+
+export function useBriefingStore(): BriefingStore {
+  return useStores().briefing;
 }

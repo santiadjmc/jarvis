@@ -10,6 +10,7 @@ import {
   CircleAlert,
   CircleCheck,
   Clock,
+  CloudSun,
   ClipboardPaste,
   Copy,
   Cpu,
@@ -28,8 +29,10 @@ import {
   MessageSquarePlus,
   Mic,
   Minus,
+  Moon,
   Paperclip,
   Pencil,
+  Pin,
   Plug,
   Plus,
   RefreshCw,
@@ -40,6 +43,7 @@ import {
   Settings,
   ShieldAlert,
   Sparkles,
+  Sunrise,
   Square,
   Trash2,
   TriangleAlert,
@@ -107,6 +111,10 @@ const ICONS = {
   download: Download,
   external: ExternalLink,
   speaker: Volume2,
+  sunrise: Sunrise,
+  moon: Moon,
+  weather: CloudSun,
+  pin: Pin,
 } as const;
 
 export type IconName = keyof typeof ICONS;

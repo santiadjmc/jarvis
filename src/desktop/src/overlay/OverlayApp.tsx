@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { HoloCore } from "@/components/core/HoloCore";
 import { useCoreIntensity } from "@/components/core/useCoreIntensity";
 import { useSystemReducedMotion } from "@/components/core/useReducedMotion";
+import { BriefingCard } from "@/components/briefing/BriefingCard";
 import { ApprovalCard } from "@/components/presence/ApprovalCard";
 import { QuickInput } from "@/components/presence/QuickInput";
 import { tailText, usePresence } from "@/components/presence/usePresence";
@@ -272,6 +273,7 @@ export function OverlayView() {
       </header>
 
       <div className="overlay__body">
+        <BriefingCard compact />
         {needsSetup ? (
           <p className="overlay__note">
             Jarvis is not connected. Open the app to set up or reconnect.

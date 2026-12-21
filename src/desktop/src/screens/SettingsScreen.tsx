@@ -10,8 +10,10 @@ import {
   StatusPill,
   Switch,
 } from "@/components/ui";
+import { BriefingsSection } from "@/screens/BriefingsSection";
 import { DesktopSection } from "@/screens/DesktopSection";
 import { VoiceSection } from "@/screens/VoiceSection";
+import { WidgetsSection } from "@/screens/WidgetsSection";
 import { checkServerAddress } from "@/lib/address";
 import { hostLabel } from "@/lib/format";
 import { createNotifier } from "@/lib/notify";
@@ -366,6 +368,8 @@ export function SettingsScreen() {
         <AppearanceSection />
         <NotificationsSection />
         <DesktopSection />
+        <WidgetsSection />
+        <BriefingsSection />
         <SafetySection />
         <IntegrationsSection />
         <VoiceSection />

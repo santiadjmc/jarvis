@@ -12,8 +12,8 @@ afterEach(() => {
   harness = null;
 });
 
-async function boot(fixtures: ScreenFixtures = {}) {
-  return (harness = await createHarness({ autoReply: screenReplies(fixtures) }));
+async function boot(fixtures: ScreenFixtures = {}, connected: Record<string, unknown> = {}) {
+  return (harness = await createHarness({ autoReply: screenReplies(fixtures), connected }));
 }
 
 const sent = (h: Harness, type: string) =>
@@ -27,6 +27,38 @@ describe("server store", () => {
     expect(h.stores.server.getState().autoApprove).toBe(false);
     h.emit({ type: "config_response", key: "model", value: "x" });
     expect(h.stores.server.getState().autoApprove).toBe(false);
+  });
+
+  it("shows the autonomy level the server announces, read only", async () => {
+    const h = await boot({}, { autonomy: "full" });
+    expect(h.stores.server.getState().autonomy).toBe("full");
+    h.emit({ type: "config_response", key: "autonomy", value: "ask" });
+    expect(h.stores.server.getState().autonomy).toBe("ask");
+    h.emit({ type: "config_response", key: "autonomy", value: "on" });
+    expect(h.stores.server.getState().autonomy).toBe("on");
+    h.emit({ type: "config_response", key: "autonomy", value: "everything" });
+    expect(h.stores.server.getState().autonomy).toBe("on");
+  });
+
+  it("does not let the old boolean overwrite a known level", async () => {
+    const h = await boot({ autoApprove: true }, { autonomy: "full" });
+    await vi.waitFor(() => expect(h.stores.server.getState().autoApprove).toBe(true));
+    h.emit({ type: "config_response", key: "autoApprove", value: true });
+    expect(h.stores.server.getState().autonomy).toBe("full");
+  });
+
+  it("works out the level from the boolean on a server that predates levels", async () => {
+    const h = await boot({ autoApprove: true });
+    await vi.waitFor(() => expect(h.stores.server.getState().autonomy).toBe("on"));
+    h.emit({ type: "config_response", key: "autoApprove", value: false });
+    expect(h.stores.server.getState().autonomy).toBe("ask");
+  });
+
+  it("forgets the level when the connection is lost", async () => {
+    const h = await boot({}, { autonomy: "on" });
+    expect(h.stores.server.getState().autonomy).toBe("on");
+    h.fake.emitStatus({ state: "reconnecting", willReconnect: true });
+    await vi.waitFor(() => expect(h.stores.server.getState().autonomy).toBeNull());
   });
 
   it("changes autonomy and reports a refusal", async () => {

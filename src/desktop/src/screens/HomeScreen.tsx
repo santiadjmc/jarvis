@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { BriefingCard } from "@/components/briefing/BriefingCard";
+import { WidgetStrip } from "@/components/widgets/WidgetStrip";
 import { Button, Empty, Icon, Note, Panel, StatusPill } from "@/components/ui";
 import {
   clockTime,
@@ -13,6 +15,7 @@ import {
 import {
   useAgenda,
   useAgendaStore,
+  useBriefingStore,
   useCatalog,
   useChatStore,
   useConnection,
@@ -22,6 +25,7 @@ import {
   useSubagents,
   useUiStore,
 } from "@/state/context";
+import { autonomyLabel } from "@/lib/widgetData";
 import { PROACTIVE_SESSION_ID } from "@/state/sessionsStore";
 import { isActive } from "@/state/subagentsStore";
 
@@ -192,7 +196,7 @@ function Status() {
   const running = useSubagents(
     (state) => Object.values(state.runs).filter((run) => isActive(run.status)).length,
   );
-  const autoApprove = useServer((state) => state.autoApprove);
+  const autonomy = useServer((state) => state.autonomy);
   const google = useServer((state) => state.google);
   if (!connected) return null;
   return (
@@ -224,9 +228,7 @@ function Status() {
         </div>
         <div className="facts__row">
           <dt>Autonomy</dt>
-          <dd>
-            {autoApprove === null ? "Unknown" : autoApprove ? "Full autonomous" : "Asks first"}
-          </dd>
+          <dd>{autonomyLabel(autonomy)}</dd>
         </div>
         {google !== null ? (
           <div className="facts__row">
@@ -250,6 +252,7 @@ function Status() {
 
 export function HomeScreen() {
   const agenda = useAgendaStore();
+  const briefing = useBriefingStore();
   const connected = useConnection((state) => state.connected);
   const now = useClock();
 
@@ -273,8 +276,21 @@ export function HomeScreen() {
             })}
           </p>
         </div>
-        <StatusPill tone="success">Connected</StatusPill>
+        <div className="home__header-actions">
+          <Button
+            size="sm"
+            icon={<Icon name="sunrise" size={14} />}
+            onClick={() => void briefing.getState().briefNow()}
+          >
+            Brief me now
+          </Button>
+          <StatusPill tone="success">Connected</StatusPill>
+        </div>
       </header>
+      <div className="home__briefing">
+        <BriefingCard />
+      </div>
+      <WidgetStrip className="home__strip" />
       <div className="home__grid">
         <Today now={now} />
         <div className="home__stack">

@@ -2,6 +2,7 @@ use tauri::{Emitter, Manager};
 
 mod attachments;
 mod backoff;
+mod briefing;
 mod commands;
 mod connection;
 mod desktop_commands;
@@ -20,6 +21,8 @@ mod state;
 mod store;
 mod tray;
 mod voice;
+mod widgets;
+mod widgets_commands;
 
 pub use attachments::{
     build_client, download, encode_name, http_base, upload, valid_ref, AttachmentError, Uploaded,
@@ -62,6 +65,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(overlay::OverlayState::with_positions(
         settings::load_positions(&handle),
     ));
+    app.manage(widgets::WidgetState::new(widgets::load_positions(&handle)));
     app.manage(tray::TrayHandles::new());
     app.manage(shell::ShellState::default());
 
@@ -75,6 +79,13 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         log::info!("no system tray is available on this desktop");
     }
+    let launch = widgets::launch_settings(widgets::load(&handle));
+    if launch != widgets::load(&handle) {
+        widgets::save(&handle, &launch);
+    }
+    tray::sync_widgets(&handle, &launch);
+    widgets::apply(&handle);
+    app.manage(briefing::service::BriefingService::start(&handle));
     let status = app.state::<service::HotkeyService>().start(&handle);
     if let Some(accelerator) = voice.settings().talk_shortcut {
         match hotkey::Chord::parse(&accelerator) {
@@ -128,6 +139,8 @@ fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
             overlay::hide(app);
         }
         (overlay::LABEL, tauri::WindowEvent::Focused(false)) => overlay::on_blur(app),
+        (widgets::LABEL, tauri::WindowEvent::Moved(_)) => widgets::on_moved(app),
+        (widgets::LABEL, tauri::WindowEvent::Destroyed) => widgets::on_destroyed(app),
         _ => {}
     }
 }
@@ -166,6 +179,21 @@ pub fn run() {
             desktop_commands::overlay_toggle,
             desktop_commands::window_show_main,
             desktop_commands::tray_set_state,
+            widgets_commands::widgets_get,
+            widgets_commands::widgets_set,
+            widgets_commands::widgets_resize,
+            widgets_commands::widgets_monitors,
+            widgets_commands::widgets_feed_set,
+            widgets_commands::widgets_feed_get,
+            briefing::commands::briefing_settings_get,
+            briefing::commands::briefing_settings_set,
+            briefing::commands::briefing_ready,
+            briefing::commands::briefing_quiet_now,
+            briefing::commands::briefing_now,
+            briefing::commands::briefing_publish,
+            briefing::commands::briefing_current,
+            briefing::commands::briefing_dismiss,
+            briefing::commands::briefing_snooze,
             voice::commands::voice_state,
             voice::commands::voice_settings_get,
             voice::commands::voice_settings_set,

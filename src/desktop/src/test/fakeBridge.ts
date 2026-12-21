@@ -9,7 +9,9 @@ import type {
   UploadedAttachment,
 } from "@/lib/bridge";
 import { createBrowserDesktop, type DesktopApi } from "@/lib/desktop";
+import { createBrowserBriefing, type BriefingApi } from "@/lib/briefing";
 import { createBrowserVoice, type VoiceApi } from "@/lib/voice";
+import { createBrowserWidgets, type WidgetsApi } from "@/lib/widgets";
 
 export const CONNECTED_FRAME = JSON.stringify({
   type: "connected",
@@ -38,7 +40,7 @@ export interface FakeBridge {
   bridge: NativeBridge;
   emit(event: BridgeEvent): void;
   emitStatus(overrides: Partial<StatusEvent>): void;
-  open(): void;
+  open(connected?: Record<string, unknown>): void;
   requests: ConnectRequest[];
   handlers: Array<(event: BridgeEvent) => void>;
   sent: string[];
@@ -64,6 +66,8 @@ export interface FakeOptions {
   attachmentBytes?: Uint8Array;
   desktop?: Partial<DesktopApi>;
   voice?: Partial<VoiceApi>;
+  widgets?: Partial<WidgetsApi>;
+  briefing?: Partial<BriefingApi>;
 }
 
 export function createFakeBridge(options: FakeOptions = {}): FakeBridge {
@@ -113,6 +117,8 @@ export function createFakeBridge(options: FakeOptions = {}): FakeBridge {
       options.attachmentBytes ?? new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
     desktop: { ...createBrowserDesktop(), ...options.desktop },
     voice: { ...createBrowserVoice(), ...options.voice },
+    widgets: { ...createBrowserWidgets(), ...options.widgets },
+    briefing: { ...createBrowserBriefing(), ...options.briefing },
     openExternal: async (url) => {
       opened.push(url);
     },
@@ -128,9 +134,12 @@ export function createFakeBridge(options: FakeOptions = {}): FakeBridge {
     bridge,
     emit,
     emitStatus,
-    open() {
+    open(connected = {}) {
       emitStatus({ state: "open" });
-      emit({ kind: "text", data: CONNECTED_FRAME });
+      emit({
+        kind: "text",
+        data: JSON.stringify({ ...JSON.parse(CONNECTED_FRAME), ...connected }),
+      });
     },
     requests,
     handlers,

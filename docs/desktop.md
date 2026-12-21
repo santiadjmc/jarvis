@@ -15,10 +15,12 @@ The desktop app lives in `src/desktop`. It is built with Tauri 2, React and Type
 - **Settings**: server address, the "Allow insecure LAN" switch and key re-entry; appearance; system notifications for proactive messages; the summon shortcut, overlay, tray and startup options; full autonomous mode (admin key); the Google account connect flow.
 
 - **Voice**: talk to Jarvis from the app with a wake word ("Hey Jarvis" by default), push to talk, or both. See [Voice](#voice).
+- **Widgets**: small glanceable tiles (what is next, weather, status, voice, the latest message from Jarvis) in an optional always-on-top window and as a strip on Home and Presence. See [Widgets](#widgets).
+- **Briefings**: a morning briefing and an optional evening wrap-up at the times you choose, as a notification and a card, optionally read aloud. See [Briefings](#briefings).
 
 Adding or editing providers and API keys is done with the [CLI](cli.md), not in the app, so keys never pass through it. The Models screen shows the command to use.
 
-The memory, stats and schedule views need a server that has the `data_stats`, `memories_list`, `memory_delete` and `agenda_get` messages. Stats, memories and delete need the admin key; the schedule needs history access. Against an older server the app says so instead of failing.
+The memory, stats and schedule views need a server that has the `data_stats`, `memories_list`, `memory_delete` and `agenda_get` messages; the weather widget and the weather line in briefings need `weather_get`. Stats, memories and delete need the admin key; the schedule needs history access. Against an older server the app says so instead of failing.
 
 ## Requirements
 
@@ -111,6 +113,41 @@ Privacy: the microphone is closed unless the wake word is on or you are holding 
 
 Microphone permission: macOS asks the first time and lists Jarvis under System Settings, Privacy & Security, Microphone; Windows needs "Let desktop apps access your microphone" in Privacy & security; on Linux the sound server decides. A blocked microphone is reported with the place to fix it.
 
+## Widgets
+
+Widgets are small tiles that stay out of the way. Pick them in Settings, under Widgets:
+
+- **Up next**: your next event and tasks, with a countdown.
+- **Weather**: current conditions, from your server (it uses the free wttr.in service, the same one Jarvis uses when you ask about the weather). Set a place under Widgets, or leave it empty to let the server guess from its address. Off by default.
+- **Status**: connection, the fast model, running subagents and the autonomy level. Read only: nothing in a widget changes a setting.
+- **Voice**: whether Jarvis is listening, transcribing or speaking, and whether the microphone is open.
+- **Latest from Jarvis**: the newest proactive message.
+
+They show up in two places. The **strip** sits on Home and Presence (switch it off with "Show widgets on Home and Presence"). The **widget window** is a frameless, transparent window you can keep on your desktop:
+
+- Drag it by the thin bar at the top. Drop it within a short distance of a screen corner and it pins there; drop it anywhere else and it stays where you put it. Or choose one of eight edges and corners in Settings.
+- It remembers where it was, per monitor, and picks the display you choose (the main display by default). If that display is unplugged it moves to the main one.
+- "Keep it above other windows" and the opacity slider are in Settings. "Let clicks go through it" makes the window ignore the mouse; turn it off in Settings or from the tray menu ("Widgets click-through") to move or click it again.
+- "Show widgets" in the tray menu opens and closes it. "Open it when Jarvis starts" brings it back at the next launch; without it the window is closed again after a restart.
+
+The window only exists while it is shown, and nothing in it animates. It refreshes when something changes (a new event, a connection change, a voice state) plus a once-a-minute tick for countdowns and a five-minute refresh of the schedule.
+
+## Briefings
+
+A briefing is a short summary that Jarvis assembles from what the server already knows:
+
+- **Morning**: what is left on today's calendar, tasks due or overdue, new results from Jarvis you have not seen, proactive messages that failed in the last day, and the weather.
+- **Evening wrap-up**: tasks still open, what Jarvis finished today, new results and what tomorrow looks like.
+
+Turn them on under Briefings and set the times. Each one arrives as a system notification (unless notifications are paused or switched off here) and as a card on Home, Presence and the overlay, and in the widget window. The card has **Snooze 15 min**, **Snooze 1 hour** and **Dismiss**; a snoozed briefing comes back with fresh data. **Brief me now** (on Home, in Settings and in the tray menu) gives you one on demand.
+
+- **Quiet hours** (22:00 to 07:00 by default): a briefing that falls inside waits until quiet hours end, as long as that is the same day (a wrap-up that would land the next morning is skipped). Nothing is spoken or notified during quiet hours.
+- **Read briefings aloud** uses the voice you chose under Voice, local or server. It is off by default. It stays silent if "Read replies aloud" is set to never, while you are talking to Jarvis or Jarvis is already speaking, during quiet hours, while notifications are paused, and when the voice you picked is not installed or the server has no speech engine.
+- The clock runs on the Rust side and uses your computer's time zone, so a time such as 08:00 means 08:00 on your wall clock on both sides of a daylight saving change. A time that does not exist on the spring change day runs at the first minute after the gap; one that happens twice on the autumn day runs once, the first time.
+- A briefing is delivered once per day. If the app starts up to 90 minutes late it still delivers the one it missed; later than that it waits for the next day. A briefing that is due while the server is unreachable is held until the connection is back and dropped after three hours.
+
+The schedule, tasks and unread results come from the server's `agenda_get` and proactive messages; the weather comes from `weather_get`. Nothing is sent anywhere else.
+
 ## Shortcuts
 
 | Shortcut | Action |
@@ -128,7 +165,7 @@ Microphone permission: macOS asks the first time and lists Jarvis under System S
 ## Layout
 
 - `src/desktop/src`: React app (`screens`, `components`, `state` stores, `lib`).
-- `src/desktop/src-tauri`: Rust side (`connection`, `keychain`, `attachments`, `commands`, plus `hotkey`, `input`, `service`, `overlay`, `tray`, `settings` and `fanout` for the shortcut, overlay and tray, and `voice` for capture, wake word, speech to text, voices and the server speech flow) and its tests.
+- `src/desktop/src-tauri`: Rust side (`connection`, `keychain`, `attachments`, `commands`, plus `hotkey`, `input`, `service`, `overlay`, `tray`, `settings` and `fanout` for the shortcut, overlay and tray, and `voice` for capture, wake word, speech to text, voices and the server speech flow, `widgets` for the widget window, and `briefing` for the briefing clock) and its tests.
 - `src/desktop/e2e`: harness that runs the app's tests against a real backend.
 
 Tests and checks are in [testing](testing.md). Security notes for the IPC layer are in [security notes](security-notes.md).
