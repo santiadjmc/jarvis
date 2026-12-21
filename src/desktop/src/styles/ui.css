@@ -549,14 +549,8 @@
 .autonomy {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  align-items: flex-start;
-}
-
-.autonomy__controls {
-  display: flex;
-  flex-direction: column;
   gap: var(--space-2);
+  align-items: flex-start;
 }
 
 .autonomy__item[aria-checked="true"].autonomy__item--on {
@@ -574,6 +568,7 @@
 }
 
 .autonomy__ack {
+  accent-color: var(--alert);
   display: flex;
   align-items: center;
   gap: var(--space-2);

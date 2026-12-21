@@ -117,8 +117,8 @@ impl Autonomy {
     fn badge(self) -> Option<([u8; 3], f32)> {
         match self {
             Self::Ask => None,
-            Self::On => Some(([255, 184, 77], 5.0)),
-            Self::Full => Some(([255, 45, 85], 8.0)),
+            Self::On => Some(([255, 184, 77], 4.0)),
+            Self::Full => Some(([255, 45, 85], 6.0)),
         }
     }
 }
@@ -128,11 +128,7 @@ const BADGE_RING: [u8; 3] = [5, 11, 20];
 
 #[cfg(test)]
 pub fn icon_rgba(state: TrayState) -> Vec<u8> {
-    icon_rgba_with_mic(state, false)
-}
-
-pub fn icon_rgba_with_mic(state: TrayState, mic: bool) -> Vec<u8> {
-    icon_rgba_full(state, mic, None)
+    icon_rgba_full(state, false, None)
 }
 
 pub fn icon_rgba_full(state: TrayState, mic: bool, autonomy: Option<Autonomy>) -> Vec<u8> {
@@ -532,8 +528,8 @@ mod tests {
     #[test]
     fn the_mic_dot_changes_the_icon_without_changing_its_size() {
         for state in [TrayState::Idle, TrayState::Busy, TrayState::Offline] {
-            let plain = icon_rgba_with_mic(state, false);
-            let live = icon_rgba_with_mic(state, true);
+            let plain = icon_rgba_full(state, false, None);
+            let live = icon_rgba_full(state, true, None);
             assert_eq!(plain, icon_rgba(state));
             assert_eq!(plain.len(), live.len());
             assert_ne!(plain, live);
@@ -575,7 +571,7 @@ mod tests {
             .chunks(4)
             .filter(|p| p[0] == 255 && p[1] == 45 && p[2] == 85)
             .count();
-        assert!(red > 100);
+        assert!(red > 80);
         assert_eq!(full.len(), (SIZE * SIZE * 4) as usize);
     }
 

@@ -55,33 +55,29 @@ export function AutonomyControl() {
 
   return (
     <div className="autonomy" data-level={level ?? "unknown"}>
-      <div className="autonomy__text">
-        <p className="switch-row__label">Autonomy</p>
-        <p className="switch-row__hint">{hint}</p>
+      <p className="switch-row__label">Autonomy</p>
+      <div className="segmented" role="radiogroup" aria-label="Autonomy level">
+        {AUTONOMY_LEVELS.map((entry) => {
+          const raising = isRaise(level, entry.level);
+          return (
+            <button
+              key={entry.level}
+              type="button"
+              role="radio"
+              aria-checked={level === entry.level}
+              className={`segmented__item autonomy__item autonomy__item--${entry.level}`}
+              disabled={locked || (readOnly && raising)}
+              onClick={() => choose(entry.level)}
+            >
+              {entry.label}
+            </button>
+          );
+        })}
       </div>
-      <div className="autonomy__controls">
-        <div className="segmented" role="radiogroup" aria-label="Autonomy level">
-          {AUTONOMY_LEVELS.map((entry) => {
-            const raising = isRaise(level, entry.level);
-            return (
-              <button
-                key={entry.level}
-                type="button"
-                role="radio"
-                aria-checked={level === entry.level}
-                className={`segmented__item autonomy__item autonomy__item--${entry.level}`}
-                disabled={locked || (readOnly && raising)}
-                onClick={() => choose(entry.level)}
-              >
-                {entry.label}
-              </button>
-            );
-          })}
-        </div>
-        <p className="settings-block__hint">
-          Lower it any time with {shortcutLabel("autonomyAsk", platform)} or from the tray menu.
-        </p>
-      </div>
+      <p className="switch-row__hint">{hint}</p>
+      <p className="settings-block__hint">
+        Lower it any time with {shortcutLabel("autonomyAsk", platform)} or from the tray menu.
+      </p>
       {error ? (
         <Note tone="danger" title="Could not change autonomy">
           {error}
