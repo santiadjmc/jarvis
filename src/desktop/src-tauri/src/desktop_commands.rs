@@ -8,7 +8,7 @@ use crate::overlay;
 use crate::service::{HotkeyService, HotkeyStatus, RebindError};
 use crate::settings::{self, DesktopSettings, SettingsPatch};
 use crate::shell::{self, SETTINGS_CHANGED};
-use crate::tray::{self, TrayHandles, TrayState};
+use crate::tray::{self, Autonomy, TrayHandles, TrayState};
 
 type CommandResult<T> = Result<T, CommandError>;
 
@@ -130,4 +130,9 @@ pub fn window_show_main(app: AppHandle, view: Option<String>) {
 #[tauri::command]
 pub fn tray_set_state(app: AppHandle, state: TrayState) {
     tray::set_state(&app, state);
+}
+
+#[tauri::command]
+pub fn tray_set_autonomy(app: AppHandle, level: Option<Autonomy>) {
+    tray::set_autonomy(&app, level);
 }

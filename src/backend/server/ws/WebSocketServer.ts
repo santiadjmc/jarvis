@@ -151,7 +151,7 @@ class JarvisWebSocketServer {
         };
 
         connectionManager.register(client);
-        this.sendJson(ws, { type: "connected", clientId, deviceId: null, serverTime: Date.now(), features: serverFeatures(), autonomy: getAutonomy() });
+        this.sendJson(ws, { type: "connected", clientId, deviceId: null, serverTime: Date.now(), features: serverFeatures(), autonomy: getAutonomy(), admin: authService.hasPermission(client.apiKeyId, "admin:*") });
         void voiceRegistry.refresh().catch(() => undefined);
 
         const flood = new FloodGuard(floodLimits());

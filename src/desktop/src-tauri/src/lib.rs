@@ -179,6 +179,7 @@ pub fn run() {
             desktop_commands::overlay_toggle,
             desktop_commands::window_show_main,
             desktop_commands::tray_set_state,
+            desktop_commands::tray_set_autonomy,
             widgets_commands::widgets_get,
             widgets_commands::widgets_set,
             widgets_commands::widgets_resize,

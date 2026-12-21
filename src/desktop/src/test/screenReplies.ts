@@ -2,6 +2,7 @@ import { defaultReplies } from "./harness";
 
 export interface ScreenFixtures {
   autoApprove?: boolean;
+  autonomy?: "ask" | "on" | "full";
   canEdit?: boolean;
   tasks?: Array<Record<string, unknown>>;
   events?: Array<Record<string, unknown>>;
@@ -84,6 +85,17 @@ export function screenReplies(fixtures: ScreenFixtures = {}) {
               id: requestId,
               key: "autoApprove",
               value: frame.action === "set" ? frame.value : (fixtures.autoApprove ?? false),
+            },
+          ];
+        }
+        if (frame.key === "autonomy") {
+          if (frame.action === "set") fixtures.autonomy = frame.value as "ask" | "on" | "full";
+          return [
+            {
+              type: "config_response",
+              id: requestId,
+              key: "autonomy",
+              value: fixtures.autonomy ?? "ask",
             },
           ];
         }

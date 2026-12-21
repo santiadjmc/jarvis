@@ -232,3 +232,9 @@ html.overlay-window #root {
   text-decoration: underline;
   cursor: pointer;
 }
+
+.overlay__badges {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}

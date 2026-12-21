@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from "react";
 import {
   Button,
-  ConfirmDialog,
   Icon,
   Input,
   Note,
@@ -10,6 +9,7 @@ import {
   StatusPill,
   Switch,
 } from "@/components/ui";
+import { AutonomyControl } from "@/components/shell/AutonomyControl";
 import { BriefingsSection } from "@/screens/BriefingsSection";
 import { DesktopSection } from "@/screens/DesktopSection";
 import { VoiceSection } from "@/screens/VoiceSection";
@@ -254,62 +254,9 @@ function NotificationsSection() {
 }
 
 function SafetySection() {
-  const server = useServerStore();
-  const connected = useConnection((state) => state.phase === "connected");
-  const autoApprove = useServer((state) => state.autoApprove);
-  const busy = useServer((state) => state.autoApproveBusy);
-  const error = useServer((state) => state.autoApproveError);
-  const [confirming, setConfirming] = useState(false);
-  const known = autoApprove !== null;
-  const on = autoApprove === true;
-
-  const change = (value: boolean) => {
-    if (value) setConfirming(true);
-    else void server.getState().setAutoApprove(false);
-  };
-
   return (
     <Panel title="Safety">
-      <Switch
-        label="Full autonomous mode"
-        tone="danger"
-        checked={on}
-        disabled={!connected || !known || busy}
-        onChange={change}
-        description={
-          !connected
-            ? "Connect to change this setting."
-            : !known
-              ? "This key cannot read or change the setting. It needs the admin key."
-              : on
-                ? "Jarvis runs every tool automatically. Nothing asks for approval."
-                : "Jarvis asks before risky actions like shell commands and file writes."
-        }
-      />
-      {error ? (
-        <Note tone="danger" title="Could not change autonomy">
-          {error}
-        </Note>
-      ) : null}
-      <ConfirmDialog
-        open={confirming}
-        title="Enable full autonomous mode?"
-        confirmLabel="Enable"
-        busy={busy}
-        onCancel={() => setConfirming(false)}
-        onConfirm={() => {
-          void server
-            .getState()
-            .setAutoApprove(true)
-            .then(() => setConfirming(false));
-        }}
-      >
-        <p>
-          Jarvis will run every tool it decides to use, including shell commands, file writes and
-          deletes, and device actions, without asking you first. This applies to every connected
-          device. Only turn it on if you trust it completely.
-        </p>
-      </ConfirmDialog>
+      <AutonomyControl />
     </Panel>
   );
 }

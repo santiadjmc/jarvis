@@ -7,6 +7,7 @@ use crate::tray;
 
 pub const MAIN: &str = "main";
 pub const NAVIGATE: &str = "jarvis://navigate";
+pub const AUTONOMY_LOWER: &str = "jarvis://autonomy-lower";
 pub const SETTINGS_CHANGED: &str = "jarvis://settings-changed";
 
 #[derive(Default)]
@@ -33,6 +34,10 @@ pub fn show_main(app: &AppHandle, view: Option<&str>) {
     if let Some(view) = view {
         let _ = app.emit_to(MAIN, NAVIGATE, view);
     }
+}
+
+pub fn lower_autonomy(app: &AppHandle) {
+    let _ = app.emit_to(MAIN, AUTONOMY_LOWER, ());
 }
 
 pub fn quit(app: &AppHandle) {

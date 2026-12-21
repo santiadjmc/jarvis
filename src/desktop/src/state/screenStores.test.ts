@@ -61,20 +61,48 @@ describe("server store", () => {
     await vi.waitFor(() => expect(h.stores.server.getState().autonomy).toBeNull());
   });
 
-  it("changes autonomy and reports a refusal", async () => {
-    const h = await boot();
-    await vi.waitFor(() => expect(h.stores.server.getState().autoApprove).toBe(false));
-    expect(await h.stores.server.getState().setAutoApprove(true)).toBe(true);
-    expect(h.stores.server.getState().autoApprove).toBe(true);
+  it("changes the level through the autonomy key", async () => {
+    const h = await boot({}, { autonomy: "ask", admin: true });
+    expect(h.stores.server.getState().admin).toBe(true);
+    expect(await h.stores.server.getState().setAutonomy("on")).toBe(true);
+    expect(h.stores.server.getState().autonomy).toBe("on");
     expect(sent(h, "config").at(-1)).toMatchObject({
       action: "set",
-      key: "autoApprove",
-      value: true,
+      key: "autonomy",
+      value: "on",
     });
+    expect(await h.stores.server.getState().setAutonomy("full")).toBe(true);
+    expect(h.stores.server.getState().autonomy).toBe("full");
+  });
+
+  it("falls back to the boolean on a server that predates levels", async () => {
+    const h = await boot();
+    await vi.waitFor(() => expect(h.stores.server.getState().autonomy).toBe("ask"));
+    expect(await h.stores.server.getState().setAutonomy("on")).toBe(true);
+    expect(sent(h, "config").at(-1)).toMatchObject({ key: "autoApprove", value: true });
+    expect(h.stores.server.getState().autonomy).toBe("on");
+    expect(await h.stores.server.getState().setAutonomy("full")).toBe(false);
+    expect(h.stores.server.getState().autonomyError).toMatch(/too old/);
+  });
+
+  it("lowers to ask in one request and does nothing when already there", async () => {
+    const h = await boot({}, { autonomy: "full", admin: true });
+    expect(await h.stores.server.getState().lowerAutonomy()).toBe(true);
+    expect(h.stores.server.getState().autonomy).toBe("ask");
+    const count = sent(h, "config").length;
+    expect(await h.stores.server.getState().lowerAutonomy()).toBe(false);
+    expect(sent(h, "config")).toHaveLength(count);
+  });
+
+  it("knows when the key is not an admin key and forgets it on disconnect", async () => {
+    const h = await boot({}, { autonomy: "ask", admin: false });
+    expect(h.stores.server.getState().admin).toBe(false);
+    h.fake.emitStatus({ state: "reconnecting", willReconnect: true });
+    await vi.waitFor(() => expect(h.stores.server.getState().admin).toBeNull());
   });
 
   it("surfaces a denied autonomy change", async () => {
-    const h = await boot();
+    const h = await boot({}, { autonomy: "ask" });
     const original = h.fake.bridge.sendText;
     h.fake.bridge.sendText = async (text) => {
       const frame = JSON.parse(text) as { id: string; type: string; action?: string };
@@ -84,8 +112,9 @@ describe("server store", () => {
       }
       return original(text);
     };
-    expect(await h.stores.server.getState().setAutoApprove(true)).toBe(false);
-    expect(h.stores.server.getState().autoApproveError).toBe("This key is not allowed to do that.");
+    expect(await h.stores.server.getState().setAutonomy("on")).toBe(false);
+    expect(h.stores.server.getState().autonomyError).toBe("This key is not allowed to do that.");
+    expect(h.stores.server.getState().autonomy).toBe("ask");
   });
 
   it("opens the Google connect link in the system browser", async () => {

@@ -21,8 +21,9 @@ export function isAutonomy(value: unknown): value is Autonomy {
 export interface ServerState {
   autoApprove: boolean | null;
   autonomy: Autonomy | null;
-  autoApproveBusy: boolean;
-  autoApproveError: string | null;
+  admin: boolean | null;
+  autonomyBusy: boolean;
+  autonomyError: string | null;
   google: boolean | null;
   googleBusy: boolean;
   googleError: string | null;
@@ -31,7 +32,8 @@ export interface ServerState {
   speakingKey: string | null;
   speakError: string | null;
   start(): () => void;
-  setAutoApprove(value: boolean): Promise<boolean>;
+  setAutonomy(level: Autonomy): Promise<boolean>;
+  lowerAutonomy(): Promise<boolean>;
   connectGoogle(): Promise<boolean>;
   loadVoice(): Promise<void>;
   speechAvailable(): boolean;
@@ -66,7 +68,10 @@ export function createServerStore({
   return createStore<ServerState>()((set, get) => {
     const attach = (client: JarvisClient) => {
       const legacy = client.connected?.autonomy === undefined;
-      set({ autonomy: client.connected?.autonomy ?? null });
+      set({
+        autonomy: client.connected?.autonomy ?? null,
+        admin: client.connected?.admin ?? null,
+      });
       const offConfig = client.on("config_response", (frame) => {
         if (frame.key === "autonomy" && isAutonomy(frame.value)) {
           set({ autonomy: frame.value });
@@ -98,8 +103,9 @@ export function createServerStore({
     return {
       autoApprove: null,
       autonomy: null,
-      autoApproveBusy: false,
-      autoApproveError: null,
+      admin: null,
+      autonomyBusy: false,
+      autonomyError: null,
       google: null,
       googleBusy: false,
       googleError: null,
@@ -113,34 +119,43 @@ export function createServerStore({
           attach,
           lost: () => {
             get().stopSpeaking();
-            set({ autoApprove: null, autonomy: null, voice: null });
+            set({ autoApprove: null, autonomy: null, admin: null, voice: null });
           },
         });
       },
 
-      async setAutoApprove(value) {
+      async setAutonomy(level) {
         const client = liveClient(connection);
         if (!client) return false;
-        set({ autoApproveBusy: true, autoApproveError: null });
+        const legacy = client.connected?.autonomy === undefined;
+        if (legacy && level === "full") {
+          set({ autonomyError: "This server is too old for full autonomy. Update it first." });
+          return false;
+        }
+        set({ autonomyBusy: true, autonomyError: null });
         try {
-          const reply = await client.request({
-            type: "config",
-            action: "set",
-            key: "autoApprove",
-            value,
-          });
-          set({
-            autoApprove: typeof reply.value === "boolean" ? reply.value : value,
-            autoApproveBusy: false,
-          });
+          const reply = await client.request(
+            legacy
+              ? { type: "config", action: "set", key: "autoApprove", value: level === "on" }
+              : { type: "config", action: "set", key: "autonomy", value: level },
+          );
+          if (isAutonomy(reply.value)) set({ autonomy: reply.value });
+          else if (legacy) set({ autonomy: level });
+          set({ autonomyBusy: false });
           return true;
         } catch (error) {
           set({
-            autoApproveBusy: false,
-            autoApproveError: describeServerError(error, "Could not change autonomy."),
+            autonomyBusy: false,
+            autonomyError: describeServerError(error, "Could not change autonomy."),
           });
           return false;
         }
+      },
+
+      async lowerAutonomy() {
+        const level = get().autonomy;
+        if (level === null || level === "ask") return false;
+        return get().setAutonomy("ask");
       },
 
       async connectGoogle() {

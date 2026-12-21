@@ -26,9 +26,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function mount(memory: Record<string, string> = {}) {
+async function mount(memory: Record<string, string> = {}, connected?: Record<string, unknown>) {
   const desktop = createFakeDesktop();
-  const h = (harness = await createHarness({ desktop: desktop.api, memory }));
+  const h = (harness = await createHarness({ desktop: desktop.api, memory, connected }));
   render(
     <StoresProvider stores={h.stores}>
       <OverlayView />
@@ -49,6 +49,15 @@ async function ask(h: Harness, text: string) {
 }
 
 describe("overlay", () => {
+  it("shows the autonomy level in the header and follows the server", async () => {
+    const { h } = await mount({}, { autonomy: "full", admin: true });
+    expect(screen.getByRole("button", { name: /Autonomy: Full autonomy/ })).toHaveTextContent(
+      "Full",
+    );
+    act(() => h.emit({ type: "config_response", key: "autonomy", value: "ask" }));
+    expect(screen.getByRole("status", { name: "Autonomy: Asks first" })).toHaveTextContent("Ask");
+  });
+
   it("opens ready to type and idle", async () => {
     await mount();
     expect(input()).toHaveFocus();

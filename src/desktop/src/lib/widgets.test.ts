@@ -104,8 +104,8 @@ describe("widget data", () => {
     expect(voiceSummary("armed", false, true, false)).toBe("Listening for the wake word");
     expect(voiceSummary("speaking", false, true, true)).toBe("Speaking");
     expect(autonomyLabel(null)).toBe("Unknown");
-    expect(autonomyLabel("full")).toBe("Full autonomous");
-    expect(autonomyLabel("on")).toBe("Autonomous");
+    expect(autonomyLabel("full")).toBe("Full autonomy");
+    expect(autonomyLabel("on")).toBe("Auto-approve");
     expect(autonomyLabel("ask")).toBe("Asks first");
   });
 });

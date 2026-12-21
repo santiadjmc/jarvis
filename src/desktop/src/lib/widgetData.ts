@@ -1,7 +1,6 @@
 import type { AgendaEvent, AgendaTask } from "@shared/protocol";
 import { clockTime } from "@/lib/format";
 import type { VoicePhase } from "@/lib/voice";
-import type { Autonomy } from "@/state/serverStore";
 
 export interface NextItem {
   key: string;
@@ -48,11 +47,7 @@ export function untilLabel(at: number, now: number): string {
   return `${day} ${clockTime(at)}`;
 }
 
-export function autonomyLabel(level: Autonomy | null): string {
-  if (level === null) return "Unknown";
-  if (level === "full") return "Full autonomous";
-  return level === "on" ? "Autonomous" : "Asks first";
-}
+export { autonomyLabel } from "./autonomy";
 
 const VOICE_LABEL: Record<VoicePhase, string> = {
   off: "Voice is off",

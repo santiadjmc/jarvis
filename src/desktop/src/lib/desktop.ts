@@ -57,6 +57,8 @@ export interface HotkeyEvent {
 
 export type TrayState = "offline" | "connecting" | "idle" | "busy" | "approval";
 
+export type TrayAutonomy = "ask" | "on" | "full";
+
 export type MainView = "presence" | "settings";
 
 export type Unlisten = () => void;
@@ -73,9 +75,11 @@ export interface DesktopApi {
   hideOverlay(): Promise<void>;
   showMain(view?: MainView): Promise<void>;
   setTrayState(state: TrayState): Promise<void>;
+  setTrayAutonomy(level: TrayAutonomy | null): Promise<void>;
   onHotkey(handler: (event: HotkeyEvent) => void): Promise<Unlisten>;
   onSettings(handler: (settings: DesktopSettings) => void): Promise<Unlisten>;
   onNavigate(handler: (view: string) => void): Promise<Unlisten>;
+  onAutonomyLower(handler: () => void): Promise<Unlisten>;
   onOverlayShown(handler: () => void): Promise<Unlisten>;
   onOverlayHidden(handler: () => void): Promise<Unlisten>;
   onConnectionStarted(handler: () => void): Promise<Unlisten>;
@@ -116,9 +120,11 @@ export function createTauriDesktop(): DesktopApi {
     hideOverlay: () => call("overlay_hide"),
     showMain: (view) => call("window_show_main", { view: view ?? null }),
     setTrayState: (state) => call("tray_set_state", { state }),
+    setTrayAutonomy: (level) => call("tray_set_autonomy", { level }),
     onHotkey: (handler) => subscribe("jarvis://hotkey", handler),
     onSettings: (handler) => subscribe("jarvis://settings-changed", handler),
     onNavigate: (handler) => subscribe("jarvis://navigate", handler),
+    onAutonomyLower: (handler) => subscribe<null>("jarvis://autonomy-lower", () => handler()),
     onOverlayShown: (handler) => subscribe<null>("jarvis://overlay-shown", () => handler()),
     onOverlayHidden: (handler) => subscribe<null>("jarvis://overlay-hidden", () => handler()),
     onConnectionStarted: (handler) =>
@@ -162,9 +168,11 @@ export function createBrowserDesktop(): DesktopApi {
     hideOverlay: async () => undefined,
     showMain: async () => undefined,
     setTrayState: async () => undefined,
+    setTrayAutonomy: async () => undefined,
     onHotkey: none,
     onSettings: none,
     onNavigate: none,
+    onAutonomyLower: none,
     onOverlayShown: none,
     onOverlayHidden: none,
     onConnectionStarted: none,

@@ -6,6 +6,7 @@ import {
   type DesktopSettings,
   type HotkeyEvent,
   type HotkeyStatus,
+  type TrayAutonomy,
   type TrayState,
   type Validation,
 } from "@/lib/desktop";
@@ -41,6 +42,7 @@ export function createFakeDesktop(options: FakeDesktopOptions = {}) {
     hotkey: new Set<(event: HotkeyEvent) => void>(),
     settings: new Set<(settings: DesktopSettings) => void>(),
     navigate: new Set<(view: string) => void>(),
+    lower: new Set<() => void>(),
     shown: new Set<() => void>(),
     hidden: new Set<() => void>(),
     started: new Set<() => void>(),
@@ -59,6 +61,7 @@ export function createFakeDesktop(options: FakeDesktopOptions = {}) {
     };
   };
   const trayStates: TrayState[] = [];
+  const trayAutonomy: Array<TrayAutonomy | null> = [];
   const rebind = async (accelerator: string) => {
     if (options.rebindError) throw options.rebindError;
     settings = { ...settings, hotkey: accelerator };
@@ -89,6 +92,10 @@ export function createFakeDesktop(options: FakeDesktopOptions = {}) {
     setTrayState: vi.fn(async (state: TrayState) => {
       trayStates.push(state);
     }),
+    setTrayAutonomy: vi.fn(async (level: TrayAutonomy | null) => {
+      trayAutonomy.push(level);
+    }),
+    onAutonomyLower: on(listeners.lower),
     onHotkey: on(listeners.hotkey),
     onSettings: on(listeners.settings),
     onNavigate: on(listeners.navigate),
@@ -99,6 +106,8 @@ export function createFakeDesktop(options: FakeDesktopOptions = {}) {
   return {
     api,
     trayStates,
+    trayAutonomy,
+    emitAutonomyLower: () => listeners.lower.forEach((handler) => handler()),
     emitNavigate: (view: string) => listeners.navigate.forEach((handler) => handler(view)),
     emitSettings: (next: DesktopSettings) => {
       settings = next;

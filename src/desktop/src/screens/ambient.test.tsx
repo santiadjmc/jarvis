@@ -246,9 +246,9 @@ describe("widget strip", () => {
     const { h } = await mount(<WidgetStrip />, { widgets: { settings: { items: ["status"] } } });
     const status = screen.getByRole("region", { name: "Status" });
     act(() => h.emit({ type: "config_response", key: "autonomy", value: "full" }));
-    expect(within(status).getByText("Full autonomous")).toBeInTheDocument();
+    expect(within(status).getByText("Full autonomy")).toBeInTheDocument();
     act(() => h.emit({ type: "config_response", key: "autonomy", value: "on" }));
-    expect(within(status).getByText("Autonomous")).toBeInTheDocument();
+    expect(within(status).getByText("Auto-approve")).toBeInTheDocument();
     act(() => h.emit({ type: "config_response", key: "autonomy", value: "ask" }));
     expect(within(status).getByText("Asks first")).toBeInTheDocument();
   });

@@ -34,6 +34,18 @@ describe("matchShortcut", () => {
     expect(matchShortcut(key({ key: "p", ctrlKey: true }), "linux")).toBeNull();
   });
 
+  it("maps the lower-autonomy chord on each platform", () => {
+    expect(matchShortcut(key({ key: "A", ctrlKey: true, shiftKey: true }), "linux")).toBe(
+      "autonomyAsk",
+    );
+    expect(matchShortcut(key({ key: "a", metaKey: true, shiftKey: true }), "macos")).toBe(
+      "autonomyAsk",
+    );
+    expect(matchShortcut(key({ key: "a", ctrlKey: true }), "linux")).toBeNull();
+    expect(shortcutLabel("autonomyAsk", "macos")).toBe("⌘⇧A");
+    expect(shortcutLabel("autonomyAsk", "windows")).toBe("Ctrl+Shift+A");
+  });
+
   it("maps a bare Escape to stop and ignores modified ones", () => {
     expect(matchShortcut(key({ key: "Escape" }), "linux")).toBe("stop");
     expect(matchShortcut(key({ key: "Escape", shiftKey: true }), "linux")).toBeNull();
