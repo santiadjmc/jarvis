@@ -1,5 +1,6 @@
 import type { ProviderConfig } from "../../config/schema";
 import { AnthropicAdapter } from "./anthropic";
+import { ClaudeCliAdapter } from "./claudeCli";
 import { OpenAIAdapter } from "./openai";
 import { OpenAICompatibleAdapter } from "./openaiCompatible";
 import type { FetchLike, ProviderAdapter } from "./types";
@@ -19,5 +20,6 @@ export function createAdapter(provider: ProviderConfig, env: EnvLike = process.e
         case "anthropic": return new AnthropicAdapter(provider, deps);
         case "openai": return new OpenAIAdapter(provider, deps);
         case "openai-compatible": return new OpenAICompatibleAdapter(provider, deps);
+        case "claude-cli": return new ClaudeCliAdapter(provider);
     }
 }

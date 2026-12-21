@@ -115,10 +115,11 @@ export function saveConfig(config: JarvisConfig, path: string = configPath()): J
 
 export function addProvider(cfg: JarvisConfig, provider: Partial<ProviderConfig> & Pick<ProviderConfig, "id" | "type">): JarvisConfig {
     if (cfg.providers.some(p => p.id === provider.id)) throw new Error(`Provider "${provider.id}" already exists`);
-    const needsKey = provider.type !== "openai-compatible" || (provider.authMode && provider.authMode !== "none");
+    const keyless = provider.type === "claude-cli";
+    const needsKey = !keyless && (provider.type !== "openai-compatible" || (provider.authMode && provider.authMode !== "none"));
     const next = {
         ...provider,
-        authMode: provider.authMode ?? (provider.type === "openai-compatible" ? "none" : "api-key"),
+        authMode: provider.authMode ?? (provider.type === "openai-compatible" || keyless ? "none" : "api-key"),
         apiKeyEnv: provider.apiKeyEnv ?? (needsKey ? providerKeyEnvName(provider.id) : undefined),
     };
     return validateConfig({ ...cfg, providers: [...cfg.providers, next] });

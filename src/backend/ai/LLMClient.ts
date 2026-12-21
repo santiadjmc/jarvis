@@ -7,6 +7,7 @@ import type {
 import { loadConfig } from "../config/jarvisConfig";
 import { UnsupportedOperationError, type ChatStreamChunk, type ProviderAdapter } from "./providers/types";
 import { ProviderRegistry } from "./providers/registry";
+import { chatWithFallback, streamWithFallback } from "./providers/fallback";
 import type { AIProviderSetting } from "./config";
 
 export { streamDelta, finalizeToolCalls } from "./providers/http";
@@ -33,13 +34,25 @@ class LLMClient {
     }
 
     async chat(options: OllamaChatOptions): Promise<string> {
-        const r = this.registry.resolve(options.model);
-        return r.adapter.chat({ ...options, model: r.model });
+        return chatWithFallback(this.registry, options);
     }
 
-    async *chatStream(options: OllamaChatOptions): AsyncGenerator<ChatStreamChunk> {
-        const r = this.registry.resolve(options.model);
-        yield* r.adapter.chatStream({ ...options, model: r.model });
+    chatStream(options: OllamaChatOptions): AsyncGenerator<ChatStreamChunk> {
+        return streamWithFallback(this.registry, options);
+    }
+
+    isHarness(model?: string): boolean {
+        try {
+            return !!this.registry.resolve(model).adapter.harness;
+        } catch {
+            return false;
+        }
+    }
+
+    dropHarnessSession(conversationId: string): void {
+        for (const p of this.registry.enabledProviders()) {
+            try { this.registry.getAdapter(p.id).dropSession?.(conversationId); } catch { continue; }
+        }
     }
 
     async generate(options: OllamaGenerateOptions): Promise<string> {

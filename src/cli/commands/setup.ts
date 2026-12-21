@@ -110,7 +110,7 @@ async function wizard(ctx: Ctx, createdEnv: boolean): Promise<number> {
                 const p = await addProviderFlow(ctx);
                 addedId = addedId ?? p.id;
                 const r = await ui.spinner(`Testing ${p.id}`, () => testProvider(p.id, adminOpts(ctx)));
-                r.ok ? ui.success(`${p.id}: reachable (${r.latencyMs} ms${r.modelCount !== undefined ? `, ${r.modelCount} models` : ""})`) : ui.warn(`${p.id}: ${r.error}. It's saved; fix it later with \`jarvis providers edit ${p.id}\`.`);
+                r.ok ? ui.success(`${p.id}: reachable (${r.latencyMs} ms${r.modelCount !== undefined ? `, ${r.modelCount} models` : ""}${r.detail ? `, ${r.detail}` : ""})`) : ui.warn(`${p.id}: ${r.error}. It's saved; fix it later with \`jarvis providers edit ${p.id}\`.`);
                 if (r.ok) await discoverAndPick(ctx, p.id);
             } catch (e: any) { if (e?.name === "CancelError") throw e; ui.warn(e.message); }
             if (!await ui.confirm({ message: "Add another provider?", initial: false })) break;

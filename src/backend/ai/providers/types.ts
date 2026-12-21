@@ -23,6 +23,7 @@ export interface DiscoveredModel {
     displayName?: string;
     kind: "chat" | "embedding" | "other";
     contextWindow?: number;
+    capabilities?: Array<"chat" | "tools" | "vision" | "reasoning" | "embedding">;
 }
 
 export interface ConnectionTestResult {
@@ -30,6 +31,20 @@ export interface ConnectionTestResult {
     latencyMs: number;
     modelCount?: number;
     error?: string;
+    detail?: string;
+}
+
+export type ProviderErrorKind = "usage_limit" | "rate_limit" | "not_logged_in" | "binary_missing" | "session_lost" | "timeout" | "failed";
+
+export class ProviderError extends Error {
+    constructor(message: string, public readonly kind: ProviderErrorKind, public readonly resetAt?: number) {
+        super(message);
+        this.name = "ProviderError";
+    }
+
+    get limitReached(): boolean {
+        return this.kind === "usage_limit" || this.kind === "rate_limit";
+    }
 }
 
 export class UnsupportedOperationError extends Error {
@@ -65,6 +80,8 @@ export interface ProviderAdapter {
     readonly id: string;
     readonly type: ProviderType;
     readonly supportsEmbeddings: boolean;
+    readonly harness?: boolean;
+    dropSession?(conversationId: string): void;
     chat(options: OllamaChatOptions): Promise<string>;
     chatStream(options: OllamaChatOptions): AsyncGenerator<ChatStreamChunk>;
     embed(texts: string[], model: string): Promise<number[][]>;

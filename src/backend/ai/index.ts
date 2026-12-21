@@ -1,10 +1,10 @@
 import { v4 as uuid } from "uuid";
 import type { AuthenticatedClient } from "../types/ws";
 import type { TokenMessage, StreamEndMessage, StatusMessage, SubagentEventMessage } from "../../shared/protocol";
-import type { ConversationMessage, OllamaToolCall } from "../types/ai";
+import type { ConversationMessage, HarnessOptions, HarnessToolResult, OllamaToolCall } from "../types/ai";
 import llmClient from "./LLMClient";
 import conversationManager from "./ConversationManager";
-import promptBuilder from "./PromptBuilder";
+import promptBuilder, { toolResultFailed } from "./PromptBuilder";
 import modelManager from "./ModelManager";
 import modelRouter, { UnknownModelError, type RouteResult, type RouteTier } from "./ModelRouter";
 import { composeSystemPrompt, defaultSystemPrompt, personaName, thinkingBridge } from "./persona";
@@ -339,6 +339,21 @@ class AIOrchestrator {
                 let toolCalls: OllamaToolCall[] = [];
                 let thinkingBlocks: ThinkingBlock[] | undefined;
 
+                const harness = toolDefs.length > 0 ? this.harnessFor(model, conversationId, call => {
+                    conversationManager.addMessage(conversationId, {
+                        role: "assistant",
+                        content: assistantContent,
+                        timestamp: Date.now(),
+                        model,
+                        toolCalls: [call],
+                    });
+                    assistantContent = "";
+                    this.sendStatus(client.id, "tool_calling", streamId);
+                }, async call => {
+                    await this.executeToolCalls(client, conversationId, streamId, [call], abortController.signal, approvalsAuto);
+                    if (!abortController.signal.aborted) this.sendStatus(client.id, "generating", streamId);
+                }) : undefined;
+
                 const tokenStream = llmClient.chatStream({
                     model,
                     messages,
@@ -347,6 +362,7 @@ class AIOrchestrator {
                     keepAlive,
                     tools: toolDefs,
                     thinking: thinkingRequest(model, tier === "deep", thinkingFlag),
+                    harness,
                 });
 
                 for await (const chunk of tokenStream) {
@@ -567,6 +583,36 @@ class AIOrchestrator {
                 ...(toolImages.length > 0 ? { images: toolImages } : {}),
             });
         }
+    }
+
+    private harnessFor(
+        model: string,
+        conversationId: string,
+        flush: (call: OllamaToolCall) => void,
+        execute: (call: OllamaToolCall) => Promise<void>,
+    ): HarnessOptions | undefined {
+        if (!llmClient.isHarness(model)) return undefined;
+        const limit = maxToolTurns();
+        let used = 0;
+        return {
+            sessionKey: conversationId,
+            runTool: async call => {
+                if (++used > limit) return { text: `Tool call limit (${limit}) reached for this turn.`, isError: true };
+                const toolCall: OllamaToolCall = { id: call.id, type: "function", function: { name: call.name, arguments: call.arguments } };
+                flush(toolCall);
+                await execute(toolCall);
+                return this.toolOutcome(conversationId, call.id);
+            },
+        };
+    }
+
+    private toolOutcome(conversationId: string, callId: string): HarnessToolResult {
+        const messages = conversationManager.get(conversationId)?.messages ?? [];
+        for (let i = messages.length - 1; i >= 0; i--) {
+            const m = messages[i];
+            if (m.role === "tool" && m.tool_call_id === callId) return { text: m.content, isError: toolResultFailed(m.content) };
+        }
+        return { text: "The tool did not return a result.", isError: true };
     }
 
     private providerTypeOf(model: string): string {
@@ -915,7 +961,12 @@ class AIOrchestrator {
                 let toolCalls: OllamaToolCall[] = [];
                 let sawToolCalls = false;
 
-                const tokenStream = llmClient.chatStream({ model, messages, stream: true, tools: toolDefs, signal: abort.signal });
+                const harness = toolDefs.length > 0 ? this.harnessFor(model, conversation.id, call => {
+                    conversationManager.addMessage(conversation.id, { role: "assistant", content: turnContent, timestamp: now(), model, toolCalls: [call] });
+                    turnContent = "";
+                }, call => this.executeSafeToolCalls(conversation.id, [call], allowed, undefined, abort.signal)) : undefined;
+
+                const tokenStream = llmClient.chatStream({ model, messages, stream: true, tools: toolDefs, signal: abort.signal, harness });
 
                 for await (const chunk of tokenStream) {
                     if (abort.signal.aborted) throw new Error("aborted");
@@ -1016,6 +1067,7 @@ class AIOrchestrator {
             return { ok: false, error: reason };
         } finally {
             clearTimeout(timer);
+            llmClient.dropHarnessSession(conversation.id);
             conversationManager.discard(conversation.id);
             this.reWarmFastAfterDeep(model);
         }
@@ -1071,7 +1123,16 @@ class AIOrchestrator {
                 let producedAny = false;
 
                 try {
-                    const tokenStream = llmClient.chatStream({ model, messages, stream: true, tools: toolDefs, options, signal });
+                    const harness = toolDefs.length > 0 ? this.harnessFor(model, conversation.id, call => {
+                        conversationManager.addMessage(conversation.id, { role: "assistant", content: turnContent, timestamp: Date.now(), model, toolCalls: [call] });
+                        turnContent = "";
+                    }, call => this.executeSafeToolCalls(conversation.id, [call], taintedAllowed, {
+                        allowedNames,
+                        signal,
+                        onCall: name => ctx.emit({ event: "tool_call", tool: name, step: steps }),
+                        onResult: (name, success) => ctx.emit({ event: "tool_result", tool: name, success, step: steps }),
+                    })) : undefined;
+                    const tokenStream = llmClient.chatStream({ model, messages, stream: true, tools: toolDefs, options, signal, harness });
                     for await (const chunk of tokenStream) {
                         producedAny = true;
                         if (signal.aborted) throw new Error("aborted");
@@ -1142,6 +1203,7 @@ class AIOrchestrator {
             };
         } finally {
             this.subagentConvRuns.delete(conversation.id);
+            llmClient.dropHarnessSession(conversation.id);
             conversationManager.delete(conversation.id);
             this.reWarmFastAfterDeep(model);
         }

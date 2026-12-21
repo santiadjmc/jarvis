@@ -246,6 +246,23 @@ ALTER TABLE conversations ADD COLUMN model_override TEXT;
 CREATE INDEX IF NOT EXISTS idx_memory_embeddings_model ON memory_embeddings(model, dim);
 `,
     },
+    {
+        version: 8,
+        name: "claude cli sessions",
+        sql: `
+CREATE TABLE claude_cli_sessions (
+    provider_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    anchor TEXT NOT NULL DEFAULT '',
+    turns INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (provider_id, conversation_id)
+);
+CREATE INDEX idx_claude_cli_sessions_updated ON claude_cli_sessions(updated_at);
+`,
+    },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

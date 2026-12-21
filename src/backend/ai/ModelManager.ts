@@ -62,6 +62,7 @@ class ModelManager {
         const type: ProviderType | undefined = this.registry.config.providers.find(p => p.id === providerId)?.type;
         if (type === "anthropic") return 200000;
         if (type === "openai") return 128000;
+        if (type === "claude-cli") return 200000;
         return 32000;
     }
 

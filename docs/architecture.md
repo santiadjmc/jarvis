@@ -1,6 +1,6 @@
 # Architecture
 
-Jarvis is a TypeScript server plus two clients: a Flutter app for mobile and a Tauri 2 desktop app. Clients talk to the server over one WebSocket; the server talks to your model over an OpenAI-compatible HTTP API.
+Jarvis is a TypeScript server plus two clients: a Flutter app for mobile and a Tauri 2 desktop app. Clients talk to the server over one WebSocket; the server talks to your model over an OpenAI-compatible HTTP API, the Anthropic or OpenAI APIs, or the Claude Code CLI.
 
 ```text
 ┌──────────────────────────┐  WebSocket / JSON (Bearer key)  ┌──────────────────────────┐
@@ -25,6 +25,10 @@ Jarvis is a TypeScript server plus two clients: a Flutter app for mobile and a T
 2. The message waits its turn in the conversation's queue, then the server routes it to the fast or deep model.
 3. The model calls tools; the server executes them or asks you to approve.
 4. Results stream back, and long conversations compact themselves.
+
+## Providers
+
+Each provider type has an adapter in `src/backend/ai/providers`, resolved from `<provider>/<model>` refs. The HTTP adapters (`anthropic`, `openai`, `openai-compatible`) return tool calls and the agent loop runs them. The `claude-cli` adapter is a harness: it starts `claude -p` with stream-json in and out, keeps one CLI session per conversation, and exposes Jarvis's tools to it through a loopback MCP server. Claude runs its own tool loop and calls back into the agent loop for every tool call, so approvals, autonomy rules, device tools and the saved history behave as with any other provider. Cancelling kills the CLI's process group.
 
 ## Where things live
 

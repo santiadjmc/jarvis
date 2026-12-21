@@ -13,7 +13,7 @@ import { discoverAndPick } from "./models";
 const ID_RE = /^[a-z0-9][a-z0-9_-]*$/;
 
 export interface ProviderRow {
-    id: string; type: ProviderType; baseUrl?: string; authMode: AuthMode; enabled: boolean; flavor: string;
+    id: string; type: ProviderType; baseUrl?: string; binaryPath?: string; authMode: AuthMode; enabled: boolean; flavor: string;
     apiKeyEnv?: string; keyConfigured: boolean; keyPreview?: string;
 }
 
@@ -23,7 +23,7 @@ export function providerRows(ctx: Ctx): { source: "file" | "env"; rows: Provider
         source: loaded.source,
         rows: loaded.config.providers.map(p => {
             const key = p.apiKeyEnv ? ctx.env[p.apiKeyEnv] : undefined;
-            return { id: p.id, type: p.type, baseUrl: p.baseUrl, authMode: p.authMode, enabled: p.enabled, flavor: p.flavor, apiKeyEnv: p.apiKeyEnv, keyConfigured: !!key, keyPreview: key ? maskSecret(key) : undefined };
+            return { id: p.id, type: p.type, baseUrl: p.baseUrl, binaryPath: p.binaryPath, authMode: p.authMode, enabled: p.enabled, flavor: p.flavor, apiKeyEnv: p.apiKeyEnv, keyConfigured: !!key, keyPreview: key ? maskSecret(key) : undefined };
         }),
     };
 }
@@ -41,6 +41,7 @@ export async function detectOllama(ctx: Ctx, root = "http://127.0.0.1:11434"): P
 function defaultId(type: ProviderType, baseUrl?: string): string {
     if (type === "anthropic") return "claude";
     if (type === "openai") return "openai";
+    if (type === "claude-cli") return "claude-cli";
     try { const h = new URL(baseUrl ?? "").hostname; return /^(127\.|localhost)/.test(h) ? "local" : h.replace(/[^a-z0-9]+/gi, "-").toLowerCase().replace(/^-|-$/g, "") || "custom"; } catch { return "custom"; }
 }
 
@@ -48,6 +49,24 @@ function parseType(v: string | undefined): ProviderType | undefined {
     if (v === undefined) return undefined;
     if (!(PROVIDER_TYPES as readonly string[]).includes(v)) throw new UsageError(`--type must be one of: ${PROVIDER_TYPES.join(", ")}`);
     return v as ProviderType;
+}
+
+function splitList(v: string | undefined, sep: RegExp): string[] | undefined {
+    const items = (v ?? "").split(sep).map(x => x.trim()).filter(Boolean);
+    return items.length ? items : undefined;
+}
+
+function claudeCliFields(a: Ctx["args"]): Partial<ProviderConfig> {
+    const extraArgs = splitList(flagStr(a, "extra-args"), /\s+/);
+    const builtin = splitList(flagStr(a, "builtin-tools"), /[\s,]+/);
+    return {
+        ...(flagStr(a, "binary") ? { binaryPath: flagStr(a, "binary") } : {}),
+        ...(flagStr(a, "default-model") ? { defaultModel: flagStr(a, "default-model") } : {}),
+        ...(extraArgs ? { extraArgs } : {}),
+        ...(builtin ? { allowedBuiltinTools: builtin } : {}),
+        ...(flagInt(a, "max-concurrent") ? { maxConcurrent: flagInt(a, "max-concurrent") } : {}),
+        ...(flagStr(a, "fallback-model") ? { fallbackModel: flagStr(a, "fallback-model") } : {}),
+    };
 }
 
 export interface NewProvider { provider: ProviderConfig; apiKey?: string }
@@ -63,6 +82,7 @@ export async function collectProvider(ctx: Ctx): Promise<NewProvider> {
             options: [
                 { value: "openai-compatible", label: "OpenAI-compatible", hint: "Ollama, LM Studio, vLLM, llama.cpp, OpenRouter, NIM…" },
                 { value: "anthropic", label: "Anthropic (Claude)" },
+                { value: "claude-cli", label: "Claude CLI", hint: "your Claude subscription, through the official claude binary" },
                 { value: "openai", label: "OpenAI" },
             ],
         });
@@ -81,7 +101,10 @@ export async function collectProvider(ctx: Ctx): Promise<NewProvider> {
         }
     }
 
-    if (type === "anthropic") {
+    if (type === "claude-cli") {
+        authMode = "none";
+        if (flagStr(a, "api-key") || flagBool(a, "api-key-stdin") || flagStr(a, "api-key-from-env") || baseUrl) throw new UsageError("claude-cli uses the local claude login: no API key or base URL");
+    } else if (type === "anthropic") {
         authMode ??= "api-key";
         if (authMode !== "api-key") throw new UsageError("anthropic --auth-mode must be api-key");
     } else if (type === "openai") {
@@ -90,14 +113,14 @@ export async function collectProvider(ctx: Ctx): Promise<NewProvider> {
 
     let apiKey: string | undefined;
     const wantsKey = type !== "openai-compatible" || authMode === "api-key" || (!authMode && !flagBool(a, "no-key"));
-    if (!flagBool(a, "no-key")) {
+    if (type !== "claude-cli" && !flagBool(a, "no-key")) {
         const label = `${type === "anthropic" ? "Anthropic" : type === "openai" ? "OpenAI" : "Provider"} API key${type === "openai-compatible" ? " (blank = none)" : ""}`;
         if (wantsKey || flagStr(a, "api-key") || flagBool(a, "api-key-stdin") || flagStr(a, "api-key-from-env")) {
             apiKey = await readSecret(ctx, label, { allowEmpty: type === "openai-compatible" });
         }
     }
     if (type === "openai-compatible") authMode = apiKey ? "api-key" : (authMode ?? "none");
-    if ((type === "anthropic" || type === "openai") && !apiKey && !ctx.ui && !flagBool(a, "no-key")) {
+    if (type !== "claude-cli" && (type === "anthropic" || type === "openai") && !apiKey && !ctx.ui && !flagBool(a, "no-key")) {
         throw new UsageError(`${type} providers need a key: pass --api-key-stdin, --api-key-from-env NAME (or --no-key to add it later)`);
     }
 
@@ -112,7 +135,8 @@ export async function collectProvider(ctx: Ctx): Promise<NewProvider> {
         id, type, authMode: authMode ?? "api-key", enabled: true, flavor: flavor ?? "auto",
         ...(baseUrl ? { baseUrl } : {}),
         ...(flagInt(a, "timeout") ? { timeoutMs: flagInt(a, "timeout") } : {}),
-        ...(apiKey || type !== "openai-compatible" ? { apiKeyEnv: flagStr(a, "api-key-env") ?? providerKeyEnvName(id) } : {}),
+        ...(type === "claude-cli" ? claudeCliFields(a) : {}),
+        ...(type !== "claude-cli" && (apiKey || type !== "openai-compatible") ? { apiKeyEnv: flagStr(a, "api-key-env") ?? providerKeyEnvName(id) } : {}),
     };
     return { provider, apiKey };
 }
@@ -128,8 +152,9 @@ async function runTest(ctx: Ctx, id: string) {
     return { id, ...r };
 }
 
-function describeTest(r: { id: string; ok: boolean; latencyMs: number; modelCount?: number; error?: string }): string {
-    return r.ok ? `✔ ${r.id}: reachable in ${r.latencyMs} ms${r.modelCount !== undefined ? `, ${r.modelCount} models` : ""}` : `✖ ${r.id}: ${r.error ?? "failed"}`;
+function describeTest(r: { id: string; ok: boolean; latencyMs: number; modelCount?: number; error?: string; detail?: string }): string {
+    if (!r.ok) return `✖ ${r.id}: ${r.error ?? "failed"}${r.detail ? ` (${r.detail})` : ""}`;
+    return `✔ ${r.id}: reachable in ${r.latencyMs} ms${r.modelCount !== undefined ? `, ${r.modelCount} models` : ""}${r.detail ? ` (${r.detail})` : ""}`;
 }
 
 export async function providersCommand(ctx: Ctx): Promise<number> {
@@ -141,7 +166,7 @@ export async function providersCommand(ctx: Ctx): Promise<number> {
             const { source, rows } = providerRows(ctx);
             emit(ctx, { source, providers: rows }, () =>
                 (source === "env" ? "(no jarvis.config.json yet: showing the provider synthesized from AI_* env vars)\n" : "") +
-                table(["ID", "TYPE", "AUTH", "BASE URL", "KEY", "ENABLED"], rows.map(r => [r.id, r.type, r.authMode, r.baseUrl ?? "(vendor default)", r.apiKeyEnv ? (r.keyConfigured ? `${r.apiKeyEnv} ✔` : `${r.apiKeyEnv} (missing)`) : "-", r.enabled ? "yes" : "no"])));
+                table(["ID", "TYPE", "AUTH", "BASE URL", "KEY", "ENABLED"], rows.map(r => [r.id, r.type, r.authMode, r.baseUrl ?? (r.type === "claude-cli" ? (r.binaryPath ?? "claude") : "(vendor default)"), r.type === "claude-cli" ? "local login" : r.apiKeyEnv ? (r.keyConfigured ? `${r.apiKeyEnv} ✔` : `${r.apiKeyEnv} (missing)`) : "-", r.enabled ? "yes" : "no"])));
             return 0;
         }
         case "add": {
@@ -157,7 +182,7 @@ export async function providersCommand(ctx: Ctx): Promise<number> {
             return 0;
         }
         case "edit": {
-            if (!idArg) throw new UsageError("usage: jarvis providers edit <id> [--base-url …] [--auth-mode …] [--flavor …] [--timeout ms] [--enabled|--disabled] [--api-key-stdin|--api-key-from-env NAME]");
+            if (!idArg) throw new UsageError("usage: jarvis providers edit <id> [--base-url …] [--auth-mode …] [--flavor …] [--timeout ms] [--enabled|--disabled] [--api-key-stdin|--api-key-from-env NAME] [claude-cli: --binary PATH --default-model M --extra-args ‹flags› --builtin-tools A,B --max-concurrent N --fallback-model ref]");
             const cfg = getConfig(adminOpts(ctx));
             const cur = cfg.providers.find(p => p.id === idArg);
             if (!cur) throw new UsageError(`Unknown provider "${idArg}"`);
@@ -166,6 +191,7 @@ export async function providersCommand(ctx: Ctx): Promise<number> {
                 const v = flagStr(a, flag); if (v !== undefined) (patch as any)[key] = v;
             }
             if (flagInt(a, "timeout") !== undefined) patch.timeoutMs = flagInt(a, "timeout");
+            if (cur.type === "claude-cli") Object.assign(patch, claudeCliFields(a));
             if (flagBool(a, "enabled")) patch.enabled = true;
             if (flagBool(a, "disabled")) patch.enabled = false;
             const secret = (flagBool(a, "api-key-stdin") || flagStr(a, "api-key-from-env") || flagStr(a, "api-key")) ? await readSecret(ctx, "New API key") : undefined;
@@ -189,7 +215,7 @@ export async function providersCommand(ctx: Ctx): Promise<number> {
         }
         case "test": {
             const ids = idArg ? [idArg] : getConfig(adminOpts(ctx)).providers.filter(p => p.enabled).map(p => p.id);
-            const results: Array<{ id: string; ok: boolean; latencyMs: number; modelCount?: number; error?: string }> = [];
+            const results: Array<{ id: string; ok: boolean; latencyMs: number; modelCount?: number; error?: string; detail?: string }> = [];
             for (const id of ids) {
                 try { results.push(await runTest(ctx, id)); } catch (e: any) { results.push({ id, ok: false, latencyMs: 0, error: e.message }); }
             }
