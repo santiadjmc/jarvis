@@ -22,7 +22,7 @@ The client uses encrypted `wss://` by default, but the stock server only speaks 
 
 ## Voice
 
-Speech-to-text runs in the client: Android and iOS use the platform recognizer (`speech_to_text`), and Linux uses on-device Whisper (`whisper_ggml`, which downloads the `base.en` model on first use). The server does not need Whisper. Server-side engines are optional, see [configuration](configuration.md#voice-server-stt-and-tts).
+Speech-to-text runs in the client: Android uses the platform recognizer (`speech_to_text`), and Linux uses on-device Whisper (`whisper_ggml`, which downloads the `base.en` model on first use). The server does not need Whisper. Server-side engines are optional, see [configuration](configuration.md#voice-server-stt-and-tts).
 
 ## Linux runner
 
