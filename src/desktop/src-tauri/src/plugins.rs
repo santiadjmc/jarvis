@@ -1,0 +1,43 @@
+use tauri::{Manager, Wry};
+use tauri_plugin_log::{Target, TargetKind};
+
+pub fn register(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
+    let builder = single_instance(builder);
+    builder
+        .plugin(logging())
+        .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn single_instance(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
+    builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    }))
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn single_instance(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
+    builder
+}
+
+fn logging() -> tauri::plugin::TauriPlugin<Wry> {
+    let level = if cfg!(debug_assertions) {
+        log::LevelFilter::Debug
+    } else {
+        log::LevelFilter::Info
+    };
+    let mut builder = tauri_plugin_log::Builder::new()
+        .level(level)
+        .target(Target::new(TargetKind::LogDir {
+            file_name: Some("jarvis-desktop".into()),
+        }));
+    if cfg!(debug_assertions) {
+        builder = builder.target(Target::new(TargetKind::Stdout));
+    }
+    builder.build()
+}

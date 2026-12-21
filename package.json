@@ -11,7 +11,10 @@
     "dev": "tsx watch src/backend/index.ts",
     "start:managed": "tsx src/backend/ProcessManager.ts",
     "jarvis": "tsx src/cli/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "desktop:dev": "npm --prefix src/desktop run dev",
+    "desktop:build": "npm --prefix src/desktop run build",
+    "desktop:test": "npm --prefix src/desktop run typecheck && npm --prefix src/desktop run lint && npm --prefix src/desktop run test && npm --prefix src/desktop run test:rust"
   },
   "keywords": [
     "ai",
