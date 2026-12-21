@@ -110,7 +110,7 @@ function ModelRow({
       ) : null}
       <div className="voice-model__text">
         <p className="voice-model__name">
-          {model.label} <span className="tag">{formatSize(model.sizeMb)}</span>
+          {model.label} <span className="tag">{formatSize(model.sizeBytes)}</span>
           {model.installed ? <span className="tag">Installed</span> : null}
         </p>
         <p className="voice-model__detail">{model.detail}</p>
@@ -133,7 +133,7 @@ function ModelRow({
           <p className="voice-model__detail" role="status">
             {progress?.state === "unpacking"
               ? "Unpacking"
-              : `${formatBytes(progress?.received ?? 0)} of ${formatBytes(progress?.total || model.sizeMb * 1_000_000)}`}
+              : `${formatBytes(progress?.received ?? 0)} of ${formatBytes(progress?.total || model.sizeBytes)}`}
           </p>
         ) : null}
         {progress?.state === "failed" ? (

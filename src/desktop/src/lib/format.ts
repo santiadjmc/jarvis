@@ -102,6 +102,7 @@ export function formatClock(at: number): { time: string; date: string } {
   };
 }
 
-export function formatSize(megabytes: number): string {
+export function formatSize(bytes: number): string {
+  const megabytes = bytes / 1_000_000;
   return megabytes >= 1000 ? `${(megabytes / 1000).toFixed(1)} GB` : `${Math.round(megabytes)} MB`;
 }

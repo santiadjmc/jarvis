@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 pub const RELEASES: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
 const MARKER: &str = ".ready";
@@ -37,7 +38,9 @@ pub struct Spec {
     pub detail: &'static str,
     pub tag: &'static str,
     pub archive: &'static str,
-    pub size_mb: u32,
+    pub size_bytes: u64,
+    #[serde(skip)]
+    pub sha256: &'static str,
     pub languages: &'static [&'static str],
     pub partials: bool,
     pub voices: &'static [&'static str],
@@ -52,7 +55,8 @@ pub const CATALOG: &[Spec] = &[
         detail: "Fast, live partial text while you speak. English.",
         tag: "asr-models",
         archive: "sherpa-onnx-streaming-zipformer-en-20M-2023-02-17-mobile",
-        size_mb: 108,
+        size_bytes: 107569151,
+        sha256: "753a5362538539212442efbfb8dd5748db82e35e7deaec5330f49c56e81e40fd",
         languages: &["en"],
         partials: true,
         voices: &[],
@@ -65,7 +69,8 @@ pub const CATALOG: &[Spec] = &[
         detail: "Small and quick. Text appears when you stop speaking.",
         tag: "asr-models",
         archive: "sherpa-onnx-whisper-tiny.en",
-        size_mb: 118,
+        size_bytes: 118071777,
+        sha256: "2bd6cf965c8bb3e068ef9fa2191387ee63a9dfa2a4e37582a8109641c20005dd",
         languages: &["en"],
         partials: false,
         voices: &[],
@@ -78,7 +83,8 @@ pub const CATALOG: &[Spec] = &[
         detail: "More accurate than tiny, still fast on a laptop.",
         tag: "asr-models",
         archive: "sherpa-onnx-whisper-base.en",
-        size_mb: 209,
+        size_bytes: 208576005,
+        sha256: "475bc7052ce299c007f6d5d5407ba8601f819a2867f6eecee510ed17df581542",
         languages: &["en"],
         partials: false,
         voices: &[],
@@ -91,7 +97,8 @@ pub const CATALOG: &[Spec] = &[
         detail: "Clear female voice.",
         tag: "tts-models",
         archive: "vits-piper-en_US-lessac-medium-int8",
-        size_mb: 21,
+        size_bytes: 20969179,
+        sha256: "f1c6d0295cf16087b05f80fdca5b44daca5cd78e2c425d419a42ba34929805f9",
         languages: &["en"],
         partials: false,
         voices: &[],
@@ -104,7 +111,8 @@ pub const CATALOG: &[Spec] = &[
         detail: "Natural male voice.",
         tag: "tts-models",
         archive: "vits-piper-en_US-ryan-medium-int8",
-        size_mb: 21,
+        size_bytes: 21083446,
+        sha256: "376eb489d42e98cb49f0e13a633e8d88580bd247ed8aacc298a733210404f771",
         languages: &["en"],
         partials: false,
         voices: &[],
@@ -117,7 +125,8 @@ pub const CATALOG: &[Spec] = &[
         detail: "Calm British male voice.",
         tag: "tts-models",
         archive: "vits-piper-en_GB-alan-medium-int8",
-        size_mb: 21,
+        size_bytes: 21103831,
+        sha256: "f0b2526c9600657141ccbbe412f6159dceedab5bab4ba4e8857d9443acb50de4",
         languages: &["en"],
         partials: false,
         voices: &[],
@@ -130,7 +139,8 @@ pub const CATALOG: &[Spec] = &[
         detail: "Higher quality, larger download, more CPU.",
         tag: "tts-models",
         archive: "kokoro-int8-en-v0_19",
-        size_mb: 103,
+        size_bytes: 103248205,
+        sha256: "c9f0dd393615805b0bab050c340834d5e684e732aec91c0e860cd30e982c08bd",
         languages: &["en"],
         partials: false,
         voices: &[
@@ -146,7 +156,8 @@ pub const CATALOG: &[Spec] = &[
         detail: "Listens for your wake phrase on this computer. Nothing leaves it.",
         tag: "kws-models",
         archive: "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01",
-        size_mb: 18,
+        size_bytes: 17626723,
+        sha256: "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a",
         languages: &["en"],
         partials: false,
         voices: &[],
@@ -161,10 +172,6 @@ impl Spec {
     pub fn url(&self) -> String {
         format!("{RELEASES}/{}/{}.tar.bz2", self.tag, self.archive)
     }
-
-    pub fn size_bytes(&self) -> u64 {
-        self.size_mb as u64 * 1_000_000
-    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -175,6 +182,8 @@ pub enum ModelError {
     Busy,
     #[error("download failed: {0}")]
     Download(String),
+    #[error("the download is corrupt: {0}")]
+    Integrity(String),
     #[error("could not unpack the model: {0}")]
     Unpack(String),
     #[error("cancelled")]
@@ -210,12 +219,23 @@ pub enum ProgressState {
     Removed,
 }
 
+#[derive(Debug, Clone)]
+struct Pin {
+    size_bytes: u64,
+    sha256: String,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 pub type ProgressSink = Arc<dyn Fn(Progress) + Send + Sync>;
 
 pub struct ModelStore {
     root: PathBuf,
     http: reqwest::Client,
     base: Option<String>,
+    pin: Option<Pin>,
     active: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
@@ -225,6 +245,7 @@ impl ModelStore {
             root,
             http,
             base: None,
+            pin: None,
             active: Mutex::new(HashMap::new()),
         }
     }
@@ -233,6 +254,19 @@ impl ModelStore {
     pub fn with_base(mut self, base: String) -> Self {
         self.base = Some(base);
         self
+    }
+
+    #[cfg(test)]
+    pub fn with_pin(mut self, size_bytes: u64, sha256: String) -> Self {
+        self.pin = Some(Pin { size_bytes, sha256 });
+        self
+    }
+
+    fn pin(&self, spec: &Spec) -> Pin {
+        self.pin.clone().unwrap_or_else(|| Pin {
+            size_bytes: spec.size_bytes,
+            sha256: spec.sha256.to_string(),
+        })
     }
 
     pub fn dir(&self, id: &str) -> PathBuf {
@@ -307,8 +341,8 @@ impl ModelStore {
             Ok(()) => sink(Progress {
                 id: id.to_string(),
                 state: ProgressState::Ready,
-                received: spec.size_bytes(),
-                total: spec.size_bytes(),
+                received: spec.size_bytes,
+                total: spec.size_bytes,
                 error: None,
             }),
             Err(ModelError::Cancelled) => sink(tail(ProgressState::Cancelled, None)),
@@ -356,9 +390,19 @@ impl ModelStore {
                 response.status()
             )));
         }
+        let pin = self.pin(spec);
         let expected = response.content_length();
-        let total = expected.unwrap_or(spec.size_bytes());
+        if let Some(announced) = expected {
+            if announced != pin.size_bytes {
+                return Err(ModelError::Integrity(format!(
+                    "expected {} bytes but the server announced {announced}",
+                    pin.size_bytes
+                )));
+            }
+        }
+        let total = pin.size_bytes;
         let mut file = fs::File::create(partial)?;
+        let mut hasher = Sha256::new();
         let mut received = 0u64;
         let mut last = 0u64;
         while let Some(chunk) = response
@@ -369,8 +413,15 @@ impl ModelStore {
             if cancel.load(Ordering::Relaxed) {
                 return Err(ModelError::Cancelled);
             }
-            file.write_all(&chunk)?;
             received += chunk.len() as u64;
+            if received > pin.size_bytes {
+                return Err(ModelError::Integrity(format!(
+                    "more than the expected {} bytes arrived",
+                    pin.size_bytes
+                )));
+            }
+            hasher.update(&chunk);
+            file.write_all(&chunk)?;
             if received - last >= 256 * 1024 {
                 last = received;
                 sink(Progress {
@@ -384,12 +435,17 @@ impl ModelStore {
         }
         file.flush()?;
         drop(file);
-        if let Some(expected) = expected {
-            if expected != received {
-                return Err(ModelError::Download(format!(
-                    "got {received} of {expected} bytes"
-                )));
-            }
+        if received != pin.size_bytes {
+            return Err(ModelError::Download(format!(
+                "got {received} of {} bytes",
+                pin.size_bytes
+            )));
+        }
+        let digest = hex(&hasher.finalize());
+        if !digest.eq_ignore_ascii_case(&pin.sha256) {
+            return Err(ModelError::Integrity(
+                "the SHA-256 checksum does not match".into(),
+            ));
         }
         if cancel.load(Ordering::Relaxed) {
             return Err(ModelError::Cancelled);
@@ -547,7 +603,7 @@ mod tests {
             .any(|s| s.family == Family::StreamingTransducer && s.partials));
         assert!(CATALOG.iter().any(|s| s.family == Family::Piper));
         assert!(CATALOG.iter().any(|s| s.family == Family::Kokoro));
-        assert!(CATALOG.iter().all(|s| s.size_mb > 0));
+        assert!(CATALOG.iter().all(|s| s.size_bytes > 0));
     }
 
     #[test]
@@ -640,6 +696,16 @@ mod tests {
         format!("http://{addr}")
     }
 
+    fn digest(bytes: &[u8]) -> String {
+        hex(&Sha256::digest(bytes))
+    }
+
+    fn pinned(root: &Path, base: String, bytes: &[u8]) -> ModelStore {
+        ModelStore::new(root.to_path_buf(), reqwest::Client::new())
+            .with_base(base)
+            .with_pin(bytes.len() as u64, digest(bytes))
+    }
+
     fn collector() -> (ProgressSink, Arc<Mutex<Vec<Progress>>>) {
         let events = Arc::new(Mutex::new(Vec::new()));
         let inner = events.clone();
@@ -650,9 +716,9 @@ mod tests {
     async fn downloads_unpacks_and_marks_the_model_ready() {
         let payload: Vec<u8> = (0..400_000).map(|_| fastrand::u8(..)).collect();
         let bytes = archive(&[("m/tokens.txt", b"t"), ("m/big.onnx", &payload)]);
-        let base = serve(bytes, false).await;
+        let base = serve(bytes.clone(), false).await;
         let root = temp("dl");
-        let store = ModelStore::new(root.clone(), reqwest::Client::new()).with_base(base);
+        let store = pinned(&root, base, &bytes);
         let (sink, events) = collector();
         store.download("piper-lessac", sink).await.unwrap();
         assert!(store.is_installed("piper-lessac"));
@@ -673,9 +739,9 @@ mod tests {
     async fn a_cancelled_download_leaves_nothing_behind() {
         let payload: Vec<u8> = (0..3_000_000).map(|_| fastrand::u8(..)).collect();
         let bytes = archive(&[("m/big.onnx", &payload)]);
-        let base = serve(bytes, true).await;
+        let base = serve(bytes.clone(), true).await;
         let root = temp("cancel");
-        let store = Arc::new(ModelStore::new(root.clone(), reqwest::Client::new()).with_base(base));
+        let store = Arc::new(pinned(&root, base, &bytes));
         let (sink, events) = collector();
         let worker = store.clone();
         let task = tokio::spawn(async move { worker.download("piper-ryan", sink).await });
@@ -722,6 +788,167 @@ mod tests {
             store.download("missing", Arc::new(|_| {})).await,
             Err(ModelError::Unknown)
         ));
+        fs::remove_dir_all(root).ok();
+    }
+    fn assert_clean(root: &Path, store: &ModelStore, id: &str) {
+        assert!(!store.is_installed(id));
+        assert!(!store.dir(id).exists());
+        assert!(!root.join(format!("{id}.partial")).exists());
+        assert!(!root.join(format!("{id}.staging")).exists());
+    }
+
+    #[test]
+    fn every_catalog_entry_pins_a_sha256_and_an_exact_size() {
+        for spec in CATALOG {
+            assert_eq!(spec.sha256.len(), 64, "{}", spec.id);
+            assert!(
+                spec.sha256
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+                "{}",
+                spec.id
+            );
+            assert!(spec.size_bytes > 1_000_000, "{}", spec.id);
+            assert_ne!(spec.size_bytes % 1_000_000, 0, "{}", spec.id);
+        }
+        let mut hashes: Vec<&str> = CATALOG.iter().map(|s| s.sha256).collect();
+        hashes.sort();
+        hashes.dedup();
+        assert_eq!(hashes.len(), CATALOG.len());
+    }
+
+    #[test]
+    fn hex_encodes_a_known_digest() {
+        assert_eq!(
+            digest(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_matching_checksum_installs_the_model() {
+        let bytes = archive(&[("m/tokens.txt", b"t"), ("m/a.onnx", b"abc")]);
+        let base = serve(bytes.clone(), false).await;
+        let root = temp("sha-ok");
+        let store = pinned(&root, base, &bytes);
+        store
+            .download("piper-alan", Arc::new(|_| {}))
+            .await
+            .unwrap();
+        assert!(store.is_installed("piper-alan"));
+        assert!(!root.join("piper-alan.partial").exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn a_checksum_mismatch_is_rejected_and_cleaned_up() {
+        let bytes = archive(&[("m/tokens.txt", b"t"), ("m/a.onnx", b"abc")]);
+        let base = serve(bytes.clone(), false).await;
+        let root = temp("sha-bad");
+        let store = ModelStore::new(root.clone(), reqwest::Client::new())
+            .with_base(base)
+            .with_pin(bytes.len() as u64, digest(b"something else"));
+        let (sink, events) = collector();
+        let error = store.download("piper-alan", sink).await.unwrap_err();
+        assert!(matches!(error, ModelError::Integrity(_)), "{error}");
+        assert!(error.to_string().contains("SHA-256"));
+        assert_clean(&root, &store, "piper-alan");
+        let last = events.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(last.state, ProgressState::Failed);
+        assert!(!events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| p.state == ProgressState::Unpacking));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn the_real_pins_reject_an_unrelated_archive() {
+        let bytes = archive(&[("m/tokens.txt", b"t")]);
+        let base = serve(bytes, false).await;
+        let root = temp("sha-real");
+        let store = ModelStore::new(root.clone(), reqwest::Client::new()).with_base(base);
+        let error = store.download("kws-zipformer", Arc::new(|_| {})).await;
+        assert!(error.is_err());
+        assert_clean(&root, &store, "kws-zipformer");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn a_truncated_download_is_rejected_and_the_partial_file_removed() {
+        let bytes = archive(&[("m/big.onnx", &vec![7u8; 300_000])]);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let announced = bytes.len();
+        let cut = bytes[..bytes.len() / 2].to_vec();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let cut = cut.clone();
+                tokio::spawn(async move {
+                    let mut buffer = [0u8; 2048];
+                    let _ = stream.read(&mut buffer).await;
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-length: {announced}\r\nconnection: close\r\n\r\n"
+                    );
+                    let _ = stream.write_all(head.as_bytes()).await;
+                    let _ = stream.write_all(&cut).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        let root = temp("sha-cut");
+        let store = pinned(&root, format!("http://{addr}"), &bytes);
+        let error = store
+            .download("piper-ryan", Arc::new(|_| {}))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ModelError::Download(_)), "{error}");
+        assert_clean(&root, &store, "piper-ryan");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn a_short_but_complete_looking_file_fails_the_size_pin() {
+        let bytes = archive(&[("m/a.onnx", b"abc")]);
+        let base = serve(bytes.clone(), false).await;
+        let root = temp("sha-size");
+        let store = ModelStore::new(root.clone(), reqwest::Client::new())
+            .with_base(base)
+            .with_pin(bytes.len() as u64 + 10, digest(&bytes));
+        let error = store
+            .download("piper-lessac", Arc::new(|_| {}))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ModelError::Integrity(_)), "{error}");
+        assert_clean(&root, &store, "piper-lessac");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn a_failed_check_keeps_an_earlier_good_install() {
+        let good = archive(&[("m/tokens.txt", b"good")]);
+        let base = serve(good.clone(), false).await;
+        let root = temp("sha-keep");
+        let store = pinned(&root, base, &good);
+        store
+            .download("piper-alan", Arc::new(|_| {}))
+            .await
+            .unwrap();
+        let bad = archive(&[("m/tokens.txt", b"evil")]);
+        let evil = serve(bad.clone(), false).await;
+        let store = ModelStore::new(root.clone(), reqwest::Client::new())
+            .with_base(evil)
+            .with_pin(bad.len() as u64, digest(&good));
+        assert!(store
+            .download("piper-alan", Arc::new(|_| {}))
+            .await
+            .is_err());
+        assert!(store.is_installed("piper-alan"));
+        assert_eq!(
+            fs::read(store.dir("piper-alan").join("tokens.txt")).unwrap(),
+            b"good"
+        );
         fs::remove_dir_all(root).ok();
     }
 }
