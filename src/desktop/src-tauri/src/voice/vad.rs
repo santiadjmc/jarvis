@@ -1,0 +1,244 @@
+use super::pcm::rms;
+
+const FRAME_MS: u32 = 20;
+const MIN_THRESHOLD: f32 = 0.012;
+const FLOOR_RATIO: f32 = 3.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Endpoint {
+    Waiting,
+    Speaking,
+    Ended,
+    NoSpeech,
+    TooLong,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct EndpointConfig {
+    pub start_timeout_ms: u32,
+    pub end_silence_ms: u32,
+    pub min_speech_ms: u32,
+    pub max_ms: u32,
+}
+
+impl Default for EndpointConfig {
+    fn default() -> Self {
+        Self {
+            start_timeout_ms: 6_000,
+            end_silence_ms: 900,
+            min_speech_ms: 160,
+            max_ms: 30_000,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Endpointer {
+    config: EndpointConfig,
+    floor: f32,
+    elapsed_ms: u32,
+    speech_ms: u32,
+    silence_ms: u32,
+    voiced_run_ms: u32,
+    speaking: bool,
+    verdict: Endpoint,
+}
+
+impl Endpointer {
+    pub fn new(config: EndpointConfig) -> Self {
+        Self {
+            config,
+            floor: 0.004,
+            elapsed_ms: 0,
+            speech_ms: 0,
+            silence_ms: 0,
+            voiced_run_ms: 0,
+            speaking: false,
+            verdict: Endpoint::Waiting,
+        }
+    }
+
+    pub fn threshold(&self) -> f32 {
+        (self.floor * FLOOR_RATIO).max(MIN_THRESHOLD)
+    }
+
+    #[cfg(test)]
+    pub fn state(&self) -> Endpoint {
+        self.verdict
+    }
+
+    #[cfg(test)]
+    pub fn speech_ms(&self) -> u32 {
+        self.speech_ms
+    }
+
+    pub fn feed(&mut self, frame: &[i16]) -> Endpoint {
+        if matches!(
+            self.verdict,
+            Endpoint::Ended | Endpoint::NoSpeech | Endpoint::TooLong
+        ) {
+            return self.verdict;
+        }
+        let level = rms(frame);
+        self.elapsed_ms += FRAME_MS;
+        let voiced = level > self.threshold();
+        if !voiced && !self.speaking {
+            self.floor = (self.floor * 0.95 + level * 0.05).min(0.05);
+        }
+        if voiced {
+            self.voiced_run_ms += FRAME_MS;
+            self.silence_ms = 0;
+            if self.speaking {
+                self.speech_ms += FRAME_MS;
+            } else if self.voiced_run_ms >= self.config.min_speech_ms {
+                self.speaking = true;
+                self.speech_ms += self.voiced_run_ms;
+            }
+        } else {
+            self.voiced_run_ms = 0;
+            if self.speaking {
+                self.silence_ms += FRAME_MS;
+            }
+        }
+        self.verdict = if self.elapsed_ms >= self.config.max_ms {
+            Endpoint::TooLong
+        } else if self.speaking && self.silence_ms >= self.config.end_silence_ms {
+            Endpoint::Ended
+        } else if !self.speaking && self.elapsed_ms >= self.config.start_timeout_ms {
+            Endpoint::NoSpeech
+        } else if self.speaking {
+            Endpoint::Speaking
+        } else {
+            Endpoint::Waiting
+        };
+        self.verdict
+    }
+}
+
+#[derive(Debug)]
+pub struct Gate {
+    floor: f32,
+    hang_ms: u32,
+    open_ms: u32,
+}
+
+impl Default for Gate {
+    fn default() -> Self {
+        Self {
+            floor: 0.004,
+            hang_ms: 1_200,
+            open_ms: 0,
+        }
+    }
+}
+
+impl Gate {
+    pub fn pass(&mut self, frame: &[i16]) -> bool {
+        let level = rms(frame);
+        let threshold = (self.floor * 2.5).max(0.006);
+        if level > threshold {
+            self.open_ms = self.hang_ms;
+        } else {
+            self.floor = (self.floor * 0.98 + level * 0.02).min(0.05);
+            self.open_ms = self.open_ms.saturating_sub(FRAME_MS);
+        }
+        self.open_ms > 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::voice::pcm::FRAME_SAMPLES;
+
+    fn quiet() -> Vec<i16> {
+        vec![20; FRAME_SAMPLES]
+    }
+
+    fn loud() -> Vec<i16> {
+        (0..FRAME_SAMPLES)
+            .map(|i| if i % 2 == 0 { 6000 } else { -6000 })
+            .collect()
+    }
+
+    fn feed(endpointer: &mut Endpointer, frame: &[i16], count: u32) -> Endpoint {
+        let mut last = endpointer.state();
+        for _ in 0..count {
+            last = endpointer.feed(frame);
+        }
+        last
+    }
+
+    #[test]
+    fn ends_after_speech_followed_by_silence() {
+        let mut endpointer = Endpointer::new(EndpointConfig::default());
+        assert_eq!(feed(&mut endpointer, &quiet(), 10), Endpoint::Waiting);
+        assert_eq!(feed(&mut endpointer, &loud(), 30), Endpoint::Speaking);
+        assert_eq!(feed(&mut endpointer, &quiet(), 20), Endpoint::Speaking);
+        assert_eq!(feed(&mut endpointer, &quiet(), 40), Endpoint::Ended);
+        assert!(endpointer.speech_ms() >= 600);
+    }
+
+    #[test]
+    fn gives_up_when_nobody_speaks() {
+        let mut endpointer = Endpointer::new(EndpointConfig {
+            start_timeout_ms: 1000,
+            ..EndpointConfig::default()
+        });
+        assert_eq!(feed(&mut endpointer, &quiet(), 49), Endpoint::Waiting);
+        assert_eq!(feed(&mut endpointer, &quiet(), 1), Endpoint::NoSpeech);
+        assert_eq!(feed(&mut endpointer, &loud(), 5), Endpoint::NoSpeech);
+    }
+
+    #[test]
+    fn ignores_a_click_shorter_than_the_minimum_speech() {
+        let mut endpointer = Endpointer::new(EndpointConfig::default());
+        feed(&mut endpointer, &loud(), 3);
+        assert_eq!(feed(&mut endpointer, &quiet(), 10), Endpoint::Waiting);
+    }
+
+    #[test]
+    fn stops_at_the_maximum_length() {
+        let mut endpointer = Endpointer::new(EndpointConfig {
+            max_ms: 2000,
+            ..EndpointConfig::default()
+        });
+        assert_eq!(feed(&mut endpointer, &loud(), 100), Endpoint::TooLong);
+    }
+
+    #[test]
+    fn a_brief_pause_does_not_end_the_phrase() {
+        let mut endpointer = Endpointer::new(EndpointConfig::default());
+        feed(&mut endpointer, &loud(), 25);
+        feed(&mut endpointer, &quiet(), 20);
+        assert_eq!(feed(&mut endpointer, &loud(), 10), Endpoint::Speaking);
+    }
+
+    #[test]
+    fn the_threshold_follows_a_noisy_room() {
+        let mut endpointer = Endpointer::new(EndpointConfig::default());
+        let before = endpointer.threshold();
+        let noise: Vec<i16> = (0..FRAME_SAMPLES)
+            .map(|i| if i % 2 == 0 { 300 } else { -300 })
+            .collect();
+        feed(&mut endpointer, &noise, 100);
+        assert!(endpointer.threshold() >= before);
+    }
+
+    #[test]
+    fn the_gate_opens_on_sound_and_closes_after_the_hang_time() {
+        let mut gate = Gate::default();
+        for _ in 0..20 {
+            assert!(!gate.pass(&quiet()));
+        }
+        assert!(gate.pass(&loud()));
+        assert!(gate.pass(&quiet()));
+        let mut open = 0;
+        for _ in 0..100 {
+            if gate.pass(&quiet()) {
+                open += 1;
+            }
+        }
+        assert!((50..=70).contains(&open), "{open}");
+    }
+}

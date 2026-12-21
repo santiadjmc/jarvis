@@ -19,6 +19,7 @@ mod shell;
 mod state;
 mod store;
 mod tray;
+mod voice;
 
 pub use attachments::{
     build_client, download, encode_name, http_base, upload, valid_ref, AttachmentError, Uploaded,
@@ -37,18 +38,27 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let saved = settings::load(&handle);
     let chord = hotkey::Chord::parse(&saved.hotkey)
         .or_else(|_| hotkey::Chord::parse(hotkey::DEFAULT_ACCELERATOR))?;
+    let voice = voice::runtime::VoiceService::start(&handle);
     let emitter = handle.clone();
+    let summon_voice = voice.clone();
     let shared = input::Shared::new(
         chord,
         std::sync::Arc::new(move |event| {
             log::debug!("summon shortcut {event:?}");
-            if event.phase == hotkey::Phase::Down {
-                overlay::toggle(&emitter);
-            }
             let _ = emitter.emit("jarvis://hotkey", event);
+            summon_voice.on_summon(event);
         }),
     );
     app.manage(service::HotkeyService::new(shared));
+    let talk_voice = voice.clone();
+    let talk_chord = hotkey::Chord::parse(voice::runtime::PLACEHOLDER_TALK)?;
+    let talk_shared = input::Shared::new(
+        talk_chord,
+        std::sync::Arc::new(move |event| talk_voice.on_talk(event)),
+    );
+    app.manage(voice::runtime::TalkService(service::HotkeyService::new(
+        talk_shared,
+    )));
     app.manage(overlay::OverlayState::with_positions(
         settings::load_positions(&handle),
     ));
@@ -66,6 +76,21 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         log::info!("no system tray is available on this desktop");
     }
     let status = app.state::<service::HotkeyService>().start(&handle);
+    if let Some(accelerator) = voice.settings().talk_shortcut {
+        match hotkey::Chord::parse(&accelerator) {
+            Ok(chord) => {
+                let talk = app.state::<voice::runtime::TalkService>();
+                let result = talk.0.start_with(&handle, chord);
+                if result.registered {
+                    voice.mark_talk_started();
+                } else {
+                    log::warn!("talk shortcut not registered: {:?}", result.message);
+                }
+            }
+            Err(error) => log::warn!("ignoring the saved talk shortcut: {error}"),
+        }
+    }
+    app.manage(voice);
     log::info!(
         "summon shortcut {} via {:?} (registered: {})",
         status.accelerator,
@@ -141,6 +166,21 @@ pub fn run() {
             desktop_commands::overlay_toggle,
             desktop_commands::window_show_main,
             desktop_commands::tray_set_state,
+            voice::commands::voice_state,
+            voice::commands::voice_settings_get,
+            voice::commands::voice_settings_set,
+            voice::commands::voice_devices,
+            voice::commands::voice_models,
+            voice::commands::voice_model_download,
+            voice::commands::voice_model_cancel,
+            voice::commands::voice_model_remove,
+            voice::commands::voice_wake_supports,
+            voice::commands::voice_meter,
+            voice::commands::voice_test_listen,
+            voice::commands::voice_speak,
+            voice::commands::voice_stop_speaking,
+            voice::commands::voice_cancel,
+            voice::commands::voice_pause,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the Jarvis desktop app");

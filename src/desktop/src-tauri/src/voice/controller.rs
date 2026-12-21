@@ -1,0 +1,1178 @@
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+use super::capture::{AudioError, ErrorSink, FrameSink};
+use super::local::Transcribe;
+use super::pcm::{i16_to_f32, meter, pcm_from_bytes, rms};
+use super::playback::DrainSink;
+use super::router::PressAction;
+use super::sentence;
+use super::server::{self, ServerMsg, ServerStt, SttOptions, Transport, TtsOptions};
+use super::settings::{Location, VoiceSettings};
+use super::vad::{Endpoint, EndpointConfig, Endpointer, Gate};
+
+const LEVEL_EVERY: Duration = Duration::from_millis(50);
+const PREROLL_FRAMES: usize = 40;
+const LOOKBACK_FRAMES: usize = 12;
+const SPEAKER_IDLE: Duration = Duration::from_secs(6);
+const FINAL_TIMEOUT: Duration = Duration::from_secs(25);
+const SPEAK_CHARS: usize = 220;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Source {
+    Wake,
+    Talk,
+    Test,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Phase {
+    Off,
+    Armed,
+    Listening,
+    Transcribing,
+    Speaking,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StateInfo {
+    pub phase: Phase,
+    pub source: Option<Source>,
+    pub paused: bool,
+    pub mic_live: bool,
+    pub wake_ready: bool,
+    pub error: Option<String>,
+    pub location: Location,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Event {
+    State(StateInfo),
+    #[serde(rename_all = "camelCase")]
+    Level {
+        level: f32,
+        speaking: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    Partial {
+        turn: u64,
+        text: String,
+        source: Source,
+    },
+    #[serde(rename_all = "camelCase")]
+    Final {
+        turn: u64,
+        text: String,
+        source: Source,
+        latency_ms: u64,
+    },
+    #[serde(rename_all = "camelCase")]
+    Notice {
+        code: String,
+        message: String,
+        source: Option<Source>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Spoke {
+        first_audio_ms: u64,
+        location: Location,
+    },
+}
+
+pub trait Out: Send + Sync {
+    fn event(&self, event: Event);
+    fn show_overlay(&self);
+    fn mic_live(&self, live: bool);
+    fn recording(&self, samples: Vec<i16>);
+}
+
+pub trait Mic: Send {}
+
+pub trait Speaker: Send + Sync {
+    fn begin(&self, on_drain: DrainSink);
+    fn push(&self, samples: &[f32], rate: u32);
+    fn finish(&self);
+    fn stop(&self);
+    fn level(&self) -> f32;
+}
+
+pub trait Hardware: Send + Sync {
+    fn open_mic(
+        &self,
+        device: Option<&str>,
+        frames: FrameSink,
+        errors: ErrorSink,
+    ) -> Result<Box<dyn Mic>, AudioError>;
+    fn open_speaker(
+        &self,
+        device: Option<&str>,
+        errors: ErrorSink,
+    ) -> Result<Arc<dyn Speaker>, AudioError>;
+}
+
+pub trait WakeDetector: Send {
+    fn feed(&mut self, frame: &[i16]) -> bool;
+}
+
+pub trait Engines: Send + Sync {
+    fn stt_installed(&self, id: &str) -> bool;
+    fn stt_session(&self, id: &str, language: Option<&str>) -> Result<Box<dyn Transcribe>, String>;
+    fn tts_installed(&self, id: &str) -> bool;
+    fn synth(&self, id: &str, text: &str, voice: i32) -> Result<(Vec<f32>, u32), String>;
+    fn wake_installed(&self) -> bool;
+    fn wake_session(&self, phrase: &str, sensitivity: f32)
+        -> Result<Box<dyn WakeDetector>, String>;
+    fn prewarm(&self, settings: &VoiceSettings);
+}
+
+pub type TransportSource = Arc<dyn Fn() -> Option<Arc<dyn Transport>> + Send + Sync>;
+
+pub struct Deps {
+    pub out: Arc<dyn Out>,
+    pub hw: Arc<dyn Hardware>,
+    pub engines: Arc<dyn Engines>,
+    pub transport: TransportSource,
+}
+
+pub enum Msg {
+    Frame(Vec<i16>),
+    Arm,
+    Disarm,
+    Press(PressAction),
+    StartTest,
+    Cancel,
+    Settings(Box<VoiceSettings>),
+    Paused(bool),
+    Meter(bool),
+    Server(ServerMsg),
+    ServerAudio {
+        request_id: String,
+        pcm: Vec<u8>,
+    },
+    Speak {
+        text: String,
+    },
+    StopSpeaking,
+    Transcribed {
+        turn: u64,
+        result: Result<String, String>,
+    },
+    PlaybackDone(u64),
+    FirstAudio {
+        generation: u64,
+        ms: u64,
+    },
+    AudioFailed(AudioError),
+    Tick,
+}
+
+enum Recognizer {
+    Local(Option<Box<dyn Transcribe>>),
+    Server(Box<ServerStt>),
+}
+
+struct Turn {
+    id: u64,
+    source: Source,
+    recognizer: Recognizer,
+    endpointer: Option<Endpointer>,
+    samples: Vec<i16>,
+}
+
+struct Pending {
+    id: u64,
+    source: Source,
+    request_id: Option<String>,
+    ended: Instant,
+    deadline: Instant,
+}
+
+enum SpeakKind {
+    Local,
+    Server {
+        request_id: String,
+        rate: Option<u32>,
+    },
+}
+
+struct Speech {
+    generation: u64,
+    kind: SpeakKind,
+    started: Instant,
+    first_audio: bool,
+}
+
+pub struct Controller {
+    deps: Deps,
+    tx: Sender<Msg>,
+    settings: VoiceSettings,
+    paused: bool,
+    phase: Phase,
+    source: Option<Source>,
+    mic: Option<Box<dyn Mic>>,
+    mic_error: Option<AudioError>,
+    meter_users: u32,
+    wake: Option<Box<dyn WakeDetector>>,
+    wake_build_error: Option<String>,
+    gate: Gate,
+    lookback: VecDeque<Vec<i16>>,
+    preroll: VecDeque<Vec<i16>>,
+    armed_for_talk: bool,
+    turn: Option<Turn>,
+    pending: Option<Pending>,
+    next_turn: u64,
+    speaker: Option<Arc<dyn Speaker>>,
+    speaker_last_used: Instant,
+    speech: Option<Speech>,
+    generation: Arc<AtomicU64>,
+    last_level: Instant,
+    last_published: Option<StateInfo>,
+    last_mic_live: bool,
+}
+
+impl Controller {
+    pub fn new(deps: Deps, tx: Sender<Msg>) -> Self {
+        Self {
+            deps,
+            tx,
+            settings: VoiceSettings::default(),
+            paused: false,
+            phase: Phase::Off,
+            source: None,
+            mic: None,
+            mic_error: None,
+            meter_users: 0,
+            wake: None,
+            wake_build_error: None,
+            gate: Gate::default(),
+            lookback: VecDeque::new(),
+            preroll: VecDeque::new(),
+            armed_for_talk: false,
+            turn: None,
+            pending: None,
+            next_turn: 1,
+            speaker: None,
+            speaker_last_used: Instant::now(),
+            speech: None,
+            generation: Arc::new(AtomicU64::new(0)),
+            last_level: Instant::now(),
+            last_published: None,
+            last_mic_live: false,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    pub fn busy(&self) -> bool {
+        self.turn.is_some()
+            || self.pending.is_some()
+            || self.speech.is_some()
+            || self.meter_users > 0
+            || self.armed_for_talk
+    }
+
+    pub fn handle(&mut self, msg: Msg) {
+        match msg {
+            Msg::Frame(frame) => self.on_frame(frame),
+            Msg::Arm => self.arm(),
+            Msg::Disarm => self.disarm(),
+            Msg::Press(PressAction::BeginTalk) => self.begin_turn(Source::Talk),
+            Msg::Press(PressAction::EndTalk) => self.end_talk(),
+            Msg::Press(PressAction::Toggle) => self.disarm(),
+            Msg::StartTest => self.begin_turn(Source::Test),
+            Msg::Cancel => self.cancel(),
+            Msg::Settings(settings) => self.apply_settings(*settings),
+            Msg::Paused(paused) => self.set_paused(paused),
+            Msg::Meter(on) => self.meter(on),
+            Msg::Server(message) => self.on_server(message),
+            Msg::ServerAudio { request_id, pcm } => self.on_server_audio(&request_id, &pcm),
+            Msg::Speak { text } => self.speak(&text),
+            Msg::StopSpeaking => self.stop_speaking(),
+            Msg::Transcribed { turn, result } => self.on_transcribed(turn, result),
+            Msg::PlaybackDone(generation) => self.on_playback_done(generation),
+            Msg::FirstAudio { generation, ms } => self.on_first_audio(generation, ms),
+            Msg::AudioFailed(error) => self.on_audio_failed(error),
+            Msg::Tick => self.tick(),
+        }
+    }
+
+    fn notice(&self, code: &str, message: impl Into<String>, source: Option<Source>) {
+        self.deps.out.event(Event::Notice {
+            code: code.into(),
+            message: message.into(),
+            source,
+        });
+    }
+
+    fn wake_active(&self) -> bool {
+        self.settings.wake_enabled && !self.paused && self.wake.is_some()
+    }
+
+    fn want_mic(&self) -> bool {
+        self.turn.is_some() || self.armed_for_talk || self.meter_users > 0 || self.wake_active()
+    }
+
+    fn resting_phase(&self) -> Phase {
+        if self.wake_active() {
+            Phase::Armed
+        } else {
+            Phase::Off
+        }
+    }
+
+    fn publish(&mut self) {
+        let info = StateInfo {
+            phase: self.phase,
+            source: self.source,
+            paused: self.paused,
+            mic_live: self.mic.is_some(),
+            wake_ready: self.wake.is_some(),
+            error: self
+                .wake_build_error
+                .clone()
+                .or_else(|| self.mic_error.as_ref().map(|e| e.message().to_string())),
+            location: self.settings.location,
+        };
+        let live = info.mic_live;
+        if self.last_published.as_ref() != Some(&info) {
+            self.last_published = Some(info.clone());
+            self.deps.out.event(Event::State(info));
+        }
+        if live != self.last_mic_live {
+            self.last_mic_live = live;
+            self.deps.out.mic_live(live);
+        }
+    }
+
+    fn settle(&mut self) {
+        if self.turn.is_some() {
+            self.phase = Phase::Listening;
+        } else if self.pending.is_some() {
+            self.phase = Phase::Transcribing;
+        } else if self.speech.is_some() {
+            self.phase = Phase::Speaking;
+            self.source = None;
+        } else {
+            self.phase = self.resting_phase();
+            self.source = None;
+        }
+        self.reconcile();
+        self.publish();
+    }
+
+    fn reconcile(&mut self) {
+        if self.want_mic() {
+            if self.mic.is_none() && self.mic_error.is_none() {
+                self.open_mic();
+            }
+        } else if self.mic.is_some() {
+            self.mic = None;
+            self.preroll.clear();
+            self.lookback.clear();
+        }
+    }
+
+    fn open_mic(&mut self) {
+        let frames_tx = self.tx.clone();
+        let frames: FrameSink = Arc::new(move |frame| {
+            let _ = frames_tx.send(Msg::Frame(frame));
+        });
+        let errors_tx = self.tx.clone();
+        let errors: ErrorSink = Arc::new(move |error| {
+            let _ = errors_tx.send(Msg::AudioFailed(error));
+        });
+        match self
+            .deps
+            .hw
+            .open_mic(self.settings.input_device.as_deref(), frames, errors)
+        {
+            Ok(mic) => {
+                self.mic = Some(mic);
+                self.mic_error = None;
+            }
+            Err(error) => {
+                self.mic_error = Some(error.clone());
+                self.notice(error.code(), error.message(), self.source);
+                if self.turn.is_some() {
+                    self.drop_turn();
+                }
+                self.armed_for_talk = false;
+            }
+        }
+    }
+
+    fn on_audio_failed(&mut self, error: AudioError) {
+        self.mic = None;
+        self.mic_error = Some(error.clone());
+        self.notice(error.code(), error.message(), self.source);
+        self.drop_turn();
+        self.armed_for_talk = false;
+        self.settle();
+    }
+
+    fn apply_settings(&mut self, next: VoiceSettings) {
+        let device_changed = next.input_device != self.settings.input_device;
+        let wake_changed = next.wake_enabled != self.settings.wake_enabled
+            || next.wake_phrase != self.settings.wake_phrase
+            || next.wake_sensitivity != self.settings.wake_sensitivity;
+        let output_changed = next.output_device != self.settings.output_device;
+        self.settings = next;
+        self.mic_error = None;
+        if device_changed && self.turn.is_none() {
+            self.mic = None;
+        }
+        if output_changed && self.speech.is_none() {
+            self.speaker = None;
+        }
+        if wake_changed || self.wake.is_none() {
+            self.build_wake();
+        }
+        self.deps.engines.prewarm(&self.settings);
+        self.settle();
+    }
+
+    fn build_wake(&mut self) {
+        self.wake = None;
+        self.wake_build_error = None;
+        if !self.settings.wake_enabled {
+            return;
+        }
+        if !self.deps.engines.wake_installed() {
+            self.wake_build_error = Some("Download the wake word model in Settings, Voice.".into());
+            return;
+        }
+        match self
+            .deps
+            .engines
+            .wake_session(&self.settings.wake_phrase, self.settings.wake_sensitivity)
+        {
+            Ok(detector) => self.wake = Some(detector),
+            Err(error) => self.wake_build_error = Some(error),
+        }
+    }
+
+    fn set_paused(&mut self, paused: bool) {
+        if self.paused == paused {
+            return;
+        }
+        self.paused = paused;
+        self.mic_error = None;
+        self.lookback.clear();
+        self.gate = Gate::default();
+        self.settle();
+    }
+
+    fn meter(&mut self, on: bool) {
+        if on {
+            self.meter_users += 1;
+            self.mic_error = None;
+        } else {
+            self.meter_users = self.meter_users.saturating_sub(1);
+        }
+        self.settle();
+    }
+
+    fn arm(&mut self) {
+        if self.turn.is_some() {
+            return;
+        }
+        self.armed_for_talk = true;
+        self.preroll.clear();
+        self.mic_error = None;
+        self.reconcile();
+        self.publish();
+    }
+
+    fn disarm(&mut self) {
+        if !self.armed_for_talk {
+            return;
+        }
+        self.armed_for_talk = false;
+        self.preroll.clear();
+        self.settle();
+    }
+
+    fn make_recognizer(&mut self, source: Source) -> Option<Recognizer> {
+        match self.settings.location {
+            Location::Local => {
+                let id = self.settings.local_stt.clone();
+                if !self.deps.engines.stt_installed(&id) {
+                    self.notice(
+                        "model_missing",
+                        "Download a speech to text model in Settings, Voice, or switch to the server.",
+                        Some(source),
+                    );
+                    return None;
+                }
+                match self
+                    .deps
+                    .engines
+                    .stt_session(&id, self.settings.language.as_deref())
+                {
+                    Ok(session) => Some(Recognizer::Local(Some(session))),
+                    Err(error) => {
+                        self.notice("stt_failed", error, Some(source));
+                        None
+                    }
+                }
+            }
+            Location::Server => {
+                let Some(transport) = (self.deps.transport)() else {
+                    self.notice(
+                        "offline",
+                        "Jarvis is not connected to the server.",
+                        Some(source),
+                    );
+                    return None;
+                };
+                let options = SttOptions {
+                    engine: self.settings.server_stt_engine.clone(),
+                    language: self.settings.language.clone(),
+                };
+                match ServerStt::start(transport, &options) {
+                    Ok(stt) => Some(Recognizer::Server(Box::new(stt))),
+                    Err(error) => {
+                        self.notice("offline", error, Some(source));
+                        None
+                    }
+                }
+            }
+        }
+    }
+
+    fn begin_turn(&mut self, source: Source) {
+        if self.turn.is_some() || self.pending.is_some() {
+            if self.pending.is_some() {
+                self.pending = None;
+            } else {
+                return;
+            }
+        }
+        if self.speech.is_some() {
+            self.stop_speaking();
+        }
+        let Some(recognizer) = self.make_recognizer(source) else {
+            self.armed_for_talk = false;
+            self.settle();
+            return;
+        };
+        self.mic_error = None;
+        let id = self.next_turn;
+        self.next_turn += 1;
+        let endpointer =
+            (source != Source::Talk).then(|| Endpointer::new(EndpointConfig::default()));
+        self.turn = Some(Turn {
+            id,
+            source,
+            recognizer,
+            endpointer,
+            samples: Vec::new(),
+        });
+        self.source = Some(source);
+        self.armed_for_talk = false;
+        if source != Source::Test {
+            self.deps.out.show_overlay();
+        }
+        self.reconcile();
+        if self.mic.is_none() {
+            self.drop_turn();
+            self.settle();
+            return;
+        }
+        let seed: Vec<Vec<i16>> = self.preroll.drain(..).collect();
+        for frame in seed {
+            self.feed_turn(&frame, false);
+        }
+        self.phase = Phase::Listening;
+        self.publish();
+    }
+
+    fn drop_turn(&mut self) {
+        if let Some(mut turn) = self.turn.take() {
+            if let Recognizer::Server(stt) = &mut turn.recognizer {
+                stt.cancel();
+            }
+        }
+    }
+
+    fn feed_turn(&mut self, frame: &[i16], endpoint: bool) -> Option<Endpoint> {
+        let keep = self.settings.keep_recordings;
+        let turn = self.turn.as_mut()?;
+        if keep {
+            turn.samples.extend_from_slice(frame);
+        }
+        let mut partial = None;
+        match &mut turn.recognizer {
+            Recognizer::Local(Some(session)) => partial = session.push(frame),
+            Recognizer::Local(None) => {}
+            Recognizer::Server(stt) => {
+                if let Err(error) = stt.push(frame) {
+                    let source = turn.source;
+                    self.notice("offline", error, Some(source));
+                    self.drop_turn();
+                    self.settle();
+                    return None;
+                }
+            }
+        }
+        let (id, source) = (turn.id, turn.source);
+        let verdict = if endpoint {
+            turn.endpointer.as_mut().map(|e| e.feed(frame))
+        } else {
+            None
+        };
+        if let Some(text) = partial {
+            self.deps.out.event(Event::Partial {
+                turn: id,
+                text,
+                source,
+            });
+        }
+        verdict
+    }
+
+    fn on_frame(&mut self, frame: Vec<i16>) {
+        let now = Instant::now();
+        let level = meter(rms(&frame));
+        let listening = self.turn.is_some() || self.meter_users > 0 || self.armed_for_talk;
+        if listening && now.duration_since(self.last_level) >= LEVEL_EVERY {
+            self.last_level = now;
+            self.deps.out.event(Event::Level {
+                level,
+                speaking: false,
+            });
+        }
+        if self.turn.is_some() {
+            if let Some(verdict) = self.feed_turn(&frame, true) {
+                match verdict {
+                    Endpoint::Ended | Endpoint::TooLong => self.end_turn(),
+                    Endpoint::NoSpeech => {
+                        let source = self.turn.as_ref().map(|t| t.source);
+                        self.drop_turn();
+                        self.notice("no_speech", "I did not hear anything.", source);
+                        self.settle();
+                    }
+                    _ => {}
+                }
+            }
+            return;
+        }
+        if self.armed_for_talk {
+            self.preroll.push_back(frame);
+            while self.preroll.len() > PREROLL_FRAMES {
+                self.preroll.pop_front();
+            }
+            return;
+        }
+        if self.pending.is_some() {
+            return;
+        }
+        self.feed_wake(frame);
+    }
+
+    fn feed_wake(&mut self, frame: Vec<i16>) {
+        if !self.wake_active() {
+            return;
+        }
+        if !self.gate.pass(&frame) {
+            self.lookback.push_back(frame);
+            while self.lookback.len() > LOOKBACK_FRAMES {
+                self.lookback.pop_front();
+            }
+            return;
+        }
+        let mut hit = false;
+        let backlog: Vec<Vec<i16>> = self.lookback.drain(..).collect();
+        if let Some(wake) = self.wake.as_mut() {
+            for old in &backlog {
+                hit |= wake.feed(old);
+            }
+            hit |= wake.feed(&frame);
+        }
+        if hit {
+            self.gate = Gate::default();
+            self.begin_turn(Source::Wake);
+        }
+    }
+
+    fn end_talk(&mut self) {
+        let talking = self
+            .turn
+            .as_ref()
+            .is_some_and(|turn| turn.source == Source::Talk);
+        if talking {
+            self.end_turn();
+        } else {
+            self.disarm();
+        }
+    }
+
+    fn end_turn(&mut self) {
+        let Some(mut turn) = self.turn.take() else {
+            return;
+        };
+        let now = Instant::now();
+        if self.settings.keep_recordings && !turn.samples.is_empty() {
+            self.deps.out.recording(std::mem::take(&mut turn.samples));
+        }
+        let mut pending = Pending {
+            id: turn.id,
+            source: turn.source,
+            request_id: None,
+            ended: now,
+            deadline: now + FINAL_TIMEOUT,
+        };
+        match turn.recognizer {
+            Recognizer::Local(session) => {
+                if let Some(mut session) = session {
+                    let tx = self.tx.clone();
+                    let id = turn.id;
+                    std::thread::spawn(move || {
+                        let result = session.finish();
+                        let _ = tx.send(Msg::Transcribed { turn: id, result });
+                    });
+                }
+            }
+            Recognizer::Server(mut stt) => {
+                if let Err(error) = stt.finish() {
+                    self.notice("offline", error, Some(turn.source));
+                    self.settle();
+                    return;
+                }
+                pending.request_id = Some(stt.request_id.clone());
+            }
+        }
+        self.pending = Some(pending);
+        self.settle();
+    }
+
+    fn on_transcribed(&mut self, turn: u64, result: Result<String, String>) {
+        if self.pending.as_ref().map(|p| p.id) != Some(turn) {
+            return;
+        }
+        match result {
+            Ok(text) => self.deliver(text),
+            Err(error) => {
+                let source = self.pending.take().map(|p| p.source);
+                self.notice("stt_failed", error, source);
+                self.settle();
+            }
+        }
+    }
+
+    fn deliver(&mut self, text: String) {
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            self.notice("no_speech", "I did not catch that.", Some(pending.source));
+        } else {
+            let latency_ms = pending.ended.elapsed().as_millis() as u64;
+            log::info!(
+                "voice: end of speech to text {latency_ms} ms ({:?}, {:?})",
+                self.settings.location,
+                pending.source
+            );
+            self.deps.out.event(Event::Final {
+                turn: pending.id,
+                text,
+                source: pending.source,
+                latency_ms,
+            });
+        }
+        self.settle();
+    }
+
+    fn cancel(&mut self) {
+        let had = self.turn.is_some() || self.pending.is_some() || self.speech.is_some();
+        self.drop_turn();
+        self.pending = None;
+        self.armed_for_talk = false;
+        self.preroll.clear();
+        if self.speech.is_some() {
+            self.stop_speaking();
+        }
+        if had {
+            self.notice("cancelled", "Cancelled.", None);
+        }
+        self.settle();
+    }
+
+    fn on_server(&mut self, message: ServerMsg) {
+        match message {
+            ServerMsg::SttPartial { request_id, text } => {
+                let active = self.turn.as_ref().and_then(|turn| match &turn.recognizer {
+                    Recognizer::Server(stt) if stt.request_id == request_id => {
+                        Some((turn.id, turn.source))
+                    }
+                    _ => None,
+                });
+                let waiting = self
+                    .pending
+                    .as_ref()
+                    .filter(|p| p.request_id.as_deref() == Some(request_id.as_str()))
+                    .map(|p| (p.id, p.source));
+                if let Some((turn, source)) = active.or(waiting) {
+                    self.deps.out.event(Event::Partial { turn, text, source });
+                }
+            }
+            ServerMsg::SttFinal { request_id, text } => {
+                if self
+                    .pending
+                    .as_ref()
+                    .is_some_and(|p| p.request_id.as_deref() == Some(request_id.as_str()))
+                {
+                    self.deliver(text);
+                }
+            }
+            ServerMsg::TtsStart {
+                request_id,
+                sample_rate,
+                ..
+            } => self.on_tts_start(request_id, sample_rate),
+            ServerMsg::TtsEnd {
+                request_id,
+                cancelled,
+                error,
+            } => {
+                let matches = matches!(
+                    self.speech.as_ref().map(|s| &s.kind),
+                    Some(SpeakKind::Server { request_id: id, .. }) if *id == request_id
+                );
+                if matches {
+                    if let Some(error) = error {
+                        self.notice("tts_failed", error, None);
+                    }
+                    if cancelled {
+                        self.stop_speaking();
+                    } else if let Some(speaker) = &self.speaker {
+                        speaker.finish();
+                    }
+                }
+            }
+            ServerMsg::Error {
+                request_id,
+                code,
+                message,
+            } => self.on_server_error(request_id, code, message),
+        }
+    }
+
+    fn on_server_error(&mut self, request_id: Option<String>, code: String, message: String) {
+        let Some(request_id) = request_id else {
+            return;
+        };
+        let stt_turn = self.turn.as_ref().is_some_and(
+            |turn| matches!(&turn.recognizer, Recognizer::Server(stt) if stt.request_id == request_id),
+        );
+        if stt_turn {
+            let source = self.turn.as_ref().map(|t| t.source);
+            self.turn = None;
+            self.notice(&code.to_lowercase(), message, source);
+            self.settle();
+            return;
+        }
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.request_id.as_deref() == Some(request_id.as_str()))
+        {
+            let source = self.pending.take().map(|p| p.source);
+            self.notice(&code.to_lowercase(), message, source);
+            self.settle();
+            return;
+        }
+        let tts = matches!(
+            self.speech.as_ref().map(|s| &s.kind),
+            Some(SpeakKind::Server { request_id: id, .. }) if *id == request_id
+        );
+        if tts {
+            self.notice(&code.to_lowercase(), message, None);
+            self.stop_speaking();
+        }
+    }
+
+    fn open_speaker(&mut self) -> Option<Arc<dyn Speaker>> {
+        if let Some(speaker) = &self.speaker {
+            return Some(speaker.clone());
+        }
+        let tx = self.tx.clone();
+        let errors: ErrorSink = Arc::new(move |error| {
+            let _ = tx.send(Msg::AudioFailed(error));
+        });
+        match self
+            .deps
+            .hw
+            .open_speaker(self.settings.output_device.as_deref(), errors)
+        {
+            Ok(speaker) => {
+                self.speaker = Some(speaker.clone());
+                Some(speaker)
+            }
+            Err(error) => {
+                self.notice("speaker_failed", error.message(), None);
+                None
+            }
+        }
+    }
+
+    fn on_tts_start(&mut self, request_id: String, sample_rate: u32) {
+        let known = matches!(
+            self.speech.as_ref().map(|s| &s.kind),
+            Some(SpeakKind::Server { request_id: id, .. }) if *id == request_id
+        );
+        if !known && self.turn.is_some() {
+            return;
+        }
+        let started = if known {
+            self.speech.as_ref().map(|s| s.started)
+        } else {
+            None
+        };
+        if !known && self.speech.is_some() {
+            self.stop_speaking();
+        }
+        let Some(speaker) = self.open_speaker() else {
+            return;
+        };
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let tx = self.tx.clone();
+        speaker.begin(Arc::new(move || {
+            let _ = tx.send(Msg::PlaybackDone(generation));
+        }));
+        self.speech = Some(Speech {
+            generation,
+            kind: SpeakKind::Server {
+                request_id,
+                rate: Some(sample_rate),
+            },
+            started: started.unwrap_or_else(Instant::now),
+            first_audio: false,
+        });
+        self.speaker_last_used = Instant::now();
+        self.settle();
+    }
+
+    fn on_server_audio(&mut self, request_id: &str, pcm: &[u8]) {
+        let rate = match self.speech.as_ref().map(|s| &s.kind) {
+            Some(SpeakKind::Server {
+                request_id: id,
+                rate: Some(rate),
+            }) if id == request_id => *rate,
+            _ => return,
+        };
+        let Some(speaker) = self.speaker.clone() else {
+            return;
+        };
+        let samples = i16_to_f32(&pcm_from_bytes(pcm));
+        speaker.push(&samples, rate);
+        self.speaker_last_used = Instant::now();
+        let mut first = None;
+        if let Some(speech) = self.speech.as_mut() {
+            if !speech.first_audio {
+                speech.first_audio = true;
+                first = Some((
+                    speech.generation,
+                    speech.started.elapsed().as_millis() as u64,
+                ));
+            }
+        }
+        if let Some((generation, ms)) = first {
+            self.on_first_audio(generation, ms);
+        }
+    }
+
+    fn on_first_audio(&mut self, generation: u64, ms: u64) {
+        let Some(speech) = self.speech.as_mut() else {
+            return;
+        };
+        if speech.generation != generation {
+            return;
+        }
+        speech.first_audio = true;
+        log::info!(
+            "voice: reply to first audio {ms} ms ({:?})",
+            self.settings.location
+        );
+        self.deps.out.event(Event::Spoke {
+            first_audio_ms: ms,
+            location: self.settings.location,
+        });
+    }
+
+    fn speak(&mut self, text: &str) {
+        let spoken = sentence::spoken(text);
+        if spoken.trim().is_empty() {
+            return;
+        }
+        if self.turn.is_some() {
+            return;
+        }
+        if self.speech.is_some() {
+            self.stop_speaking();
+        }
+        match self.settings.location {
+            Location::Local => self.speak_local(spoken),
+            Location::Server => self.speak_server(spoken),
+        }
+    }
+
+    fn speak_local(&mut self, text: String) {
+        let id = self.settings.local_tts.clone();
+        if !self.deps.engines.tts_installed(&id) {
+            self.notice(
+                "model_missing",
+                "Download a voice in Settings, Voice, or switch to the server.",
+                None,
+            );
+            return;
+        }
+        let Some(speaker) = self.open_speaker() else {
+            return;
+        };
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let tx = self.tx.clone();
+        speaker.begin(Arc::new(move || {
+            let _ = tx.send(Msg::PlaybackDone(generation));
+        }));
+        let started = Instant::now();
+        self.speech = Some(Speech {
+            generation,
+            kind: SpeakKind::Local,
+            started,
+            first_audio: false,
+        });
+        self.speaker_last_used = started;
+        let engines = self.deps.engines.clone();
+        let voice = self.settings.local_tts_voice;
+        let current = self.generation.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let mut first = true;
+            for piece in sentence::split(&text, SPEAK_CHARS) {
+                if current.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                match engines.synth(&id, &piece, voice) {
+                    Ok((samples, rate)) => {
+                        if current.load(Ordering::SeqCst) != generation {
+                            return;
+                        }
+                        speaker.push(&samples, rate);
+                        if first {
+                            first = false;
+                            let _ = tx.send(Msg::FirstAudio {
+                                generation,
+                                ms: started.elapsed().as_millis() as u64,
+                            });
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            if current.load(Ordering::SeqCst) == generation {
+                speaker.finish();
+            }
+        });
+        self.settle();
+    }
+
+    fn speak_server(&mut self, text: String) {
+        let Some(transport) = (self.deps.transport)() else {
+            self.notice("offline", "Jarvis is not connected to the server.", None);
+            return;
+        };
+        let options = TtsOptions {
+            engine: self.settings.server_tts_engine.clone(),
+            voice: self.settings.server_tts_voice.clone(),
+            language: self.settings.language.clone(),
+        };
+        match server::tts_request(transport.as_ref(), &text, &options) {
+            Ok(request_id) => {
+                let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+                self.speech = Some(Speech {
+                    generation,
+                    kind: SpeakKind::Server {
+                        request_id,
+                        rate: None,
+                    },
+                    started: Instant::now(),
+                    first_audio: false,
+                });
+                self.speaker_last_used = Instant::now();
+                self.settle();
+            }
+            Err(error) => self.notice("offline", error, None),
+        }
+    }
+
+    fn stop_speaking(&mut self) {
+        let Some(speech) = self.speech.take() else {
+            return;
+        };
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        if let Some(speaker) = &self.speaker {
+            speaker.stop();
+        }
+        if let SpeakKind::Server { request_id, .. } = speech.kind {
+            if let Some(transport) = (self.deps.transport)() {
+                server::tts_cancel(transport.as_ref(), &request_id);
+            }
+        }
+        self.deps.out.event(Event::Level {
+            level: 0.0,
+            speaking: true,
+        });
+        self.settle();
+    }
+
+    fn on_playback_done(&mut self, generation: u64) {
+        if self.speech.as_ref().map(|s| s.generation) != Some(generation) {
+            return;
+        }
+        self.speech = None;
+        self.deps.out.event(Event::Level {
+            level: 0.0,
+            speaking: true,
+        });
+        self.settle();
+    }
+
+    fn tick(&mut self) {
+        let now = Instant::now();
+        if self.speech.is_some() {
+            if let Some(speaker) = &self.speaker {
+                self.deps.out.event(Event::Level {
+                    level: speaker.level(),
+                    speaking: true,
+                });
+            }
+        } else if self.speaker.is_some()
+            && now.duration_since(self.speaker_last_used) > SPEAKER_IDLE
+        {
+            self.speaker = None;
+        }
+        let timed_out = self.pending.as_ref().is_some_and(|p| now >= p.deadline);
+        if timed_out {
+            let source = self.pending.take().map(|p| p.source);
+            self.notice("stt_timeout", "Speech to text took too long.", source);
+            self.settle();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
