@@ -104,7 +104,6 @@ export async function createHarness(options: HarnessOptions = {}) {
   const memory = createMemoryStub(options.memory);
   const stores = createStores(connection, ui, fake.bridge, memory, {
     schedule: immediateSchedule,
-    now: () => 1_766_200_000_000,
     uuid: () => `00000000-0000-4000-8000-${String(++counter).padStart(12, "0")}`,
   });
   const { catalog, chat } = stores;

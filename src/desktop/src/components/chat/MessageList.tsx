@@ -60,7 +60,14 @@ export function MessageList({ onSeen }: MessageListProps) {
     (smooth: boolean) => {
       const el = scroller.current;
       if (!el) return;
-      el.scrollTo({ top: el.scrollHeight, behavior: smooth && !reducedMotion ? "smooth" : "auto" });
+      if (typeof el.scrollTo === "function") {
+        el.scrollTo({
+          top: el.scrollHeight,
+          behavior: smooth && !reducedMotion ? "smooth" : "auto",
+        });
+      } else {
+        el.scrollTop = el.scrollHeight;
+      }
     },
     [reducedMotion],
   );
