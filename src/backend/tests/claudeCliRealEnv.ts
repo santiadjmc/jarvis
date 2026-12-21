@@ -1,7 +1,9 @@
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { realClaude } from "./claudeBinary";
+
+export { realClaude };
 
 export const dataDir = mkdtempSync(join(tmpdir(), "jarvis-claude-real-"));
 export const configFile = join(dataDir, "jarvis.config.json");
@@ -9,18 +11,6 @@ export const wrapperDir = join(dataDir, "wrapper");
 export const wrapper = join(wrapperDir, "claude");
 export const claudeConfigDir = join(wrapperDir, "cfg");
 export const MASTER_KEY = `jvs_real_${crypto.randomUUID().replace(/-/g, "")}_master`;
-
-function findClaude(): string | undefined {
-    const candidate = process.env.CLAUDE_REAL_BINARY?.trim();
-    if (candidate) return candidate;
-    try {
-        return execFileSync(process.platform === "win32" ? "where" : "which", ["claude"], { encoding: "utf8" }).split(/\r?\n/)[0].trim() || undefined;
-    } catch {
-        return undefined;
-    }
-}
-
-export const realClaude = process.platform === "win32" ? undefined : findClaude();
 
 mkdirSync(claudeConfigDir, { recursive: true });
 writeFileSync(wrapper, `#!/bin/sh
