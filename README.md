@@ -156,7 +156,7 @@ On Linux, the app stores the API key with libsecret. Building needs `libsecret-1
 
 ### Desktop app (preview)
 
-The desktop app (Tauri 2, React and TypeScript for Windows, macOS and Linux) lives in `src/desktop`. It is a work in progress; the Flutter app above remains the mobile client.
+The desktop app (Tauri 2, React and TypeScript for Windows, macOS and Linux) lives in `src/desktop`. It already covers chat with streaming markdown, tool approvals, file and image attachments, saved chats with search, and proactive messages; the rest is still in progress, and the Flutter app above remains the mobile client.
 
 ```bash
 cd src/desktop && npm ci && cd ../..
@@ -165,7 +165,7 @@ npm run desktop:build    # build an installable bundle
 npm run desktop:test     # typecheck, lint, unit tests and Rust tests
 ```
 
-You need Node.js and a stable [Rust toolchain](https://rustup.rs). On Debian and Ubuntu, install the Tauri build libraries first: `sudo apt install build-essential curl wget file libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`. On first launch, enter the server address and your API key; the key is stored in the system keychain (Windows Credential Manager, macOS Keychain or the Linux Secret Service).
+You need Node.js and a stable [Rust toolchain](https://rustup.rs). On Debian and Ubuntu, install the Tauri build libraries first: `sudo apt install build-essential curl wget file libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`. On first launch, enter the server address and your API key; the key is stored in the system keychain (Windows Credential Manager, macOS Keychain or the Linux Secret Service) and never reaches the web view: attachments are uploaded and downloaded by the native side. Shortcuts: Ctrl/Cmd+N starts a new chat, Ctrl/Cmd+K searches chats, Esc stops a running reply, and Ctrl/Cmd+Shift+Backspace deletes the current chat.
 
 ### 3. Say hello
 
