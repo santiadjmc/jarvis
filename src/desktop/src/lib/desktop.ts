@@ -78,6 +78,7 @@ export interface DesktopApi {
   onNavigate(handler: (view: string) => void): Promise<Unlisten>;
   onOverlayShown(handler: () => void): Promise<Unlisten>;
   onOverlayHidden(handler: () => void): Promise<Unlisten>;
+  onConnectionStarted(handler: () => void): Promise<Unlisten>;
 }
 
 export const DEFAULT_HOTKEY = "Ctrl+Alt+Space";
@@ -120,6 +121,8 @@ export function createTauriDesktop(): DesktopApi {
     onNavigate: (handler) => subscribe("jarvis://navigate", handler),
     onOverlayShown: (handler) => subscribe<null>("jarvis://overlay-shown", () => handler()),
     onOverlayHidden: (handler) => subscribe<null>("jarvis://overlay-hidden", () => handler()),
+    onConnectionStarted: (handler) =>
+      subscribe<null>("jarvis://connection-started", () => handler()),
   };
 }
 
@@ -164,5 +167,6 @@ export function createBrowserDesktop(): DesktopApi {
     onNavigate: none,
     onOverlayShown: none,
     onOverlayHidden: none,
+    onConnectionStarted: none,
   };
 }

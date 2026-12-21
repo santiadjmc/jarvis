@@ -3,6 +3,7 @@ import { createMemory, type Memory } from "@/lib/memory";
 import { createNotifier, type Notifier } from "@/lib/notify";
 import type { NativeBridge } from "@/lib/bridge";
 import { createAgendaStore } from "./agendaStore";
+import { createBriefingStore } from "./briefingStore";
 import { createCatalogStore } from "./catalogStore";
 import { createChatStore, type ChatDeps } from "./chatStore";
 import type { Stores } from "./context";
@@ -14,6 +15,8 @@ import { createServerStore } from "./serverStore";
 import { createSessionsStore } from "./sessionsStore";
 import { createSubagentsStore } from "./subagentsStore";
 import { createVoiceStore } from "./voiceStore";
+import { createWeatherStore } from "./weatherStore";
+import { createWidgetsStore } from "./widgetsStore";
 import type { UiStore } from "./uiStore";
 
 export function createStores(
@@ -23,7 +26,11 @@ export function createStores(
   memory: Memory = createMemory(),
   overrides: Pick<ChatDeps, "schedule" | "now" | "uuid"> = {},
   notifier: Notifier = createNotifier(),
-): Stores & { startAll(): () => void; startOverlay(): () => void } {
+): Stores & {
+  startAll(): () => void;
+  startOverlay(): () => void;
+  startWidgets(): () => void;
+} {
   const desktop = createDesktopStore(bridge.desktop);
   const catalog = createCatalogStore(connection);
   const sessions = createSessionsStore(connection);
@@ -62,6 +69,28 @@ export function createStores(
   const subagents = createSubagentsStore(connection);
   const data = createDataStore({ connection, bridge });
   const agenda = createAgendaStore(connection);
+  const weather = createWeatherStore(connection);
+  const widgets = createWidgetsStore(bridge.widgets);
+  const briefing = createBriefingStore({
+    api: bridge.briefing,
+    connection,
+    agenda,
+    proactive,
+    weather,
+    voice,
+    ui,
+    desktop,
+    widgets,
+    notify: (title, body) => void notifier.send(title, body),
+    windowFocused: () => document.visibilityState === "visible" && document.hasFocus(),
+  });
+  const feedFromProactive = () => {
+    const state = proactive.getState();
+    widgets.getState().publishFeed({
+      proactive: state.recent[0] ?? null,
+      unread: state.unread.length,
+    });
+  };
   const startAll = () => {
     const stops = [
       catalog.getState().start(),
@@ -74,6 +103,17 @@ export function createStores(
       agenda.getState().start(),
       desktop.getState().start(),
       voice.getState().start(),
+      weather.getState().start(),
+      widgets.getState().start(),
+      briefing.getState().start(true),
+      proactive.subscribe((state, previous) => {
+        if (
+          state.recent[0] !== previous.recent[0] ||
+          state.unread.length !== previous.unread.length
+        ) {
+          feedFromProactive();
+        }
+      }),
     ];
     return () => stops.forEach((stop) => stop());
   };
@@ -84,6 +124,21 @@ export function createStores(
       desktop.getState().start(),
       server.getState().start(),
       voice.getState().start(),
+      briefing.getState().start(),
+    ];
+    return () => stops.forEach((stop) => stop());
+  };
+  const startWidgets = () => {
+    const stops = [
+      catalog.getState().start(),
+      server.getState().start(),
+      subagents.getState().start(),
+      agenda.getState().start(),
+      desktop.getState().start(),
+      voice.getState().start(),
+      weather.getState().start(),
+      widgets.getState().start(),
+      briefing.getState().start(),
     ];
     return () => stops.forEach((stop) => stop());
   };
@@ -103,7 +158,11 @@ export function createStores(
     agenda,
     desktop,
     voice,
+    weather,
+    widgets,
+    briefing,
     startAll,
     startOverlay,
+    startWidgets,
   };
 }

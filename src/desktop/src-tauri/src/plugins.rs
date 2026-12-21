@@ -16,7 +16,7 @@ pub fn register(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
 fn window_state() -> tauri::plugin::TauriPlugin<Wry> {
     use tauri_plugin_window_state::StateFlags;
     tauri_plugin_window_state::Builder::default()
-        .with_denylist(&["overlay"])
+        .with_denylist(&["overlay", "widgets"])
         .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE)
         .build()
 }

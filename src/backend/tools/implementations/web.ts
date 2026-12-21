@@ -1,5 +1,6 @@
 import { guardedFetch } from "../../utils/netguard";
 import { searchSearXNG } from "../searxng";
+import { fetchWeather } from "../../utils/weather";
 import type { ToolContext, ToolResult, ToolSpec } from "../types";
 
 const MAX_FETCH_BYTES = 262144;
@@ -239,54 +240,10 @@ const getWeather: ToolSpec = {
         },
     },
     async execute(params: Record<string, unknown>, _ctx: ToolContext): Promise<ToolResult> {
-        const location = typeof params.location === "string" && params.location.trim()
-            ? encodeURIComponent(params.location.trim().replace(/\s+/g, " "))
-            : "";
-        const url = `https://wttr.in/${location}?format=j1`;
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 15000);
         try {
-            const response = await fetch(url, {
-                signal: controller.signal,
-                headers: { "Accept": "application/json", "User-Agent": "curl/8" },
-            });
-            if (!response.ok) return { success: false, data: null, error: `HTTP ${response.status} ${response.statusText}` };
-            const json = await response.json() as {
-                current_condition: Array<{
-                    temp_C: string;
-                    temp_F: string;
-                    FeelsLikeC: string;
-                    humidity: string;
-                    windspeedKmph: string;
-                    weatherDesc: Array<{ value: string }>;
-                    observation_time: string;
-                }>;
-                nearest_area: Array<{ areaName: Array<{ value: string }>; region: Array<{ value: string }>; country: Array<{ value: string }> }>;
-            };
-            const current = json.current_condition?.[0];
-            const area = json.nearest_area?.[0];
-            if (!current) return { success: false, data: null, error: "No weather data returned" };
-            return {
-                success: true,
-                data: {
-                    location: area ? {
-                        name: area.areaName?.[0]?.value,
-                        region: area.region?.[0]?.value,
-                        country: area.country?.[0]?.value,
-                    } : (location ? decodeURIComponent(location) : "auto"),
-                    tempC: Number(current.temp_C),
-                    tempF: Number(current.temp_F),
-                    feelsLikeC: Number(current.FeelsLikeC),
-                    humidityPercent: Number(current.humidity),
-                    windKmph: Number(current.windspeedKmph),
-                    description: current.weatherDesc?.[0]?.value || "",
-                    observedAt: current.observation_time,
-                },
-            };
+            return { success: true, data: await fetchWeather(params.location) };
         } catch (err: any) {
-            return { success: false, data: null, error: err.name === "AbortError" ? "Weather request timed out" : err.message };
-        } finally {
-            clearTimeout(timer);
+            return { success: false, data: null, error: err.message };
         }
     },
 };

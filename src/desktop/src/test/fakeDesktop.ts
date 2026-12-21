@@ -43,6 +43,7 @@ export function createFakeDesktop(options: FakeDesktopOptions = {}) {
     navigate: new Set<(view: string) => void>(),
     shown: new Set<() => void>(),
     hidden: new Set<() => void>(),
+    started: new Set<() => void>(),
   };
   const info = (): DesktopInfo => ({
     settings,
@@ -93,6 +94,7 @@ export function createFakeDesktop(options: FakeDesktopOptions = {}) {
     onNavigate: on(listeners.navigate),
     onOverlayShown: on(listeners.shown),
     onOverlayHidden: on(listeners.hidden),
+    onConnectionStarted: on(listeners.started),
   };
   return {
     api,
@@ -102,6 +104,7 @@ export function createFakeDesktop(options: FakeDesktopOptions = {}) {
       settings = next;
       listeners.settings.forEach((handler) => handler(next));
     },
+    emitConnectionStarted: () => listeners.started.forEach((handler) => handler()),
     emitShown: () => listeners.shown.forEach((handler) => handler()),
     emitHotkey: (event: HotkeyEvent) => listeners.hotkey.forEach((handler) => handler(event)),
   };

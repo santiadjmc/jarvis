@@ -23,6 +23,7 @@ import type {
     MemoriesListResponseMessage,
     MemoryDeleteResponseMessage,
     AgendaResponseMessage,
+    WeatherResponseMessage,
     ServerMessageType,
     StreamEndMessage,
     SubagentListResponseMessage,
@@ -126,6 +127,7 @@ interface ResponseMap {
     memories_list: MemoriesListResponseMessage;
     memory_delete: MemoryDeleteResponseMessage;
     agenda_get: AgendaResponseMessage;
+    weather_get: WeatherResponseMessage;
 }
 
 export type RequestType = keyof ResponseMap;
@@ -151,6 +153,7 @@ const RESPONSE_TYPES: Record<RequestType, ServerMessageType> = {
     memories_list: "memories_list_response",
     memory_delete: "memory_delete_response",
     agenda_get: "agenda_response",
+    weather_get: "weather_response",
 };
 
 const TIMESTAMPED = new Set<string>(["chat", "ping"]);

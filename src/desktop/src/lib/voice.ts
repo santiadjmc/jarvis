@@ -84,7 +84,7 @@ export interface VoiceModel {
   family: string;
   label: string;
   detail: string;
-  sizeMb: number;
+  sizeBytes: number;
   languages: string[];
   partials: boolean;
   voices: string[];

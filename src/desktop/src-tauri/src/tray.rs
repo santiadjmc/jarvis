@@ -7,6 +7,8 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 
+use crate::briefing::service::BriefingService;
+use crate::widgets::{self, WidgetSettings};
 use crate::{overlay, settings, shell};
 
 pub const OPEN: &str = "open";
@@ -14,6 +16,9 @@ pub const SUMMON: &str = "summon";
 pub const PRESENCE: &str = "presence";
 pub const PAUSE: &str = "pause";
 pub const LISTEN: &str = "listen";
+pub const WIDGETS: &str = "widgets";
+pub const GHOST: &str = "ghost";
+pub const BRIEF: &str = "brief";
 pub const SETTINGS: &str = "settings";
 pub const QUIT: &str = "quit";
 
@@ -26,6 +31,9 @@ pub enum TrayAction {
     Presence,
     TogglePause,
     ToggleListening,
+    ToggleWidgets,
+    ToggleClickThrough,
+    BriefNow,
     Settings,
     Quit,
 }
@@ -38,6 +46,9 @@ impl TrayAction {
             PRESENCE => Self::Presence,
             PAUSE => Self::TogglePause,
             LISTEN => Self::ToggleListening,
+            WIDGETS => Self::ToggleWidgets,
+            GHOST => Self::ToggleClickThrough,
+            BRIEF => Self::BriefNow,
             SETTINGS => Self::Settings,
             QUIT => Self::Quit,
             _ => return None,
@@ -46,7 +57,9 @@ impl TrayAction {
 }
 
 #[cfg(test)]
-const MENU_IDS: [&str; 7] = [OPEN, SUMMON, PRESENCE, PAUSE, LISTEN, SETTINGS, QUIT];
+const MENU_IDS: [&str; 10] = [
+    OPEN, SUMMON, PRESENCE, BRIEF, PAUSE, LISTEN, WIDGETS, GHOST, SETTINGS, QUIT,
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -177,6 +190,8 @@ pub struct TrayHandles {
     tray: Mutex<Option<TrayIcon>>,
     pause: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     listen: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    widgets: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    ghost: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     state: Mutex<TrayState>,
     mic: AtomicBool,
 }
@@ -187,6 +202,8 @@ impl TrayHandles {
             tray: Mutex::new(None),
             pause: Mutex::new(None),
             listen: Mutex::new(None),
+            widgets: Mutex::new(None),
+            ghost: Mutex::new(None),
             state: Mutex::new(TrayState::Connecting),
             mic: AtomicBool::new(false),
         }
@@ -223,6 +240,13 @@ pub fn run_action(app: &AppHandle, action: TrayAction) {
                 voice.send(crate::voice::controller::Msg::Paused(!paused));
             }
         }
+        TrayAction::ToggleWidgets => widgets::toggle(app),
+        TrayAction::ToggleClickThrough => widgets::toggle_click_through(app),
+        TrayAction::BriefNow => {
+            if let Some(service) = app.try_state::<BriefingService>() {
+                service.brief_now();
+            }
+        }
         TrayAction::Quit => shell::quit(app),
     }
 }
@@ -241,6 +265,24 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let listen = CheckMenuItem::with_id(app, LISTEN, "Pause listening", true, false, None::<&str>)?;
+    let wanted = widgets::load(app);
+    let brief = MenuItem::with_id(app, BRIEF, "Brief me now", true, None::<&str>)?;
+    let widget_item = CheckMenuItem::with_id(
+        app,
+        WIDGETS,
+        "Show widgets",
+        true,
+        wanted.enabled,
+        None::<&str>,
+    )?;
+    let ghost = CheckMenuItem::with_id(
+        app,
+        GHOST,
+        "Widgets click-through",
+        true,
+        wanted.click_through,
+        None::<&str>,
+    )?;
     let preferences = MenuItem::with_id(app, SETTINGS, "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT, "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
@@ -249,9 +291,12 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             &open,
             &summon,
             &presence,
+            &brief,
             &PredefinedMenuItem::separator(app)?,
             &pause,
             &listen,
+            &widget_item,
+            &ghost,
             &preferences,
             &PredefinedMenuItem::separator(app)?,
             &quit,
@@ -282,6 +327,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     *handles.tray.lock().unwrap_or_else(|e| e.into_inner()) = Some(tray);
     *handles.pause.lock().unwrap_or_else(|e| e.into_inner()) = Some(pause);
     *handles.listen.lock().unwrap_or_else(|e| e.into_inner()) = Some(listen);
+    *handles.widgets.lock().unwrap_or_else(|e| e.into_inner()) = Some(widget_item);
+    *handles.ghost.lock().unwrap_or_else(|e| e.into_inner()) = Some(ghost);
     Ok(())
 }
 
@@ -324,6 +371,21 @@ pub fn sync_listen_pause(app: &AppHandle, paused: bool) {
     }
 }
 
+pub fn sync_widgets(app: &AppHandle, settings: &WidgetSettings) {
+    let Some(handles) = app.try_state::<TrayHandles>() else {
+        return;
+    };
+    let widgets = handles.widgets.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(item) = widgets.as_ref() {
+        let _ = item.set_checked(settings.enabled);
+    }
+    drop(widgets);
+    let ghost = handles.ghost.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(item) = ghost.as_ref() {
+        let _ = item.set_checked(settings.click_through);
+    }
+}
+
 pub fn sync_pause(app: &AppHandle, paused: bool) {
     let handles = app.state::<TrayHandles>();
     let guard = handles.pause.lock().unwrap_or_else(|e| e.into_inner());
@@ -348,8 +410,11 @@ mod tests {
                 TrayAction::Open,
                 TrayAction::Summon,
                 TrayAction::Presence,
+                TrayAction::BriefNow,
                 TrayAction::TogglePause,
                 TrayAction::ToggleListening,
+                TrayAction::ToggleWidgets,
+                TrayAction::ToggleClickThrough,
                 TrayAction::Settings,
                 TrayAction::Quit,
             ]

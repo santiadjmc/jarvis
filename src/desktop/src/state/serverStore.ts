@@ -12,8 +12,15 @@ import type { ConnectionStore } from "./connectionStore";
 
 export type VoiceCaps = Omit<VoiceCapabilitiesResponseMessage, "type" | "id" | "requestId">;
 
+export type Autonomy = "ask" | "on" | "full";
+
+export function isAutonomy(value: unknown): value is Autonomy {
+  return value === "ask" || value === "on" || value === "full";
+}
+
 export interface ServerState {
   autoApprove: boolean | null;
+  autonomy: Autonomy | null;
   autoApproveBusy: boolean;
   autoApproveError: string | null;
   google: boolean | null;
@@ -58,9 +65,15 @@ export function createServerStore({
   let playback: Playback | null = null;
   return createStore<ServerState>()((set, get) => {
     const attach = (client: JarvisClient) => {
+      const legacy = client.connected?.autonomy === undefined;
+      set({ autonomy: client.connected?.autonomy ?? null });
       const offConfig = client.on("config_response", (frame) => {
+        if (frame.key === "autonomy" && isAutonomy(frame.value)) {
+          set({ autonomy: frame.value });
+        }
         if (frame.key === "autoApprove" && typeof frame.value === "boolean") {
           set({ autoApprove: frame.value });
+          if (legacy) set({ autonomy: frame.value ? "on" : "ask" });
         }
       });
       const offGoogle = client.on("google_account_status", (frame) => {
@@ -69,7 +82,9 @@ export function createServerStore({
       client
         .request({ type: "config", action: "get", key: "autoApprove" })
         .then((reply) => {
-          if (typeof reply.value === "boolean") set({ autoApprove: reply.value });
+          if (typeof reply.value !== "boolean") return;
+          set({ autoApprove: reply.value });
+          if (legacy) set({ autonomy: reply.value ? "on" : "ask" });
         })
         .catch(() => undefined);
       if (client.connected?.features.includes("voice")) void get().loadVoice();
@@ -82,6 +97,7 @@ export function createServerStore({
 
     return {
       autoApprove: null,
+      autonomy: null,
       autoApproveBusy: false,
       autoApproveError: null,
       google: null,
@@ -97,7 +113,7 @@ export function createServerStore({
           attach,
           lost: () => {
             get().stopSpeaking();
-            set({ autoApprove: null, voice: null });
+            set({ autoApprove: null, autonomy: null, voice: null });
           },
         });
       },

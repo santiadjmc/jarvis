@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions for the main and overlay windows",
-  "windows": ["main", "overlay"],
+  "description": "Permissions for the main, overlay and widget windows",
+  "windows": ["main", "overlay", "widgets"],
   "permissions": [
     "core:default",
     "core:window:allow-minimize",

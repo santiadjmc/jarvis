@@ -1778,6 +1778,41 @@ test("agenda: upcoming tasks and events, history permission required", async () 
     chatOnly.close();
 });
 
+test("weather: answers from the lookup, history permission required", async () => {
+    const original = globalThis.fetch;
+    const asked: string[] = [];
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+        const url = String(input);
+        if (!url.startsWith("https://wttr.in/")) return original(input, init);
+        asked.push(url);
+        return new Response(
+            JSON.stringify({
+                current_condition: [{ temp_C: "3", temp_F: "37", FeelsLikeC: "0", humidity: "70", windspeedKmph: "9", weatherDesc: [{ value: "Overcast" }], observation_time: "07:00 AM" }],
+                nearest_area: [{ areaName: [{ value: "Hamburg" }], region: [{ value: "Hamburg" }], country: [{ value: "Germany" }] }],
+            }),
+            { status: 200 },
+        );
+    }) as typeof fetch;
+    try {
+        const owner = await open();
+        const weather = await owner.client.request({ type: "weather_get", location: "Hamburg weather-test" });
+        assert.equal(weather.location, "Hamburg, Germany");
+        assert.equal(weather.tempC, 3);
+        assert.equal(weather.description, "Overcast");
+        assert.ok(asked[0].includes("Hamburg%20weather-test"));
+        owner.close();
+
+        const chatOnly = await open(grantKey("weather-chat-only", ["chat:send"]));
+        await assert.rejects(
+            chatOnly.client.request({ type: "weather_get" }),
+            (e: unknown) => e instanceof ServerError && e.code === "PERMISSION_DENIED",
+        );
+        chatOnly.close();
+    } finally {
+        globalThis.fetch = original;
+    }
+});
+
 test("lockout: repeated bad keys end in close code 4002", async () => {
     let code = 0;
     for (let i = 0; i < 12 && code !== 4002; i++) {

@@ -9,6 +9,7 @@ import type { Permission } from "../../types/auth";
 import connectionManager from "./ConnectionManager";
 import messageRouter from "./MessageRouter";
 import Log from "../../Log";
+import { describeLocation, fetchWeather } from "../../utils/weather";
 
 const DEFAULT_MEMORY_LIMIT = 50;
 const DEFAULT_HORIZON_HOURS = 48;
@@ -115,6 +116,27 @@ function handleAgenda(client: AuthenticatedClient, message: Of<"agenda_get">): v
     });
 }
 
+async function handleWeather(client: AuthenticatedClient, message: Of<"weather_get">): Promise<void> {
+    if (!allowed(client, "chat:history", message.id)) return;
+    try {
+        const weather = await fetchWeather(message.location);
+        send(client, {
+            type: "weather_response",
+            id: uuid(),
+            requestId: message.id,
+            location: describeLocation(weather),
+            tempC: weather.tempC,
+            feelsLikeC: weather.feelsLikeC,
+            humidityPercent: weather.humidityPercent,
+            windKmph: weather.windKmph,
+            description: weather.description,
+        });
+    } catch (err: any) {
+        Log.warn("Weather lookup failed", { error: err.message });
+        send(client, { type: "error", id: uuid(), code: "HANDLER_ERROR", message: "Weather is not available right now.", requestId: message.id });
+    }
+}
+
 export function registerDataHandlers(): void {
     messageRouter.register("data_stats", (client, message) => {
         if (message.type === "data_stats") handleStats(client, message);
@@ -127,5 +149,8 @@ export function registerDataHandlers(): void {
     });
     messageRouter.register("agenda_get", (client, message) => {
         if (message.type === "agenda_get") handleAgenda(client, message);
+    });
+    messageRouter.register("weather_get", (client, message) => {
+        if (message.type === "weather_get") void handleWeather(client, message);
     });
 }

@@ -89,6 +89,7 @@ export function defaultReplies(
 
 export interface HarnessOptions extends FakeOptions {
   memory?: Record<string, string>;
+  connected?: Record<string, unknown>;
 }
 
 export function recordingNotifier() {
@@ -129,7 +130,7 @@ export async function createHarness(options: HarnessOptions = {}) {
   const { catalog, chat } = stores;
   const stop = stores.startAll();
   await connection.getState().boot();
-  fake.open();
+  fake.open(options.connected);
   await vi.waitFor(() => expect(connection.getState().phase).toBe("connected"));
   await vi.waitFor(() => expect(catalog.getState().loaded).toBe(true));
 

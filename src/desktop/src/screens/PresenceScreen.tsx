@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { HoloCore } from "@/components/core/HoloCore";
 import { useCoreIntensity } from "@/components/core/useCoreIntensity";
 import { ConnectionIndicator } from "@/components/shell/ConnectionIndicator";
+import { BriefingCard } from "@/components/briefing/BriefingCard";
+import { WidgetStrip } from "@/components/widgets/WidgetStrip";
 import { ApprovalCard } from "@/components/presence/ApprovalCard";
 import { PresenceClock } from "@/components/presence/Clock";
 import { useNow } from "@/components/presence/useNow";
@@ -176,9 +178,11 @@ export function PresenceScreen() {
               waiting={presence.approvalsWaiting}
             />
           ) : null}
+          <BriefingCard />
           <Proactive presence={presence} />
         </div>
       </div>
+      <WidgetStrip className="presence__strip" />
       <footer className="presence__bottom">
         <QuickInput />
         <button

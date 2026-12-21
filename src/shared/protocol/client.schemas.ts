@@ -253,6 +253,12 @@ export const AgendaGetMessageSchema = z.object({
     horizonHours: z.number().int().min(1).max(24 * 31).optional(),
 });
 
+export const WeatherGetMessageSchema = z.object({
+    type: z.literal("weather_get"),
+    id: z.string().uuid(),
+    location: z.string().trim().max(100).optional(),
+});
+
 export const ClientMessageSchema = z.discriminatedUnion("type", [
     ChatMessageSchema,
     SttStartMessageSchema,
@@ -284,4 +290,5 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     MemoriesListMessageSchema,
     MemoryDeleteMessageSchema,
     AgendaGetMessageSchema,
+    WeatherGetMessageSchema,
 ]);

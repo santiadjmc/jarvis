@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::attachments::{self, AttachmentError, Uploaded};
 use crate::connection::{
@@ -69,6 +69,8 @@ impl From<tauri_plugin_store::Error> for CommandError {
         Self::new("store_failed", error.to_string())
     }
 }
+
+pub const CONNECTION_STARTED: &str = "jarvis://connection-started";
 
 type CommandResult<T> = Result<T, CommandError>;
 
@@ -187,6 +189,7 @@ pub async fn connection_connect(
         .unwrap_or_else(|e| e.into_inner())
         .replace(handle);
     drop(previous);
+    let _ = app.emit(CONNECTION_STARTED, ());
     Ok(())
 }
 

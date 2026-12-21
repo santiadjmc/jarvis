@@ -103,16 +103,16 @@ describe("home", () => {
       }),
     );
     go("Home");
-    expect(await screen.findByText("Design review")).toBeInTheDocument();
+    expect((await screen.findAllByText("Design review")).length).toBeGreaterThan(0);
     expect(screen.getByText("Room 4")).toBeInTheDocument();
-    expect(screen.getByText("Send the weekly report")).toBeInTheDocument();
+    expect(screen.getAllByText("Send the weekly report").length).toBeGreaterThan(0);
     expect(screen.getByText("disk full")).toBeInTheDocument();
     expect(screen.getByText("Failed")).toBeInTheDocument();
     expect(screen.getByText("Lisbon trip")).toBeInTheDocument();
     expect(screen.getAllByText("Morning brief").length).toBeGreaterThan(1);
     expect(screen.getAllByText("Three meetings today.").length).toBeGreaterThan(0);
-    expect(screen.getByText("fake-fast")).toBeInTheDocument();
-    expect(screen.getByText("None running")).toBeInTheDocument();
+    expect(screen.getAllByText("fake-fast").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("None running").length).toBeGreaterThan(0);
   });
 
   it("opens a recent chat", async () => {
