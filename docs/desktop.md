@@ -4,13 +4,18 @@ The desktop app lives in `src/desktop`. It is built with Tauri 2, React and Type
 
 ## What works today
 
-- Chat with streaming markdown and code highlighting.
-- Tool approvals.
-- File and image attachments (uploaded and downloaded by the native side).
-- Saved chats with a history sidebar and search.
-- Proactive messages from the server.
+- **Home**: a daily overview with what is coming up (calendar events and scheduled tasks for the next two days), proactive messages from Jarvis, recent chats and server status.
+- **Chat** with streaming markdown and code highlighting, tool approvals, file and image attachments, saved chats with a history sidebar and search, and a speaker button to hear a reply when the server has a speech engine.
+- **Subagents**: active runs with live progress and a cancel button, plus run history.
+- **Models**: providers with health and a connection test, the models behind them, and the fast, deep, subagent and embedding roles (editable with the admin key).
+- **Memory**: stats, search, browse and delete what Jarvis remembers; export all chats to a file or delete them all. Both ask for confirmation first.
+- **Settings**: server address, the "Allow insecure LAN" switch and key re-entry; appearance; system notifications for proactive messages; full autonomous mode (admin key); the Google account connect flow.
 
-The sidebar already has a Voice entry, but it is not ready yet.
+The sidebar still has a Voice entry that is not ready. In Settings, the choice between processing your voice on this computer or on the server is shown but disabled until talking to Jarvis from the app is built.
+
+Adding or editing providers and API keys is done with the [CLI](cli.md), not in the app, so keys never pass through it. The Models screen shows the command to use.
+
+The memory, stats and schedule views need a server that has the `data_stats`, `memories_list`, `memory_delete` and `agenda_get` messages. Stats, memories and delete need the admin key; the schedule needs history access. Against an older server the app says so instead of failing.
 
 ## Requirements
 
@@ -38,6 +43,12 @@ Inside `src/desktop` you also have `npm run web:dev` (Vite only), `npm run build
 ## First launch
 
 Enter the server address and your API key (`JARVIS_MASTER_KEY`). The key is stored in the system keychain (Windows Credential Manager, macOS Keychain or the Linux Secret Service). It stays on the Rust side: the web view never sees it, and the WebSocket connection, attachment uploads and downloads all go through Tauri commands.
+
+## Connection safety
+
+Plain `http://` and `ws://` addresses are blocked unless you turn on "Allow insecure LAN" (on the setup screen or in Settings). Addresses on this computer (`localhost`, `127.0.0.1`, `::1`) always work. A bare host name is treated as `https://`.
+
+Exports are saved to your Downloads folder and never overwrite an existing file.
 
 ## Shortcuts
 
