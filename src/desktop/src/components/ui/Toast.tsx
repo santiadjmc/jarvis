@@ -31,6 +31,18 @@ export function Toast({ toast, onDismiss }: ToastProps) {
       <div className="toast__body">
         <p className="toast__title">{toast.title}</p>
         {toast.message ? <p className="toast__message">{toast.message}</p> : null}
+        {toast.action ? (
+          <button
+            type="button"
+            className="toast__action"
+            onClick={() => {
+              toast.action?.run();
+              onDismiss(toast.id);
+            }}
+          >
+            {toast.action.label}
+          </button>
+        ) : null}
       </div>
       <button
         type="button"

@@ -1,4 +1,5 @@
 import { Channel, invoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
 
 export type LinkState = "idle" | "connecting" | "open" | "reconnecting" | "closed";
 
@@ -39,6 +40,13 @@ export interface ConnectRequest {
   retryInitial: boolean;
 }
 
+export interface UploadedAttachment {
+  ref: string;
+  name: string;
+  mime: string;
+  size: number;
+}
+
 export interface BridgeError {
   code: string;
   message: string;
@@ -55,6 +63,9 @@ export interface NativeBridge {
   sendText(text: string): Promise<void>;
   sendBinary(data: Uint8Array): Promise<void>;
   sendAudio(requestId: string, seq: number, payload: Uint8Array): Promise<void>;
+  uploadAttachment(name: string, mime: string, data: Uint8Array): Promise<UploadedAttachment>;
+  fetchAttachment(ref: string): Promise<Uint8Array>;
+  openExternal(url: string): Promise<void>;
 }
 
 export function toBridgeError(error: unknown): BridgeError {
@@ -114,5 +125,20 @@ export function createTauriBridge(): NativeBridge {
       call("connection_send_audio", payload, {
         headers: { "x-request-id": requestId, "x-seq": String(seq) },
       }),
+    uploadAttachment: (name, mime, data) =>
+      call("attachment_upload", data, {
+        headers: { "x-file-name": encodeURIComponent(name), "x-file-mime": mime },
+      }),
+    async fetchAttachment(ref) {
+      const raw = await call<ArrayBuffer | number[]>("attachment_fetch", { reference: ref });
+      return raw instanceof ArrayBuffer ? new Uint8Array(raw) : Uint8Array.from(raw);
+    },
+    async openExternal(url) {
+      try {
+        await openUrl(url);
+      } catch (error) {
+        throw toBridgeError(error);
+      }
+    },
   };
 }
