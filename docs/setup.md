@@ -57,3 +57,30 @@ curl http://127.0.0.1:3000/health
 ```
 
 Then connect a client: the [mobile app](mobile.md) or the [desktop app](desktop.md).
+
+## Desktop app
+
+Installers for Windows, macOS and Linux are attached to each release on the [releases page](https://github.com/santiadjmc/jarvis/releases). The app only needs the server address and your API key, see [desktop](desktop.md#first-launch). To build it yourself instead, see [desktop](desktop.md#requirements-for-building-from-source).
+
+### Windows
+
+1. Download `Jarvis_<version>_x64-setup.exe` (or the `.msi`) and run it. It installs for your user and needs no administrator rights.
+2. Builds that are not code signed make SmartScreen show "Windows protected your PC". Choose **More info**, then **Run anyway**. This only appears the first time.
+
+### macOS
+
+1. Download the `.dmg` that matches your Mac (`aarch64` for Apple silicon, `x64` for Intel), open it and drag Jarvis to Applications.
+2. Builds that are not signed and notarized are blocked by Gatekeeper ("Jarvis cannot be opened because the developer cannot be verified"). Right-click Jarvis in Applications, choose **Open**, then **Open** again. If macOS only offers to move it to the Bin, open System Settings, Privacy & Security, and press **Open Anyway** next to the Jarvis message. As a last resort, run `xattr -dr com.apple.quarantine /Applications/Jarvis.app`.
+3. The first time you use voice, macOS asks for microphone access.
+
+### Linux
+
+- **AppImage**: `chmod +x Jarvis_*.AppImage && ./Jarvis_*.AppImage`. It needs FUSE 2 (`libfuse2`) on most current distributions. The AppImage can update itself from Settings, About.
+- **Debian, Ubuntu and derivatives**: `sudo apt install ./Jarvis_<version>_amd64.deb`. The package pulls in WebKitGTK, GTK 3, the AppIndicator library, ALSA and libsecret. Remove it with `sudo apt remove jarvis`.
+- **Fedora and openSUSE**: `sudo dnf install ./Jarvis-<version>-1.x86_64.rpm`.
+
+The app stores your key in the Secret Service, so a keyring such as GNOME Keyring, KWallet or KeePassXC has to be running. The global summon shortcut on Linux needs read access to your keyboards: the packages ship the udev rule but do not turn it on, see [desktop](desktop.md#linux-letting-jarvis-read-the-keyboards).
+
+### Updating
+
+Builds with update signing show **Check for updates** in Settings, About. Otherwise, download the new installer and install it over the old one; your settings and key are kept.
