@@ -42,3 +42,54 @@ export function relativeTime(at: number, now: number): string {
 export function clockTime(at: number): string {
   return new Date(at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
+
+export function formatBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined) return "unknown";
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
+}
+
+export function formatDuration(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${minutes % 60}m`;
+}
+
+export function dayLabel(at: number, now: number): string {
+  const day = (value: number) => new Date(value).setHours(0, 0, 0, 0);
+  const diff = Math.round((day(at) - day(now)) / 86_400_000);
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Tomorrow";
+  if (diff === -1) return "Yesterday";
+  return new Date(at).toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+export function greeting(now: number): string {
+  const hour = new Date(now).getHours();
+  if (hour < 5) return "Still up";
+  if (hour < 12) return "Good morning";
+  if (hour < 18) return "Good afternoon";
+  return "Good evening";
+}
+
+export function repeatLabel(everyMs: number | null): string | null {
+  if (!everyMs) return null;
+  const hours = everyMs / 3_600_000;
+  if (hours >= 24 && hours % 24 === 0) return hours === 24 ? "daily" : `every ${hours / 24} days`;
+  if (hours >= 1 && Number.isInteger(hours)) return hours === 1 ? "hourly" : `every ${hours} hours`;
+  return `every ${Math.max(1, Math.round(everyMs / 60_000))} min`;
+}

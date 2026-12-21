@@ -5,9 +5,11 @@ import type { ConnectionStore } from "./connectionStore";
 import type { UiStore } from "./uiStore";
 
 export const ACK_BATCH = 100;
+export const RECENT_LIMIT = 20;
 
 export interface ProactiveState {
   unread: ProactiveEntry[];
+  recent: ProactiveEntry[];
   acked: string[];
   start(): () => void;
   receive(entries: ProactiveEntry[], announce: boolean): void;
@@ -21,6 +23,8 @@ export interface ProactiveDeps {
   connection: ConnectionStore;
   ui: UiStore;
   openJarvis(): void;
+  notify?(title: string, body?: string): void;
+  windowFocused?(): boolean;
 }
 
 export function entryLabel(entry: ProactiveEntry): string {
@@ -53,6 +57,7 @@ export function createProactiveStore(deps: ProactiveDeps): ProactiveStore {
 
     return {
       unread: [],
+      recent: [],
       acked: [],
 
       start() {
@@ -63,9 +68,14 @@ export function createProactiveStore(deps: ProactiveDeps): ProactiveStore {
         const known = new Set([...get().unread.map((entry) => entry.id), ...get().acked]);
         const fresh = entries.filter((entry) => !known.has(entry.id));
         if (fresh.length === 0) return;
-        set((state) => ({ unread: [...state.unread, ...fresh] }));
+        set((state) => ({
+          unread: [...state.unread, ...fresh],
+          recent: [...fresh, ...state.recent].slice(0, RECENT_LIMIT),
+        }));
         if (announce) {
           const copy = toastCopy(fresh);
+          const focused = deps.windowFocused?.() ?? true;
+          if (ui.getState().notifications && !focused) deps.notify?.(copy.title, copy.message);
           ui.getState().pushToast({
             tone: fresh.some((entry) => entry.status === "failed") ? "warning" : "info",
             title: copy.title,

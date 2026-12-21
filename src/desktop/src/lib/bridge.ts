@@ -66,6 +66,7 @@ export interface NativeBridge {
   uploadAttachment(name: string, mime: string, data: Uint8Array): Promise<UploadedAttachment>;
   fetchAttachment(ref: string): Promise<Uint8Array>;
   openExternal(url: string): Promise<void>;
+  saveExport(name: string, data: Uint8Array): Promise<string>;
 }
 
 export function toBridgeError(error: unknown): BridgeError {
@@ -133,6 +134,8 @@ export function createTauriBridge(): NativeBridge {
       const raw = await call<ArrayBuffer | number[]>("attachment_fetch", { reference: ref });
       return raw instanceof ArrayBuffer ? new Uint8Array(raw) : Uint8Array.from(raw);
     },
+    saveExport: (name, data) =>
+      call("export_save", data, { headers: { "x-file-name": encodeURIComponent(name) } }),
     async openExternal(url) {
       try {
         await openUrl(url);

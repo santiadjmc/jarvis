@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
-import { Button, Icon, Input, Panel } from "@/components/ui";
+import { Button, Icon, Input, Panel, Switch } from "@/components/ui";
+import { checkServerAddress } from "@/lib/address";
 import { HaloMark } from "@/components/shell/HaloMark";
-import { useConnection, useConnectionStore, useUi } from "@/state/context";
+import { useConnection, useConnectionStore, useUi, useUiStore } from "@/state/context";
 
 export function SetupScreen() {
   const store = useConnectionStore();
@@ -9,18 +10,23 @@ export function SetupScreen() {
   const storedUrl = useConnection((state) => state.url);
   const failure = useConnection((state) => state.failure);
   const performance = useUi((state) => state.performance);
+  const insecure = useUi((state) => state.insecureLan);
+  const ui = useUiStore();
   const [url, setUrl] = useState(storedUrl ?? "");
   const [key, setKey] = useState("");
   const [touched, setTouched] = useState(false);
   const busy = phase === "connecting";
-  const urlError = touched && url.trim() === "" ? "Enter the address of your server." : null;
+  const check = url.trim() === "" ? null : checkServerAddress(url, insecure);
+  const urlError =
+    touched && url.trim() === "" ? "Enter the address of your server." : (check?.error ?? null);
   const keyError = touched && key.trim() === "" ? "Paste your API key." : null;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTouched(true);
-    if (url.trim() === "" || key.trim() === "") return;
-    void store.getState().connectWith(url.trim(), key.trim());
+    const result = checkServerAddress(url, insecure);
+    if (!result.url || key.trim() === "") return;
+    void store.getState().connectWith(result.url, key.trim());
   };
 
   const paste = async () => {
@@ -59,13 +65,20 @@ export function SetupScreen() {
         <form className="setup__form" onSubmit={submit} noValidate>
           <Input
             label="Server address"
-            placeholder="http://192.168.1.20:3000"
+            placeholder="https://jarvis.example.com"
             value={url}
             onChange={(event) => setUrl(event.target.value)}
             error={urlError}
-            hint="Use http:// or https://. The port is usually 3000."
+            hint={check?.warning ?? "Use https://. The port is usually 3000."}
             disabled={busy}
             inputMode="url"
+          />
+          <Switch
+            label="Allow insecure LAN"
+            description="For plain http:// addresses on a network you trust."
+            checked={insecure}
+            onChange={(value) => ui.getState().setInsecureLan(value)}
+            disabled={busy}
           />
           <Input
             label="API key"

@@ -37,9 +37,16 @@ describe("platform and prefs", () => {
   it("repairs invalid stored preferences", () => {
     expect(sanitisePrefs({ performance: "turbo", motion: 3 })).toEqual(DEFAULT_PREFS);
     expect(sanitisePrefs({ performance: "lite", motion: "reduced" })).toEqual({
+      ...DEFAULT_PREFS,
       performance: "lite",
       motion: "reduced",
     });
+    expect(sanitisePrefs({ insecureLan: true, notifications: false })).toEqual({
+      ...DEFAULT_PREFS,
+      insecureLan: true,
+      notifications: false,
+    });
+    expect(sanitisePrefs({ insecureLan: "yes", notifications: 0 })).toEqual(DEFAULT_PREFS);
     expect(sanitisePrefs(null)).toEqual(DEFAULT_PREFS);
   });
 });

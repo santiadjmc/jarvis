@@ -31,16 +31,23 @@ describe("App", () => {
     const { fake } = mount();
     await screen.findByRole("heading", { name: "Connect to your server" });
     fireEvent.change(screen.getByLabelText("Server address"), { target: { value: "nas:3000" } });
+    fireEvent.click(screen.getByRole("switch", { name: "Allow insecure LAN" }));
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: "jvs_key" } });
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(fake.requests).toHaveLength(1));
-    expect(fake.requests[0]).toEqual({ url: "nas:3000", key: "jvs_key", retryInitial: false });
+    expect(fake.requests[0]).toEqual({
+      url: "http://nas:3000",
+      key: "jvs_key",
+      retryInitial: false,
+    });
     act(() => fake.open());
     expect(await screen.findByLabelText("Message")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Home" }));
-    expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
-    expect(screen.getByText("client-1")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: /^Good (morning|afternoon|evening)|Still up$/ }),
+    ).toBeInTheDocument();
     expect(screen.getByText("voice")).toBeInTheDocument();
+    expect(screen.getByText("nas:3000")).toBeInTheDocument();
     expect(screen.getAllByText("Connected").length).toBeGreaterThan(0);
   });
 
@@ -48,6 +55,7 @@ describe("App", () => {
     const { fake } = mount();
     await screen.findByRole("heading", { name: "Connect to your server" });
     fireEvent.change(screen.getByLabelText("Server address"), { target: { value: "nas:3000" } });
+    fireEvent.click(screen.getByRole("switch", { name: "Allow insecure LAN" }));
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: "wrong" } });
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(fake.requests).toHaveLength(1));
@@ -56,7 +64,7 @@ describe("App", () => {
       fake.emitStatus({ state: "closed", code: 4003, reason: "Invalid API key" });
     });
     expect(await screen.findByRole("alert")).toHaveTextContent("That key was not accepted");
-    expect(screen.getByLabelText("Server address")).toHaveValue("nas:3000");
+    expect(screen.getByLabelText("Server address")).toHaveValue("http://nas:3000");
   });
 
   it("auto-connects on launch when a server is saved", async () => {

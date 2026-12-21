@@ -2,6 +2,7 @@ mod attachments;
 mod backoff;
 mod commands;
 mod connection;
+mod exports;
 mod framing;
 mod keychain;
 mod plugins;
@@ -36,6 +37,7 @@ pub fn run() {
             commands::connection_send_audio,
             commands::attachment_upload,
             commands::attachment_fetch,
+            commands::export_save,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the Jarvis desktop app");

@@ -5,6 +5,7 @@ import { createChatStore, selectActiveChat } from "./chatStore";
 import { createCatalogStore } from "./catalogStore";
 import { createConnectionStore } from "./connectionStore";
 import { createMemoryStub } from "@/lib/memory";
+import { DEFAULT_PREFS } from "@/lib/prefs";
 import { createFakeBridge } from "@/test/fakeBridge";
 import type { AssistantItem } from "./chatModel";
 
@@ -109,7 +110,7 @@ describe("sending and streaming", () => {
     const fake = createFakeBridge({ stored: { url: "ws://nas/ws", hasKey: true } });
     const connection = createConnectionStore(fake.bridge);
     const ui = createUiStore({
-      load: async () => ({ performance: "auto", motion: "system" }),
+      load: async () => DEFAULT_PREFS,
       save: async () => undefined,
     });
     const catalog = createCatalogStore(connection);

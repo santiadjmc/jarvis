@@ -10,9 +10,16 @@ import {
 export interface Prefs {
   performance: PerformanceMode;
   motion: MotionPreference;
+  insecureLan: boolean;
+  notifications: boolean;
 }
 
-export const DEFAULT_PREFS: Prefs = { performance: "auto", motion: "system" };
+export const DEFAULT_PREFS: Prefs = {
+  performance: "auto",
+  motion: "system",
+  insecureLan: false,
+  notifications: true,
+};
 
 export interface PrefsStorage {
   load(): Promise<Prefs>;
@@ -27,6 +34,8 @@ export function sanitisePrefs(
   return {
     performance: performance ?? DEFAULT_PREFS.performance,
     motion: motion ?? DEFAULT_PREFS.motion,
+    insecureLan: typeof raw?.insecureLan === "boolean" ? raw.insecureLan : false,
+    notifications: typeof raw?.notifications === "boolean" ? raw.notifications : true,
   };
 }
 
@@ -42,12 +51,16 @@ function tauriStorage(): PrefsStorage {
       return sanitisePrefs({
         performance: await handle.get("performance"),
         motion: await handle.get("motion"),
+        insecureLan: await handle.get("insecureLan"),
+        notifications: await handle.get("notifications"),
       });
     },
     async save(prefs) {
       const handle = await open();
       await handle.set("performance", prefs.performance);
       await handle.set("motion", prefs.motion);
+      await handle.set("insecureLan", prefs.insecureLan);
+      await handle.set("notifications", prefs.notifications);
       await handle.save();
     },
   };
