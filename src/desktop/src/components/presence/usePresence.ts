@@ -99,7 +99,10 @@ export function usePresence(): Presence {
       approvalsWaiting: Math.max(0, approvals.length - 1),
       proactive,
       unread,
-      error: last?.status === "error" ? (last.error?.title ?? "That did not go through.") : null,
+      error:
+        online && last?.status === "error"
+          ? (last.error?.title ?? "That did not go through.")
+          : null,
     };
   }, [active.items, approvals, runs, online, proactive, unread, input]);
 }

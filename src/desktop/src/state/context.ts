@@ -7,6 +7,7 @@ import type { CatalogState, CatalogStore } from "./catalogStore";
 import type { ChatState, ChatStore } from "./chatStore";
 import type { ConnectionState, ConnectionStore } from "./connectionStore";
 import type { DataState, DataStore } from "./dataStore";
+import type { DesktopState, DesktopStore } from "./desktopStore";
 import type { ProactiveState, ProactiveStore } from "./proactiveStore";
 import type { ServerState, ServerStore } from "./serverStore";
 import type { SessionsState, SessionsStore } from "./sessionsStore";
@@ -26,6 +27,7 @@ export interface Stores {
   subagents: SubagentsStore;
   data: DataStore;
   agenda: AgendaStore;
+  desktop: DesktopStore;
 }
 
 export const StoresContext = createContext<Stores | null>(null);
@@ -122,4 +124,12 @@ export function useProactiveStore(): ProactiveStore {
 
 export function useImages(): ImageLoader {
   return useStores().images;
+}
+
+export function useDesktop<T>(selector: (state: DesktopState) => T): T {
+  return useStore(useStores().desktop, selector);
+}
+
+export function useDesktopStore(): DesktopStore {
+  return useStores().desktop;
 }

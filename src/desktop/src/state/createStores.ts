@@ -8,6 +8,7 @@ import { createChatStore, type ChatDeps } from "./chatStore";
 import type { Stores } from "./context";
 import type { ConnectionStore } from "./connectionStore";
 import { createDataStore } from "./dataStore";
+import { createDesktopStore } from "./desktopStore";
 import { createProactiveStore } from "./proactiveStore";
 import { createServerStore } from "./serverStore";
 import { createSessionsStore } from "./sessionsStore";
@@ -21,7 +22,8 @@ export function createStores(
   memory: Memory = createMemory(),
   overrides: Pick<ChatDeps, "schedule" | "now" | "uuid"> = {},
   notifier: Notifier = createNotifier(),
-): Stores & { startAll(): () => void } {
+): Stores & { startAll(): () => void; startOverlay(): () => void } {
+  const desktop = createDesktopStore(bridge.desktop);
   const catalog = createCatalogStore(connection);
   const sessions = createSessionsStore(connection);
   const chat = createChatStore({ connection, catalog, ui, bridge, memory, ...overrides });
@@ -32,7 +34,10 @@ export function createStores(
       ui.getState().setView("chat");
       void chat.getState().openSession("jarvis-proactive");
     },
-    notify: (title, body) => void notifier.send(title, body),
+    notify: (title, body) => {
+      if (desktop.getState().settings.notificationsPaused) return;
+      void notifier.send(title, body);
+    },
     windowFocused: () => document.visibilityState === "visible" && document.hasFocus(),
   });
   const server = createServerStore({ connection, bridge });
@@ -49,7 +54,12 @@ export function createStores(
       subagents.getState().start(),
       data.getState().start(),
       agenda.getState().start(),
+      desktop.getState().start(),
     ];
+    return () => stops.forEach((stop) => stop());
+  };
+  const startOverlay = () => {
+    const stops = [catalog.getState().start(), chat.getState().start(), desktop.getState().start()];
     return () => stops.forEach((stop) => stop());
   };
   const images = createImageLoader(bridge);
@@ -66,6 +76,8 @@ export function createStores(
     subagents,
     data,
     agenda,
+    desktop,
     startAll,
+    startOverlay,
   };
 }

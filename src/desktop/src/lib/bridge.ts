@@ -1,5 +1,9 @@
 import { Channel, invoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { toBridgeError, type BridgeError } from "./bridgeError";
+import { createTauriDesktop, type DesktopApi } from "./desktop";
+
+export { toBridgeError, type BridgeError };
 
 export type LinkState = "idle" | "connecting" | "open" | "reconnecting" | "closed";
 
@@ -47,11 +51,6 @@ export interface UploadedAttachment {
   size: number;
 }
 
-export interface BridgeError {
-  code: string;
-  message: string;
-}
-
 export interface NativeBridge {
   info(): Promise<AppInfo>;
   stored(): Promise<StoredConnection>;
@@ -67,14 +66,7 @@ export interface NativeBridge {
   fetchAttachment(ref: string): Promise<Uint8Array>;
   openExternal(url: string): Promise<void>;
   saveExport(name: string, data: Uint8Array): Promise<string>;
-}
-
-export function toBridgeError(error: unknown): BridgeError {
-  if (error && typeof error === "object" && "code" in error && "message" in error) {
-    const { code, message } = error as { code: unknown; message: unknown };
-    return { code: String(code), message: String(message) };
-  }
-  return { code: "unknown", message: error instanceof Error ? error.message : String(error) };
+  desktop: DesktopApi;
 }
 
 export function isTauri(): boolean {
@@ -84,7 +76,11 @@ export function isTauri(): boolean {
 type ChannelMessage =
   ArrayBuffer | ({ kind: "status" } & StatusEvent) | { kind: "text"; data: string };
 
-export function createTauriBridge(): NativeBridge {
+export interface TauriBridgeOptions {
+  attach?: boolean;
+}
+
+export function createTauriBridge(options: TauriBridgeOptions = {}): NativeBridge {
   const call = async <T>(
     command: string,
     args?: InvokeArgs,
@@ -99,7 +95,7 @@ export function createTauriBridge(): NativeBridge {
 
   return {
     info: () => call("app_info"),
-    stored: () => call("connection_stored"),
+    stored: () => call(options.attach ? "connection_active" : "connection_stored"),
     async connect(request, onEvent) {
       const channel = new Channel<ChannelMessage>();
       channel.onmessage = (message) => {
@@ -109,6 +105,10 @@ export function createTauriBridge(): NativeBridge {
           onEvent(message);
         }
       };
+      if (options.attach) {
+        await call("connection_attach", { onEvent: channel });
+        return;
+      }
       await call("connection_connect", {
         onEvent: channel,
         url: request.url ?? null,
@@ -136,6 +136,7 @@ export function createTauriBridge(): NativeBridge {
     },
     saveExport: (name, data) =>
       call("export_save", data, { headers: { "x-file-name": encodeURIComponent(name) } }),
+    desktop: createTauriDesktop(),
     async openExternal(url) {
       try {
         await openUrl(url);

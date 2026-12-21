@@ -1,0 +1,167 @@
+html.overlay-window,
+html.overlay-window body,
+html.overlay-window #root {
+  background: transparent;
+}
+
+.overlay {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  height: calc(100% - 16px);
+  margin: 8px;
+  padding: var(--space-4);
+  overflow: hidden;
+  border: 1px solid var(--primary-line);
+  border-radius: var(--radius-xl);
+  background:
+    radial-gradient(ellipse at 18% 0%, rgba(56, 214, 255, 0.1), transparent 55%),
+    rgba(6, 14, 25, 0.94);
+  box-shadow:
+    0 0 0 1px rgba(56, 214, 255, 0.06),
+    0 18px 48px rgba(0, 0, 0, 0.55),
+    0 0 36px rgba(56, 214, 255, 0.1);
+}
+
+.overlay[data-core="approval"] {
+  border-color: var(--alert);
+}
+
+.overlay__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  cursor: grab;
+}
+
+.overlay__core {
+  flex: none;
+  width: 72px;
+  height: 72px;
+}
+
+.overlay__title {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.overlay__state {
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  letter-spacing: 0.04em;
+  color: var(--primary-bright);
+}
+
+.overlay__tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.overlay__target {
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.overlay__chip,
+.overlay__icon {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--stroke-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.overlay__icon {
+  width: 28px;
+  justify-content: center;
+  padding: 0;
+}
+
+.overlay__chip:hover:not(:disabled),
+.overlay__icon:hover {
+  border-color: var(--primary-line);
+  background: var(--primary-soft);
+}
+
+.overlay__chip:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.overlay__chip:focus-visible,
+.overlay__icon:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.overlay__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.overlay__reply {
+  margin: 0;
+  font-size: var(--text-md);
+  line-height: var(--leading-normal);
+  color: var(--text);
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.overlay__note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.overlay__note--error {
+  color: var(--alert);
+}
+
+.overlay__foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.overlay__hint {
+  margin: 0;
+  text-align: center;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.overlay .presence-card--approval {
+  flex: none;
+}
+
+.overlay .presence-args dd {
+  max-height: 2.9em;
+  overflow: hidden;
+}
+
+.overlay .presence-card--approval {
+  padding: var(--space-3);
+}
+
+.overlay .presence-input__field:focus-visible {
+  outline: none;
+  box-shadow: none;
+}

@@ -13,7 +13,9 @@ import { hostLabel, relativeTime } from "@/lib/format";
 import { useChatStore, useConnection, useProactiveStore, useUi, useUiStore } from "@/state/context";
 
 function Activity({ presence }: { presence: ReturnType<typeof usePresence> }) {
+  const offline = !presence.online;
   const idle =
+    !offline &&
     presence.core !== "thinking" &&
     presence.core !== "approval" &&
     presence.tools.length === 0 &&
@@ -25,6 +27,11 @@ function Activity({ presence }: { presence: ReturnType<typeof usePresence> }) {
         <Icon name="zap" size={16} />
         <h2 className="presence-card__title">Right now</h2>
       </header>
+      {offline ? (
+        <p className="presence-card__empty">
+          Offline. Jarvis picks up again as soon as the connection is back.
+        </p>
+      ) : null}
       {idle ? (
         <p className="presence-card__empty">
           {presence.error ?? "Nothing in progress. Jarvis is ready when you are."}

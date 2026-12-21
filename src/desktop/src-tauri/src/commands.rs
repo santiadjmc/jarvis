@@ -20,7 +20,7 @@ pub struct CommandError {
 }
 
 impl CommandError {
-    fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             code: code.into(),
             message: message.into(),
@@ -177,11 +177,10 @@ pub async fn connection_connect(
         retry_initial,
         ..ConnectOptions::default()
     };
-    let handle = connection::spawn(
-        credentials,
-        options,
-        Arc::new(ChannelSink { channel: on_event }),
-    );
+    let sink = state
+        .fanout
+        .begin(Arc::new(ChannelSink { channel: on_event }));
+    let handle = connection::spawn(credentials, options, sink);
     let previous = state
         .connection
         .lock()
@@ -189,6 +188,32 @@ pub async fn connection_connect(
         .replace(handle);
     drop(previous);
     Ok(())
+}
+
+#[tauri::command]
+pub fn connection_attach(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    on_event: Channel<InvokeResponseBody>,
+) {
+    state
+        .fanout
+        .attach(window.label(), Arc::new(ChannelSink { channel: on_event }));
+}
+
+#[tauri::command]
+pub fn connection_active(state: State<'_, AppState>) -> StoredConnection {
+    let url = state
+        .connection
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|handle| handle.credentials().url().to_string());
+    StoredConnection {
+        has_key: url.is_some(),
+        url,
+        keychain_error: None,
+    }
 }
 
 #[tauri::command]

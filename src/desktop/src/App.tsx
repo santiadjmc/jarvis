@@ -3,11 +3,13 @@ import { AppShell } from "@/components/shell/AppShell";
 import { useSystemReducedMotion } from "@/components/core/useReducedMotion";
 import { Loader, ToastViewport } from "@/components/ui";
 import { resolvePerformance, resolveReducedMotion } from "@/lib/platform";
-import { useConnection, useConnectionStore, useUi, useUiStore } from "@/state/context";
+import { useBridge, useConnection, useConnectionStore, useUi, useUiStore } from "@/state/context";
 import { StoresProvider } from "@/state/StoresProvider";
 import { createStores } from "@/state/createStores";
 import type { NativeBridge } from "@/lib/bridge";
 import { matchShortcut } from "@/lib/shortcuts";
+import { trayStateFor } from "@/lib/trayState";
+import { usePresence } from "@/components/presence/usePresence";
 import { ChatScreen } from "@/screens/ChatScreen";
 import type { ConnectionStore } from "@/state/connectionStore";
 import type { UiStore, View } from "@/state/uiStore";
@@ -65,6 +67,38 @@ function usePresenceShortcut(enabled: boolean) {
   }, [enabled, platform, ui]);
 }
 
+const NAVIGABLE: readonly View[] = ["presence", "settings", "chat", "home"];
+
+function useShellEvents() {
+  const bridge = useBridge();
+  const ui = useUiStore();
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    let stopped = false;
+    bridge.desktop
+      .onNavigate((view) => {
+        const target = NAVIGABLE.find((candidate) => candidate === view);
+        if (target) ui.getState().setView(target);
+      })
+      .then((unlisten) => (stopped ? unlisten() : (stop = unlisten)))
+      .catch(() => undefined);
+    return () => {
+      stopped = true;
+      stop?.();
+    };
+  }, [bridge, ui]);
+}
+
+function useTraySync() {
+  const bridge = useBridge();
+  const phase = useConnection((state) => state.phase);
+  const presence = usePresence();
+  const state = trayStateFor(phase, presence.core);
+  useEffect(() => {
+    void bridge.desktop.setTrayState(state).catch(() => undefined);
+  }, [bridge, state]);
+}
+
 function Screen({ view }: { view: View }) {
   switch (view) {
     case "chat":
@@ -93,6 +127,8 @@ function Root() {
   useApplyPrefs();
   usePersistWarning();
   usePresenceShortcut(phase === "connected" || phase === "reconnecting");
+  useShellEvents();
+  useTraySync();
 
   useEffect(() => {
     if (started.current) return;

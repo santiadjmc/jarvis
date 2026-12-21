@@ -1,12 +1,19 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Icon } from "@/components/ui";
 import { useChat, useChatStore } from "@/state/context";
 
-export function QuickInput() {
+export interface QuickInputProps {
+  blurOnSend?: boolean;
+  autoFocus?: boolean;
+  placeholder?: string;
+}
+
+export function QuickInput({ blurOnSend = true, autoFocus = false, placeholder }: QuickInputProps) {
   const chat = useChatStore();
   const online = useChat((state) => state.online);
   const [text, setText] = useState("");
   const [failed, setFailed] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -19,6 +26,7 @@ export function QuickInput() {
     if (sent) {
       setText("");
       setFailed(false);
+      if (blurOnSend) field.current?.blur();
       if (previous !== "") chat.getState().setDraftText(previous);
     } else {
       chat.getState().setDraftText(previous);
@@ -29,10 +37,12 @@ export function QuickInput() {
   return (
     <form className="presence-input" onSubmit={submit}>
       <input
+        ref={field}
+        autoFocus={autoFocus}
         className="presence-input__field"
         type="text"
         aria-label="Message Jarvis"
-        placeholder={online ? "Tell Jarvis something" : "Offline"}
+        placeholder={online ? (placeholder ?? "Tell Jarvis something") : "Offline"}
         value={text}
         disabled={!online}
         autoComplete="off"
