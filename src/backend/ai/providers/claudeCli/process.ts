@@ -1,0 +1,149 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { createInterface } from "node:readline";
+import { binaryMissing } from "./errors";
+import { ProviderError } from "../types";
+
+export interface SpawnOptions {
+    binary: string;
+    args: string[];
+    input?: string;
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+    timeoutMs: number;
+    signal?: AbortSignal;
+}
+
+export interface ExitInfo {
+    code: number | null;
+    signal: NodeJS.Signals | null;
+    stderr: string;
+    stray: string;
+    timedOut: boolean;
+    aborted: boolean;
+    spawnError?: ProviderError;
+}
+
+export interface RunningProcess {
+    events: AsyncGenerator<unknown>;
+    done: Promise<ExitInfo>;
+    kill(): void;
+    idle(): Promise<void>;
+}
+
+const active = new Set<ChildProcess>();
+const KILL_GRACE_MS = 3000;
+const MAX_CAPTURE = 64 * 1024;
+let exitHookInstalled = false;
+
+function signalGroup(child: ChildProcess, sig: NodeJS.Signals): void {
+    if (child.pid === undefined) return;
+    try {
+        process.kill(-child.pid, sig);
+    } catch {
+        try { child.kill(sig); } catch { return; }
+    }
+}
+
+function installExitHook(): void {
+    if (exitHookInstalled) return;
+    exitHookInstalled = true;
+    process.on("exit", () => { for (const child of active) signalGroup(child, "SIGKILL"); });
+}
+
+export function activeProcessCount(): number {
+    return active.size;
+}
+
+export function spawnProcess(opts: SpawnOptions): RunningProcess {
+    installExitHook();
+    const child = spawn(opts.binary, opts.args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+    active.add(child);
+
+    let stderr = "";
+    let stray = "";
+    let timedOut = false;
+    let aborted = false;
+    let killTimer: NodeJS.Timeout | undefined;
+    let spawnError: ProviderError | undefined;
+    let ended = false;
+    let waiter: (() => void) | undefined;
+    const queue: unknown[] = [];
+    const wake = () => { const w = waiter; waiter = undefined; w?.(); };
+    let idleWaiters: Array<() => void> = [];
+    const releaseIdle = () => { const list = idleWaiters; idleWaiters = []; for (const r of list) r(); };
+
+    const kill = () => {
+        signalGroup(child, "SIGTERM");
+        if (!killTimer) {
+            killTimer = setTimeout(() => signalGroup(child, "SIGKILL"), KILL_GRACE_MS);
+            killTimer.unref();
+        }
+    };
+
+    const timer = setTimeout(() => { timedOut = true; kill(); }, opts.timeoutMs);
+    const onAbort = () => { aborted = true; kill(); };
+    if (opts.signal) {
+        if (opts.signal.aborted) onAbort();
+        else opts.signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    child.stderr!.setEncoding("utf8");
+    child.stderr!.on("data", d => { if (stderr.length < MAX_CAPTURE) stderr += d; });
+    const rl = createInterface({ input: child.stdout!, crlfDelay: Infinity });
+    rl.on("line", line => {
+        const trimmed = line.trim();
+        if (!trimmed) return;
+        try {
+            queue.push(JSON.parse(trimmed));
+        } catch {
+            if (stray.length < MAX_CAPTURE) stray += `${trimmed}\n`;
+        }
+        wake();
+    });
+
+    child.stdin!.on("error", () => undefined);
+    child.stdin!.end(opts.input ?? "");
+
+    const done = new Promise<ExitInfo>(resolve => {
+        let finished = false;
+        const finish = (code: number | null, sig: NodeJS.Signals | null) => {
+            if (finished) return;
+            finished = true;
+            clearTimeout(timer);
+            if (killTimer) clearTimeout(killTimer);
+            opts.signal?.removeEventListener("abort", onAbort);
+            active.delete(child);
+            ended = true;
+            wake();
+            releaseIdle();
+            resolve({ code, signal: sig, stderr, stray, timedOut, aborted, spawnError });
+        };
+        child.on("error", err => {
+            const e = err as NodeJS.ErrnoException;
+            spawnError = e.code === "ENOENT" ? binaryMissing(opts.binary) : new ProviderError(`Could not start the Claude CLI: ${e.message}`, "failed");
+            if (child.pid === undefined) finish(null, null);
+        });
+        child.on("close", finish);
+    });
+
+    async function* events(): AsyncGenerator<unknown> {
+        try {
+            for (;;) {
+                if (queue.length) { yield queue.shift(); continue; }
+                if (ended) return;
+                const parked = new Promise<void>(resolve => { waiter = resolve; });
+                releaseIdle();
+                await parked;
+            }
+        } finally {
+            if (!ended) kill();
+        }
+    }
+
+    const idle = () => new Promise<void>(resolve => {
+        if (ended || (waiter !== undefined && queue.length === 0)) resolve();
+        else idleWaiters.push(resolve);
+    });
+
+    return { events: events(), done, kill, idle };
+}

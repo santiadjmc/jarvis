@@ -101,8 +101,8 @@ export class ModelsApi {
         try {
             const r = await withTimeout(this.registry.getAdapter(id).testConnection(), this.deps.discoveryTimeoutMs ?? 8000);
             value = r.ok
-                ? { state: "ok", latencyMs: r.latencyMs, modelCount: r.modelCount, checkedAt }
-                : { state: "down", latencyMs: r.latencyMs, error: this.redact(r.error ?? "connection failed"), checkedAt };
+                ? { state: "ok", latencyMs: r.latencyMs, modelCount: r.modelCount, ...(r.detail ? { detail: r.detail } : {}), checkedAt }
+                : { state: "down", latencyMs: r.latencyMs, error: this.redact(r.error ?? "connection failed"), ...(r.detail ? { detail: r.detail } : {}), checkedAt };
         } catch (err: any) {
             value = { state: "down", error: this.redact(String(err?.message ?? err)), checkedAt };
         }

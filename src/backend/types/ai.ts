@@ -29,6 +29,22 @@ export interface ThinkingRequest {
     force?: boolean;
 }
 
+export interface HarnessToolCall {
+    id: string;
+    name: string;
+    arguments: Record<string, unknown>;
+}
+
+export interface HarnessToolResult {
+    text: string;
+    isError: boolean;
+}
+
+export interface HarnessOptions {
+    sessionKey: string;
+    runTool(call: HarnessToolCall): Promise<HarnessToolResult>;
+}
+
 export interface OllamaChatOptions {
     model: string;
     messages: OllamaMessage[];
@@ -38,6 +54,7 @@ export interface OllamaChatOptions {
     signal?: AbortSignal;
     keepAlive?: number;
     thinking?: ThinkingRequest;
+    harness?: HarnessOptions;
 }
 
 export interface OllamaModelOptions {

@@ -1,11 +1,12 @@
 import { z } from "zod";
 
-export const PROVIDER_TYPES = ["anthropic", "openai", "openai-compatible"] as const;
+export const PROVIDER_TYPES = ["anthropic", "openai", "openai-compatible", "claude-cli"] as const;
 export type ProviderType = (typeof PROVIDER_TYPES)[number];
 export const PROVIDER_CAPABILITIES: Record<ProviderType, { embeddings: boolean }> = {
     anthropic: { embeddings: false },
     openai: { embeddings: true },
     "openai-compatible": { embeddings: true },
+    "claude-cli": { embeddings: false },
 };
 
 export function providerSupportsEmbeddings(type: ProviderType): boolean {
@@ -16,10 +17,21 @@ export const AUTH_MODES = ["api-key", "none"] as const;
 export type AuthMode = (typeof AUTH_MODES)[number];
 export const CAPABILITIES = ["chat", "tools", "vision", "reasoning", "embedding"] as const;
 
+function modelRefField() {
+    return z.string().regex(/^[a-z0-9][a-z0-9_-]*\/.+$/, "model ref must look like <providerId>/<modelId>");
+}
+
 const providerId = z.string().regex(/^[a-z0-9][a-z0-9_-]*$/, "provider id must be lowercase letters, digits, '-' or '_' (no '/')");
 const envName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be an environment variable NAME (e.g. JARVIS_PROVIDER_OPENAI_API_KEY), not the secret itself");
 
-export const ProviderSchema = z.object({
+function defaultKeylessAuth(value: unknown): unknown {
+    if (value && typeof value === "object" && (value as { type?: unknown }).type === "claude-cli" && (value as { authMode?: unknown }).authMode === undefined) {
+        return { ...value, authMode: "none" };
+    }
+    return value;
+}
+
+const ProviderObject = z.object({
     id: providerId,
     type: z.enum(PROVIDER_TYPES),
     /** Required for openai-compatible; defaults to the vendor URL for anthropic/openai. */
@@ -33,17 +45,32 @@ export const ProviderSchema = z.object({
     /** Ollama native API root when it differs from baseUrl without "/v1". */
     nativeBaseUrl: z.string().url().optional(),
     timeoutMs: z.number().int().positive().optional(),
-}).superRefine((p, ctx) => {
+    binaryPath: z.string().min(1).optional(),
+    defaultModel: z.string().min(1).optional(),
+    extraArgs: z.array(z.string()).optional(),
+    allowedBuiltinTools: z.array(z.string().min(1)).optional(),
+    maxConcurrent: z.number().int().positive().max(16).optional(),
+    fallbackModel: modelRefField().optional(),
+});
+
+export const ProviderSchema = z.preprocess(defaultKeylessAuth, ProviderObject.superRefine((p, ctx) => {
     if (p.type === "openai-compatible" && !p.baseUrl) {
         ctx.addIssue({ code: "custom", path: ["baseUrl"], message: "baseUrl is required for openai-compatible providers" });
     }
     if (p.type === "openai" && p.authMode !== "api-key") {
         ctx.addIssue({ code: "custom", path: ["authMode"], message: "openai providers require authMode \"api-key\"" });
     }
+    if (p.type === "claude-cli") {
+        if (p.authMode !== "none") ctx.addIssue({ code: "custom", path: ["authMode"], message: "claude-cli providers use the local claude login; authMode must be \"none\"" });
+        if (p.apiKeyEnv) ctx.addIssue({ code: "custom", path: ["apiKeyEnv"], message: "claude-cli providers take no API key" });
+        if (p.baseUrl) ctx.addIssue({ code: "custom", path: ["baseUrl"], message: "claude-cli providers do not use a base URL" });
+    } else if (p.binaryPath || p.defaultModel || p.extraArgs || p.allowedBuiltinTools || p.maxConcurrent || p.fallbackModel) {
+        ctx.addIssue({ code: "custom", path: ["type"], message: "binaryPath, defaultModel, extraArgs, allowedBuiltinTools, maxConcurrent and fallbackModel only apply to claude-cli providers" });
+    }
     if (p.type === "anthropic" && p.authMode === "none") {
         ctx.addIssue({ code: "custom", path: ["authMode"], message: "anthropic providers require authMode \"api-key\"" });
     }
-});
+}));
 
 const modelRef = z.string().regex(/^[a-z0-9][a-z0-9_-]*\/.+$/, "model ref must look like <providerId>/<modelId>");
 
@@ -92,6 +119,11 @@ export const JarvisConfigSchema = z.object({
     if (cfg.defaultProvider && !ids.has(cfg.defaultProvider)) {
         ctx.addIssue({ code: "custom", path: ["defaultProvider"], message: `unknown provider "${cfg.defaultProvider}"` });
     }
+    cfg.providers.forEach((p, i) => {
+        if (!p.fallbackModel) return;
+        checkRef(p.fallbackModel, ["providers", i, "fallbackModel"]);
+        if (p.fallbackModel.split("/")[0] === p.id) ctx.addIssue({ code: "custom", path: ["providers", i, "fallbackModel"], message: "fallbackModel must point at a different provider" });
+    });
     const emb = cfg.roles.embedding;
     if (emb) {
         const p = cfg.providers.find(x => x.id === emb.split("/")[0]);
@@ -101,7 +133,7 @@ export const JarvisConfigSchema = z.object({
     }
 });
 
-export type ProviderConfig = z.infer<typeof ProviderSchema>;
+export type ProviderConfig = z.infer<typeof ProviderObject>;
 export type ModelEntry = z.infer<typeof ModelSchema>;
 export type Roles = z.infer<typeof RolesSchema>;
 export type JarvisConfig = z.infer<typeof JarvisConfigSchema>;

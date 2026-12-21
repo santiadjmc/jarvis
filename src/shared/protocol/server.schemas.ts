@@ -250,7 +250,7 @@ export const ProviderHealthStateSchema = z.enum(["ok", "down", "disabled", "unkn
 
 export const ProviderInfoSchema = z.object({
     id: z.string(),
-    type: z.enum(["anthropic", "openai", "openai-compatible"]),
+    type: z.enum(["anthropic", "openai", "openai-compatible", "claude-cli"]),
     enabled: z.boolean(),
     isDefault: z.boolean(),
     keyConfigured: z.boolean(),
@@ -260,6 +260,7 @@ export const ProviderInfoSchema = z.object({
         latencyMs: z.number().optional(),
         modelCount: z.number().optional(),
         error: z.string().optional(),
+        detail: z.string().optional(),
         checkedAt: z.number().optional(),
     }),
 });
