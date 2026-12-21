@@ -15,6 +15,11 @@ const FOCUSABLE =
 export function Dialog({ open, title, onClose, children, footer }: DialogProps) {
   const titleId = useId();
   const surface = useRef<HTMLDivElement>(null);
+  const closer = useRef(onClose);
+
+  useEffect(() => {
+    closer.current = onClose;
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -24,7 +29,7 @@ export function Dialog({ open, title, onClose, children, footer }: DialogProps) 
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.stopPropagation();
-        onClose();
+        closer.current();
         return;
       }
       if (event.key !== "Tab" || !node) return;
@@ -45,7 +50,7 @@ export function Dialog({ open, title, onClose, children, footer }: DialogProps) 
       document.removeEventListener("keydown", onKey);
       previous?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
   return (

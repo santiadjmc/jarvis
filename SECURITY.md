@@ -28,7 +28,8 @@ In scope:
 - Secret leakage, credential handling, and token validation.
 - Cross-site scripting and injection in server-rendered pages.
 - Unsafe defaults that expose a self-hosted deployment.
-- Vulnerabilities in Jarvis's own code.
+- Vulnerabilities in Jarvis's own code, including the server, the CLI, the Flutter mobile app and the Tauri desktop app.
+- Desktop app: bypasses of the Tauri IPC boundary (commands or permissions that let the web view reach more than it should), the API key leaving the Rust side or the system keychain, content security policy weaknesses, and unsafe handling of attachments or opened links.
 
 Out of scope:
 
@@ -44,13 +45,17 @@ Jarvis is a local-first assistant and assumes a trusted network.
 - Do not expose the server directly to the internet. Put it behind a reverse proxy with TLS and strong authentication if remote access is required.
 - Keep `JARVIS_AUTO_APPROVE=0`. Risky tools are gated behind user approval for a reason.
 - Set `HOST=127.0.0.1` when you do not need LAN access from a phone.
+- Behind a reverse proxy, set `TRUST_PROXY=1`.
 - Use a long, random value for `JARVIS_MASTER_KEY`.
 - Never commit `.env`. If a secret was committed, rotate it immediately and remove it from git history.
 - `fetch_url` blocks private and loopback addresses by default. Only set `JARVIS_FETCH_ALLOW_PRIVATE=1` if you accept the SSRF risk.
+- The desktop app keeps your API key in the system keychain on the Rust side. If you find any path that exposes it to the web view, logs or disk, report it.
 - Review the Android permissions in `src/app/android/app/src/main/AndroidManifest.xml`. Disable device capabilities you do not use.
 
 ## Known limitations
 
 - The model endpoint is trusted. A malicious or compromised model server can return hostile tool calls and content.
 - Tool output is untrusted input. Prompt injection through web pages, email, or files is possible; approvals reduce but do not eliminate the risk.
-- The local JSON stores (memory, tasks, calendar) are not encrypted at rest. Protect the host account and `JARVIS_DATA_DIR`.
+- The local data (the SQLite database with memories, chat history, tasks and calendar) is not encrypted at rest. Protect the host account and `JARVIS_DATA_DIR`.
+
+More hardening advice is in [docs/security-notes.md](docs/security-notes.md).

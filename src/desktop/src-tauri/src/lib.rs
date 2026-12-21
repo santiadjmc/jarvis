@@ -1,3 +1,4 @@
+mod attachments;
 mod backoff;
 mod commands;
 mod connection;
@@ -7,6 +8,9 @@ mod plugins;
 mod state;
 mod store;
 
+pub use attachments::{
+    build_client, download, encode_name, http_base, upload, valid_ref, AttachmentError, Uploaded,
+};
 pub use backoff::{classify_close, Backoff, CloseAction};
 pub use connection::{
     normalize_url, spawn, ConnectError, ConnectOptions, ConnectionHandle, Credentials, EventSink,
@@ -30,6 +34,8 @@ pub fn run() {
             commands::connection_send_text,
             commands::connection_send_binary,
             commands::connection_send_audio,
+            commands::attachment_upload,
+            commands::attachment_fetch,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the Jarvis desktop app");

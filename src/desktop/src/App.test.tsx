@@ -11,7 +11,7 @@ function mount(options: FakeOptions = {}) {
   const storage: PrefsStorage = { load: async () => DEFAULT_PREFS, save: async () => undefined };
   const connection = createConnectionStore(fake.bridge);
   const ui = createUiStore(storage);
-  render(<App connection={connection} ui={ui} />);
+  render(<App connection={connection} ui={ui} bridge={fake.bridge} />);
   return { fake, connection, ui };
 }
 
@@ -36,6 +36,8 @@ describe("App", () => {
     await waitFor(() => expect(fake.requests).toHaveLength(1));
     expect(fake.requests[0]).toEqual({ url: "nas:3000", key: "jvs_key", retryInitial: false });
     act(() => fake.open());
+    expect(await screen.findByLabelText("Message")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Home" }));
     expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
     expect(screen.getByText("client-1")).toBeInTheDocument();
     expect(screen.getByText("voice")).toBeInTheDocument();
@@ -62,7 +64,7 @@ describe("App", () => {
     expect(await screen.findByText("to nas:3000")).toBeInTheDocument();
     await waitFor(() => expect(fake.requests).toEqual([{ retryInitial: true }]));
     act(() => fake.open());
-    expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
+    expect(await screen.findByLabelText("Message")).toBeInTheDocument();
     expect(document.documentElement.dataset.perf).toBe("lite");
   });
 });

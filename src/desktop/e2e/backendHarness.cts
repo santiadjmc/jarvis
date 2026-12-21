@@ -1,5 +1,6 @@
 import "../../backend/tests/serverTestEnv";
-import { MASTER_KEY } from "../../backend/tests/serverTestEnv";
+import { writeFileSync } from "node:fs";
+import { MASTER_KEY, configFile } from "../../backend/tests/serverTestEnv";
 import Server from "../../backend/server";
 import { registerMessageHandlers } from "../../backend/server/ws/registerHandlers";
 import llmClient from "../../backend/ai/LLMClient";
@@ -26,6 +27,35 @@ const fakeFetch = async (url: string, init: { body?: string }): Promise<Response
       status: 200,
     });
   }
+  const messages: Array<{ role: string; content?: unknown }> = body.messages ?? [];
+  const last = messages[messages.length - 1];
+  const prompt = String(messages.filter((m) => m.role === "user").at(-1)?.content ?? "");
+  if (last?.role !== "tool" && /write a file/i.test(prompt)) {
+    return sse([
+      {
+        choices: [
+          {
+            index: 0,
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "call_1",
+                  type: "function",
+                  function: {
+                    name: "write_file",
+                    arguments: JSON.stringify({ path: "/tmp/jarvis-e2e.txt", content: "hello" }),
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      { choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+      "[DONE]",
+    ]);
+  }
   return sse([
     { choices: [{ index: 0, delta: { content: "Hello" } }] },
     { choices: [{ index: 0, delta: { content: " from the fake provider" } }] },
@@ -37,7 +67,34 @@ const fakeFetch = async (url: string, init: { body?: string }): Promise<Response
   ]);
 };
 
+function configureModels(): void {
+  writeFileSync(
+    configFile,
+    JSON.stringify({
+      version: 1,
+      providers: [
+        {
+          id: "fake",
+          type: "openai-compatible",
+          baseUrl: "http://fake.test/v1",
+          authMode: "none",
+          enabled: true,
+          flavor: "generic",
+        },
+      ],
+      models: [
+        { ref: "fake/fake-fast", capabilities: ["chat", "tools", "vision"] },
+        { ref: "fake/fake-deep", capabilities: ["chat", "tools", "vision", "reasoning"] },
+        { ref: "fake/fake-notools", capabilities: ["chat", "tools"] },
+      ],
+      roles: { fast: "fake/fake-fast", deep: "fake/fake-deep" },
+      defaultProvider: "fake",
+    }),
+  );
+}
+
 async function main(): Promise<void> {
+  configureModels();
   const rebuild = () => {
     (llmClient as any).registry = new ProviderRegistry(
       loadConfig().config,

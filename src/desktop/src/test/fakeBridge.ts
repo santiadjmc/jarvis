@@ -6,6 +6,7 @@ import type {
   NativeBridge,
   StatusEvent,
   StoredConnection,
+  UploadedAttachment,
 } from "@/lib/bridge";
 
 export const CONNECTED_FRAME = JSON.stringify({
@@ -39,6 +40,9 @@ export interface FakeBridge {
   requests: ConnectRequest[];
   handlers: Array<(event: BridgeEvent) => void>;
   sent: string[];
+  sentFrames(): Array<Record<string, unknown>>;
+  uploads: Array<{ name: string; mime: string; size: number }>;
+  opened: string[];
   mocks: {
     persist: ReturnType<typeof vi.fn>;
     forget: ReturnType<typeof vi.fn>;
@@ -52,6 +56,9 @@ export interface FakeOptions {
   info?: Partial<AppInfo>;
   connectError?: { code: string; message: string };
   persistError?: { code: string; message: string };
+  uploadError?: { code: string; message: string };
+  autoReply?: (frame: Record<string, unknown>) => Array<Record<string, unknown>> | undefined;
+  attachmentBytes?: Uint8Array;
 }
 
 export function createFakeBridge(options: FakeOptions = {}): FakeBridge {
@@ -62,6 +69,8 @@ export function createFakeBridge(options: FakeOptions = {}): FakeBridge {
   const persist = vi.fn(async () => {
     if (options.persistError) throw options.persistError;
   });
+  const uploads: Array<{ name: string; mime: string; size: number }> = [];
+  const opened: string[] = [];
   const forget = vi.fn(async () => undefined);
   const disconnect = vi.fn(async () => undefined);
   const connect = vi.fn(async (request: ConnectRequest, onEvent: (event: BridgeEvent) => void) => {
@@ -71,6 +80,7 @@ export function createFakeBridge(options: FakeOptions = {}): FakeBridge {
     handlers.push(onEvent);
   });
 
+  const emit = (event: BridgeEvent) => handler?.(event);
   const bridge: NativeBridge = {
     info: async () => ({ platform: "linux", version: "0.1.0", ...options.info }),
     stored: async () => ({ url: null, hasKey: false, keychainError: null, ...options.stored }),
@@ -81,12 +91,25 @@ export function createFakeBridge(options: FakeOptions = {}): FakeBridge {
     status: async () => status({ state: "idle" }),
     sendText: async (text) => {
       sent.push(text);
+      const replies = options.autoReply?.(JSON.parse(text) as Record<string, unknown>) ?? [];
+      for (const reply of replies) {
+        queueMicrotask(() => emit({ kind: "text", data: JSON.stringify(reply) }));
+      }
     },
     sendBinary: async () => undefined,
     sendAudio: async () => undefined,
+    uploadAttachment: async (name, mime, data): Promise<UploadedAttachment> => {
+      if (options.uploadError) throw options.uploadError;
+      uploads.push({ name, mime, size: data.byteLength });
+      return { ref: `ref-${uploads.length}`, name, mime, size: data.byteLength };
+    },
+    fetchAttachment: async () =>
+      options.attachmentBytes ?? new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+    openExternal: async (url) => {
+      opened.push(url);
+    },
   };
 
-  const emit = (event: BridgeEvent) => handler?.(event);
   const emitStatus = (overrides: Partial<StatusEvent>) =>
     emit({ kind: "status", ...status(overrides) });
   return {
@@ -100,6 +123,9 @@ export function createFakeBridge(options: FakeOptions = {}): FakeBridge {
     requests,
     handlers,
     sent,
+    sentFrames: () => sent.map((text) => JSON.parse(text) as Record<string, unknown>),
+    uploads,
+    opened,
     mocks: { persist, forget, disconnect, connect },
   };
 }
