@@ -474,6 +474,18 @@ export const AgendaResponseMessageSchema = z.object({
     events: z.array(AgendaEventSchema),
 });
 
+export const WeatherResponseMessageSchema = z.object({
+    type: z.literal("weather_response"),
+    id: z.string(),
+    requestId: z.string(),
+    location: z.string(),
+    tempC: z.number(),
+    feelsLikeC: z.number(),
+    humidityPercent: z.number(),
+    windKmph: z.number(),
+    description: z.string(),
+});
+
 export const SessionUpdatedMessageSchema = z.object({
     type: z.literal("session_updated"),
     id: z.string(),
@@ -545,6 +557,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     MemoriesListResponseMessageSchema,
     MemoryDeleteResponseMessageSchema,
     AgendaResponseMessageSchema,
+    WeatherResponseMessageSchema,
     ProactivePendingMessageSchema,
     ProactiveMessageSchema,
 ]);

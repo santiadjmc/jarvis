@@ -38,6 +38,7 @@ export type DataStatsMessage = z.input<typeof C.DataStatsMessageSchema>;
 export type MemoriesListMessage = z.input<typeof C.MemoriesListMessageSchema>;
 export type MemoryDeleteMessage = z.input<typeof C.MemoryDeleteMessageSchema>;
 export type AgendaGetMessage = z.input<typeof C.AgendaGetMessageSchema>;
+export type WeatherGetMessage = z.input<typeof C.WeatherGetMessageSchema>;
 export type ProactiveAckMessage = z.input<typeof C.ProactiveAckMessageSchema>;
 
 export type Attachment = z.input<typeof C.AttachmentSchema>;
@@ -85,6 +86,7 @@ export type DataStatsResponseMessage = z.infer<typeof S.DataStatsResponseMessage
 export type MemoriesListResponseMessage = z.infer<typeof S.MemoriesListResponseMessageSchema>;
 export type MemoryDeleteResponseMessage = z.infer<typeof S.MemoryDeleteResponseMessageSchema>;
 export type AgendaResponseMessage = z.infer<typeof S.AgendaResponseMessageSchema>;
+export type WeatherResponseMessage = z.infer<typeof S.WeatherResponseMessageSchema>;
 export type DataStats = z.infer<typeof S.DataStatsSchema>;
 export type MemoryItem = z.infer<typeof S.MemoryItemSchema>;
 export type AgendaTask = z.infer<typeof S.AgendaTaskSchema>;
