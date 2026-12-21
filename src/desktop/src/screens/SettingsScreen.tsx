@@ -10,6 +10,7 @@ import {
   StatusPill,
   Switch,
 } from "@/components/ui";
+import { DesktopSection } from "@/screens/DesktopSection";
 import { checkServerAddress } from "@/lib/address";
 import { hostLabel } from "@/lib/format";
 import { createNotifier } from "@/lib/notify";
@@ -442,6 +443,7 @@ export function SettingsScreen() {
         <ConnectionSection />
         <AppearanceSection />
         <NotificationsSection />
+        <DesktopSection />
         <SafetySection />
         <IntegrationsSection />
         <VoiceSection />

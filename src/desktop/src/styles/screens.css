@@ -594,3 +594,88 @@
 .toast__message {
   overflow-wrap: anywhere;
 }
+
+.hotkey-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.hotkey-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.hotkey-capture {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.hotkey-capture__pad {
+  min-height: 44px;
+  padding: var(--space-2) var(--space-4);
+  border: 1px dashed var(--primary-line);
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+  color: var(--text);
+  font: inherit;
+  text-align: center;
+  cursor: text;
+}
+
+.hotkey-capture__pad:focus {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.hotkey-capture__error {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--alert);
+}
+
+.hotkey-capture__warning {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--speaking);
+}
+
+.hotkey-guide {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius-md);
+  background: var(--panel-raised);
+}
+
+.hotkey-guide__summary {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.hotkey-guide__steps {
+  margin: 0;
+  padding-left: var(--space-5);
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.hotkey-guide__command {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--ground);
+}
+
+.hotkey-guide__command code {
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}

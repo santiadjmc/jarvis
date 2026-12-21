@@ -8,7 +8,35 @@ pub fn register(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(window_state())
+        .plugin(autostart())
+        .plugin(global_shortcut())
+}
+
+fn window_state() -> tauri::plugin::TauriPlugin<Wry> {
+    use tauri_plugin_window_state::StateFlags;
+    tauri_plugin_window_state::Builder::default()
+        .with_denylist(&["overlay"])
+        .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE)
+        .build()
+}
+
+fn autostart() -> tauri::plugin::TauriPlugin<Wry> {
+    tauri_plugin_autostart::init(
+        tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+        None::<Vec<&'static str>>,
+    )
+}
+
+fn global_shortcut() -> tauri::plugin::TauriPlugin<Wry> {
+    use tauri_plugin_global_shortcut::ShortcutState;
+    tauri_plugin_global_shortcut::Builder::new()
+        .with_handler(|app, _shortcut, event| {
+            if let Some(service) = app.try_state::<crate::service::HotkeyService>() {
+                service.plugin_event(event.state() == ShortcutState::Pressed);
+            }
+        })
+        .build()
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

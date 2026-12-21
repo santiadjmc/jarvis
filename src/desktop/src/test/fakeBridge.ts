@@ -8,6 +8,7 @@ import type {
   StoredConnection,
   UploadedAttachment,
 } from "@/lib/bridge";
+import { createBrowserDesktop, type DesktopApi } from "@/lib/desktop";
 
 export const CONNECTED_FRAME = JSON.stringify({
   type: "connected",
@@ -60,6 +61,7 @@ export interface FakeOptions {
   uploadError?: { code: string; message: string };
   autoReply?: (frame: Record<string, unknown>) => Array<Record<string, unknown>> | undefined;
   attachmentBytes?: Uint8Array;
+  desktop?: Partial<DesktopApi>;
 }
 
 export function createFakeBridge(options: FakeOptions = {}): FakeBridge {
@@ -107,6 +109,7 @@ export function createFakeBridge(options: FakeOptions = {}): FakeBridge {
     },
     fetchAttachment: async () =>
       options.attachmentBytes ?? new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+    desktop: { ...createBrowserDesktop(), ...options.desktop },
     openExternal: async (url) => {
       opened.push(url);
     },

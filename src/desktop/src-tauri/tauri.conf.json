@@ -42,7 +42,8 @@
         "img-src": "'self' data: blob:",
         "connect-src": "'self' ipc: http://ipc.localhost ws://localhost:1420 http://localhost:1420"
       }
-    }
+    },
+    "macOSPrivateApi": true
   },
   "bundle": {
     "active": true,

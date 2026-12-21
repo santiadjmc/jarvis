@@ -9,19 +9,26 @@ import "./styles/shell.css";
 import "./styles/chat.css";
 import "./styles/screens.css";
 import "./styles/presence.css";
+import "./styles/overlay.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { OverlayApp } from "./overlay/OverlayApp";
 import { createTauriBridge } from "./lib/bridge";
 import { createConnectionStore } from "./state/connectionStore";
 import { createUiStore } from "./state/uiStore";
 
-const bridge = createTauriBridge();
+const overlay = new URLSearchParams(window.location.search).get("view") === "overlay";
+const bridge = createTauriBridge({ attach: overlay });
 const connection = createConnectionStore(bridge);
 const ui = createUiStore();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App connection={connection} ui={ui} bridge={bridge} />
+    {overlay ? (
+      <OverlayApp connection={connection} ui={ui} bridge={bridge} />
+    ) : (
+      <App connection={connection} ui={ui} bridge={bridge} />
+    )}
   </StrictMode>,
 );

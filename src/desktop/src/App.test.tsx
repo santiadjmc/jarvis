@@ -5,6 +5,7 @@ import { createConnectionStore } from "@/state/connectionStore";
 import { createUiStore } from "@/state/uiStore";
 import { DEFAULT_PREFS, type PrefsStorage } from "@/lib/prefs";
 import { createFakeBridge, type FakeOptions } from "@/test/fakeBridge";
+import { createFakeDesktop } from "@/test/fakeDesktop";
 
 function mount(options: FakeOptions = {}) {
   const fake = createFakeBridge(options);
@@ -74,5 +75,27 @@ describe("App", () => {
     act(() => fake.open());
     expect(await screen.findByLabelText("Message")).toBeInTheDocument();
     expect(document.documentElement.dataset.perf).toBe("lite");
+  });
+
+  it("keeps the tray icon in step with the connection and follows tray navigation", async () => {
+    const desktop = createFakeDesktop();
+    const { fake } = mount({
+      stored: { url: "ws://nas:3000/ws", hasKey: true },
+      desktop: desktop.api,
+    });
+    await waitFor(() => expect(desktop.trayStates).toContain("connecting"));
+    act(() => fake.open());
+    await screen.findByLabelText("Message");
+    await waitFor(() => expect(desktop.trayStates.at(-1)).toBe("idle"));
+    act(() => desktop.emitNavigate("settings"));
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    act(() => desktop.emitNavigate("presence"));
+    expect(await screen.findByRole("region", { name: "Presence" })).toBeInTheDocument();
+    act(() => desktop.emitNavigate("not-a-view"));
+    expect(screen.getByRole("region", { name: "Presence" })).toBeInTheDocument();
+    act(() =>
+      fake.emitStatus({ state: "reconnecting", attempt: 1, delayMs: 500, willReconnect: true }),
+    );
+    await waitFor(() => expect(desktop.trayStates.at(-1)).toBe("connecting"));
   });
 });
