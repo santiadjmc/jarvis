@@ -1,16 +1,18 @@
 import { Icon, type IconName } from "@/components/ui";
-import { useUiStore } from "@/state/context";
+import { useProactive, useUi, useUiStore } from "@/state/context";
+import type { View } from "@/state/uiStore";
 
 interface NavItem {
   id: string;
   label: string;
   icon: IconName;
   ready: boolean;
+  view?: View;
 }
 
 const ITEMS: NavItem[] = [
-  { id: "home", label: "Home", icon: "home", ready: true },
-  { id: "chat", label: "Chat", icon: "chat", ready: false },
+  { id: "home", label: "Home", icon: "home", ready: true, view: "home" },
+  { id: "chat", label: "Chat", icon: "chat", ready: true, view: "chat" },
   { id: "voice", label: "Voice", icon: "voice", ready: false },
   { id: "models", label: "Models", icon: "models", ready: false },
   { id: "memory", label: "Memory", icon: "memory", ready: false },
@@ -18,6 +20,8 @@ const ITEMS: NavItem[] = [
 
 export function Sidebar() {
   const ui = useUiStore();
+  const view = useUi((state) => state.view);
+  const unread = useProactive((state) => state.unread.length);
   return (
     <nav className="sidebar" aria-label="Main">
       <ul className="sidebar__list">
@@ -26,12 +30,18 @@ export function Sidebar() {
             <button
               type="button"
               className="sidebar__item"
-              aria-current={item.ready ? "page" : undefined}
+              aria-current={item.view === view ? "page" : undefined}
               disabled={!item.ready}
               title={item.ready ? undefined : "Coming soon"}
+              onClick={item.view ? () => ui.getState().setView(item.view!) : undefined}
             >
               <Icon name={item.icon} size={18} />
               <span>{item.label}</span>
+              {item.id === "chat" && unread > 0 ? (
+                <span className="badge sidebar__badge" aria-label={`${unread} unread from Jarvis`}>
+                  {unread}
+                </span>
+              ) : null}
               {item.ready ? null : <span className="sidebar__soon">Soon</span>}
             </button>
           </li>

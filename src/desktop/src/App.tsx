@@ -1,10 +1,13 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { AppShell } from "@/components/shell/AppShell";
 import { SettingsDialog } from "@/components/shell/SettingsDialog";
 import { Loader, ToastViewport } from "@/components/ui";
 import { resolvePerformance, resolveReducedMotion } from "@/lib/platform";
 import { useConnection, useConnectionStore, useUi, useUiStore } from "@/state/context";
 import { StoresProvider } from "@/state/StoresProvider";
+import { createStores } from "@/state/createStores";
+import type { NativeBridge } from "@/lib/bridge";
+import { ChatScreen } from "@/screens/ChatScreen";
 import type { ConnectionStore } from "@/state/connectionStore";
 import type { UiStore } from "@/state/uiStore";
 import { ConnectingScreen, DisconnectedScreen } from "@/screens/ConnectingScreen";
@@ -61,6 +64,7 @@ function Root() {
   const connection = useConnectionStore();
   const ui = useUiStore();
   const phase = useConnection((state) => state.phase);
+  const view = useUi((state) => state.view);
   const started = useRef(false);
   useApplyPrefs();
   usePersistWarning();
@@ -84,11 +88,11 @@ function Root() {
       break;
     case "connected":
       sidebar = true;
-      body = <HomeScreen />;
+      body = view === "chat" ? <ChatScreen /> : <HomeScreen />;
       break;
     case "reconnecting":
       sidebar = true;
-      body = <ConnectingScreen />;
+      body = view === "chat" ? <ChatScreen /> : <ConnectingScreen />;
       break;
     case "connecting":
       body = <ConnectingScreen />;
@@ -112,11 +116,22 @@ function Root() {
 export interface AppProps {
   connection: ConnectionStore;
   ui: UiStore;
+  bridge: NativeBridge;
 }
 
-export function App({ connection, ui }: AppProps) {
+export function App({ connection, ui, bridge }: AppProps) {
+  const stores = useMemo(() => createStores(connection, ui, bridge), [connection, ui, bridge]);
+  useEffect(() => stores.startAll(), [stores]);
+  useEffect(() => {
+    const block = (event: MouseEvent) => {
+      const anchor = (event.target as HTMLElement | null)?.closest?.("a[href]");
+      if (anchor) event.preventDefault();
+    };
+    document.addEventListener("click", block, true);
+    return () => document.removeEventListener("click", block, true);
+  }, []);
   return (
-    <StoresProvider stores={{ connection, ui }}>
+    <StoresProvider stores={stores}>
       <Root />
     </StoresProvider>
   );
