@@ -296,6 +296,29 @@ void main() {
       expect(find.text('Full autonomous mode'), findsNothing);
     });
 
+    testWidgets('labels stay on one line at 360dp and the selected segment is a tinted rounded fill', (tester) async {
+      setSurface(tester, const Size(360, 800));
+      for (final level in Autonomy.values) {
+        final conn = ScriptedConnection(initial: state(level: level));
+        await tester.pumpWidget(harnessApp(
+          const Scaffold(body: Padding(padding: EdgeInsets.all(24), child: AutonomyControl())),
+          [connectionControllerProvider.overrideWith(() => conn)],
+        ));
+        await tester.pump();
+        for (final other in Autonomy.values) {
+          final size = tester.getSize(find.byKey(ValueKey('autonomy-${other.name}')));
+          expect(size.height, lessThan(24), reason: '${other.name} wraps');
+        }
+        final button = tester.widget<SegmentedButton<Autonomy>>(find.byType(SegmentedButton<Autonomy>));
+        final fill = button.style!.backgroundColor!.resolve({WidgetState.selected})!;
+        expect(fill.a, lessThan(0.3));
+        expect(button.style!.backgroundColor!.resolve({})!.a, 1.0);
+        final shape = button.style!.shape!.resolve({}) as RoundedRectangleBorder;
+        expect(shape.borderRadius, isNot(BorderRadius.zero));
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
     testWidgets('raising to Auto-approve asks first; cancelling changes nothing', (tester) async {
       final conn = await pumpControl(tester, state(level: Autonomy.ask));
       await tester.tap(find.byKey(const ValueKey('autonomy-on')));
