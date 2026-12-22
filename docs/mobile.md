@@ -1,6 +1,6 @@
 # Mobile app (Flutter)
 
-The Flutter client in `src/app` is the mobile client. It has chat with history, image and file attachments, autonomy levels, voice input, settings, setup and the device-side tools the server can call (SMS, calls, contacts, location, notifications, clipboard, app launching and accessibility actions, gated by capability). It is Android only; for desktop, use the [Tauri app](desktop.md).
+The Flutter client in `src/app` is the mobile client. It opens on a Home screen and has chat with history, image and file attachments, autonomy levels, memory and data tools, morning and evening briefings, voice input, settings, setup and the device-side tools the server can call (SMS, calls, contacts, location, notifications, clipboard, app launching and accessibility actions, gated by capability). It is Android only; for desktop, use the [Tauri app](desktop.md).
 
 ## Requirements
 
@@ -59,6 +59,46 @@ The current level shows as a badge in the chat app bar, in a different colour fo
 
 A key without admin rights can see the level and go back to Ask, but not raise it. Servers that only know the older on/off auto-approve setting still work: the control offers Ask and Auto-approve, and Full is unavailable until the server is updated.
 
+## Home
+
+The app opens on **Home**; the bottom bar switches between Home and Chat. Home shows:
+
+- **Coming up**: events and tasks for the next two days, oldest first, with failed tasks marked. It refreshes every minute.
+- **Weather** for the place set in the briefing settings, or the one the server detects.
+- **From Jarvis**: the latest reminders and scheduled results. **Open** jumps to the Jarvis chat.
+- **Recent chats**: the last five, tap one to open it, or start a new chat.
+- **Status**: connection, the fast and deep models, running subagents, the autonomy level and whether a Google account is connected. Google is only known after the server reports it, so it reads "Not reported" until then.
+- **Brief me now** and the briefing card (see below).
+
+Against a server that predates the schedule or weather requests, those cards say the server needs an update instead of failing.
+
+## Memory and data
+
+**Memory & data** (a link at the bottom of Home) shows what the server stores and lets you manage it:
+
+- Stats: memories, pinned and untrusted ones, chats, messages, tasks, events and database size.
+- Memories, newest first, 30 at a time as you scroll. Search runs on the server, and **Pinned only** filters the list.
+- Delete a memory with the bin icon. It asks first and removes the memory for every device that uses the key.
+- **Export all chats** reads every chat with its full history and writes one JSON file into the app's storage, then opens the Android share sheet so you can save it to Downloads, Drive or send it on. Each export gets its own file name (a number is added if the name is taken), so an earlier export is never overwritten.
+- **Delete all chats** removes every chat from the server, including the Jarvis chat. You have to type DELETE to confirm.
+
+The memory requests need the admin key. With a key that is not an admin the memory section says so and stays empty, while exporting and deleting your chats still work. A server that does not know these requests yet gets an "update the Jarvis server" notice.
+
+## Briefings
+
+Briefings are a morning and an optional evening summary: your agenda, tasks, unread results from Jarvis, notable failures, the weather (morning only) and, in the evening, what got done and what tomorrow holds. Set them up under **Briefing settings** on Home (the sliders icon).
+
+- Both are off by default. Turning one on is the only moment the app asks for the **Notifications** permission (Android 13 and up) and for **Alarms & reminders** (Android 12 and up). If notifications are refused the briefing still shows on Home; if exact alarms are refused the backup reminders may be a few minutes late.
+- At the set time the app builds the briefing from the server, posts a notification and puts a card on Home. Tapping the notification opens Home. The card has **Snooze 15 min**, **Snooze 1 hour** and **Dismiss**. A snoozed briefing comes back and is rebuilt with fresh data.
+- **Brief me now** builds one on demand without a notification.
+- **Quiet hours** (22:00 to 07:00 by default) hold a briefing back until they end; nothing is notified or spoken during them. A briefing that would land after midnight inside quiet hours is skipped.
+- Each briefing goes out once per day. If the app was not running or offline at the time, it is delivered when you open it again within 90 minutes; later than that it is skipped.
+- **Read briefings aloud** is off by default. When on, the briefing is spoken with the phone's own Android text-to-speech voice, so nothing is sent to the server for it. It follows **Voice replies**, and is skipped in quiet hours or while Jarvis is speaking or listening.
+
+Times follow the phone's time zone and daylight saving changes.
+
+How it is kept running: the app builds each briefing itself, so the full briefing needs the app process, which the existing background connection keeps alive while Jarvis is connected. As a backup, one plain reminder per day is also scheduled with the system alarm manager for the next seven days. It survives a reboot (the notification plugin's boot receiver restores it) and is replaced by the full briefing when the app is running. Tapping a backup reminder opens the app and builds the briefing then. The background connection itself is not started at boot, so after a reboot the full briefing is only built once you open the app; if you do not open it for a week the reminders run out.
+
 ## Voice
 
 Speech-to-text runs in the client: Android uses the platform recognizer (`speech_to_text`). The server does not need Whisper. Server-side engines are optional, see [configuration](configuration.md#voice-server-stt-and-tts).
@@ -70,8 +110,8 @@ npm run analyze:app
 npm run test:app
 ```
 
-or `flutter analyze` and `flutter test` from `src/app`. One test starts a throwaway local Jarvis server (`src/backend/tests/mobileTestServer.ts`) and drives the real client against it: listing and opening chats, uploading an image and sending it, and changing the autonomy level. It needs `npm ci` at the repository root and is skipped without it. See also [src/app/README.md](../src/app/README.md).
+or `flutter analyze` and `flutter test` from `src/app`. One test starts a throwaway local Jarvis server (`src/backend/tests/mobileTestServer.ts`, seeded with memories, tasks and events and a stubbed weather service) and drives the real client against it: listing and opening chats, uploading an image and sending it, changing the autonomy level, memory stats, search, paging and deletion, the agenda, the weather and exporting chats. It needs `npm ci` at the repository root and is skipped without it. See also [src/app/README.md](../src/app/README.md).
 
 ## Android permissions
 
-The Android client requests sensitive permissions (SMS, calls, contacts, location, accessibility) because device tools use them. Attachments and sharing need none of their own. Review `src/app/android/app/src/main/AndroidManifest.xml` and disable capabilities you do not need.
+The Android client requests sensitive permissions (SMS, calls, contacts, location, accessibility) because device tools use them. Attachments and sharing need none of their own. Briefings use the notification permission, the exact alarm permission (`SCHEDULE_EXACT_ALARM`) and `RECEIVE_BOOT_COMPLETED` for restoring reminders after a reboot; the first two are only requested when you turn a briefing on. Review `src/app/android/app/src/main/AndroidManifest.xml` and disable capabilities you do not need.

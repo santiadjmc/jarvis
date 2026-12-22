@@ -73,6 +73,9 @@ class ScriptedConnection extends ConnectionController {
   void sendConfigGet(String key) {}
 
   @override
+  void sendSpeak({required String text, String? requestId}) => sent.add({'type': 'speak', 'text': text});
+
+  @override
   void sendCancel(String requestId) => sent.add({'type': 'cancel', 'requestId': requestId});
 
   @override

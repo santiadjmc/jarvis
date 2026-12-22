@@ -1073,6 +1073,248 @@ class SessionRequests {
   static Map<String, dynamic> proactiveAck(String id, List<String> ids) => {'type': 'proactive_ack', 'id': id, 'ids': ids};
 }
 
+class MemoryCounts {
+  const MemoryCounts({this.total = 0, this.trusted = 0, this.untrusted = 0, this.pinned = 0, this.embedded = 0});
+
+  final int total;
+  final int trusted;
+  final int untrusted;
+  final int pinned;
+  final int embedded;
+
+  factory MemoryCounts.fromJson(Map<String, dynamic> json) => MemoryCounts(
+        total: (json['total'] as num?)?.toInt() ?? 0,
+        trusted: (json['trusted'] as num?)?.toInt() ?? 0,
+        untrusted: (json['untrusted'] as num?)?.toInt() ?? 0,
+        pinned: (json['pinned'] as num?)?.toInt() ?? 0,
+        embedded: (json['embedded'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class DataStats {
+  const DataStats({
+    this.dbSizeBytes,
+    this.memories = const MemoryCounts(),
+    this.conversations = 0,
+    this.messages = 0,
+    this.compactions = 0,
+    this.tasks = 0,
+    this.events = 0,
+    this.subagentRuns = 0,
+  });
+
+  final int? dbSizeBytes;
+  final MemoryCounts memories;
+  final int conversations;
+  final int messages;
+  final int compactions;
+  final int tasks;
+  final int events;
+  final int subagentRuns;
+
+  factory DataStats.fromJson(Map<String, dynamic> json) {
+    final convo = json['conversations'] as Map<String, dynamic>? ?? const {};
+    return DataStats(
+      dbSizeBytes: (json['dbSizeBytes'] as num?)?.toInt(),
+      memories: MemoryCounts.fromJson(json['memories'] as Map<String, dynamic>? ?? const {}),
+      conversations: (convo['conversations'] as num?)?.toInt() ?? 0,
+      messages: (convo['messages'] as num?)?.toInt() ?? 0,
+      compactions: (convo['compactions'] as num?)?.toInt() ?? 0,
+      tasks: (json['tasks'] as num?)?.toInt() ?? 0,
+      events: (json['events'] as num?)?.toInt() ?? 0,
+      subagentRuns: (json['subagentRuns'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class DataStatsResponse extends ServerMessage implements RequestReply {
+  const DataStatsResponse({required this.requestId, required this.stats});
+
+  @override
+  final String requestId;
+  final DataStats stats;
+
+  factory DataStatsResponse.fromJson(Map<String, dynamic> json) => DataStatsResponse(
+        requestId: json['requestId'] as String,
+        stats: DataStats.fromJson(json['stats'] as Map<String, dynamic>? ?? const {}),
+      );
+}
+
+class MemoryItem {
+  const MemoryItem({
+    required this.id,
+    required this.content,
+    required this.type,
+    required this.untrusted,
+    required this.pinned,
+    required this.createdAt,
+    required this.updatedAt,
+    this.source,
+    this.tags = const [],
+  });
+
+  final String id;
+  final String content;
+  final String type;
+  final String? source;
+  final bool untrusted;
+  final bool pinned;
+  final List<String> tags;
+  final int createdAt;
+  final int updatedAt;
+
+  factory MemoryItem.fromJson(Map<String, dynamic> json) => MemoryItem(
+        id: json['id'] as String,
+        content: json['content'] as String? ?? '',
+        type: json['type'] as String? ?? 'note',
+        source: json['source'] as String?,
+        untrusted: json['untrusted'] as bool? ?? false,
+        pinned: json['pinned'] as bool? ?? false,
+        tags: [for (final t in json['tags'] as List<dynamic>? ?? const []) if (t is String) t],
+        createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
+        updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class MemoriesListResponse extends ServerMessage implements RequestReply {
+  const MemoriesListResponse({required this.requestId, required this.memories, required this.hasMore});
+
+  @override
+  final String requestId;
+  final List<MemoryItem> memories;
+  final bool hasMore;
+
+  factory MemoriesListResponse.fromJson(Map<String, dynamic> json) => MemoriesListResponse(
+        requestId: json['requestId'] as String,
+        memories: [for (final m in json['memories'] as List<dynamic>? ?? const []) MemoryItem.fromJson(m as Map<String, dynamic>)],
+        hasMore: json['hasMore'] as bool? ?? false,
+      );
+}
+
+class MemoryDeleteResponse extends ServerMessage implements RequestReply {
+  const MemoryDeleteResponse({required this.requestId, required this.memoryId, required this.deleted});
+
+  @override
+  final String requestId;
+  final String memoryId;
+  final bool deleted;
+
+  factory MemoryDeleteResponse.fromJson(Map<String, dynamic> json) => MemoryDeleteResponse(
+        requestId: json['requestId'] as String,
+        memoryId: json['memoryId'] as String,
+        deleted: json['deleted'] as bool? ?? false,
+      );
+}
+
+class AgendaTask {
+  const AgendaTask({
+    required this.id,
+    required this.instructions,
+    required this.dueAt,
+    required this.status,
+    this.recurringEveryMs,
+    this.lastError,
+  });
+
+  final String id;
+  final String instructions;
+  final int dueAt;
+  final int? recurringEveryMs;
+  final String status;
+  final String? lastError;
+
+  bool get failed => status == 'failed';
+
+  factory AgendaTask.fromJson(Map<String, dynamic> json) => AgendaTask(
+        id: json['id'] as String,
+        instructions: json['instructions'] as String? ?? '',
+        dueAt: (json['dueAt'] as num?)?.toInt() ?? 0,
+        recurringEveryMs: (json['recurringEveryMs'] as num?)?.toInt(),
+        status: json['status'] as String? ?? 'pending',
+        lastError: json['lastError'] as String?,
+      );
+}
+
+class AgendaEvent {
+  const AgendaEvent({required this.id, required this.title, required this.startAt, this.location, this.endAt});
+
+  final String id;
+  final String title;
+  final String? location;
+  final int startAt;
+  final int? endAt;
+
+  factory AgendaEvent.fromJson(Map<String, dynamic> json) => AgendaEvent(
+        id: json['id'] as String,
+        title: json['title'] as String? ?? '',
+        location: json['location'] as String?,
+        startAt: (json['startAt'] as num?)?.toInt() ?? 0,
+        endAt: (json['endAt'] as num?)?.toInt(),
+      );
+}
+
+class AgendaResponse extends ServerMessage implements RequestReply {
+  const AgendaResponse({required this.requestId, required this.tasks, required this.events});
+
+  @override
+  final String requestId;
+  final List<AgendaTask> tasks;
+  final List<AgendaEvent> events;
+
+  factory AgendaResponse.fromJson(Map<String, dynamic> json) => AgendaResponse(
+        requestId: json['requestId'] as String,
+        tasks: [for (final t in json['tasks'] as List<dynamic>? ?? const []) AgendaTask.fromJson(t as Map<String, dynamic>)],
+        events: [for (final e in json['events'] as List<dynamic>? ?? const []) AgendaEvent.fromJson(e as Map<String, dynamic>)],
+      );
+}
+
+class WeatherResponse extends ServerMessage implements RequestReply {
+  const WeatherResponse({
+    required this.requestId,
+    required this.location,
+    required this.tempC,
+    required this.feelsLikeC,
+    required this.humidityPercent,
+    required this.windKmph,
+    required this.description,
+  });
+
+  @override
+  final String requestId;
+  final String location;
+  final double tempC;
+  final double feelsLikeC;
+  final double humidityPercent;
+  final double windKmph;
+  final String description;
+
+  factory WeatherResponse.fromJson(Map<String, dynamic> json) => WeatherResponse(
+        requestId: json['requestId'] as String,
+        location: json['location'] as String? ?? '',
+        tempC: (json['tempC'] as num?)?.toDouble() ?? 0,
+        feelsLikeC: (json['feelsLikeC'] as num?)?.toDouble() ?? 0,
+        humidityPercent: (json['humidityPercent'] as num?)?.toDouble() ?? 0,
+        windKmph: (json['windKmph'] as num?)?.toDouble() ?? 0,
+        description: json['description'] as String? ?? '',
+      );
+}
+
+class DataRequests {
+  static Map<String, dynamic> stats(String id) => {'type': 'data_stats', 'id': id};
+  static Map<String, dynamic> memories(String id, {String? query, bool pinnedOnly = false, int? limit, int? offset}) => {
+        'type': 'memories_list',
+        'id': id,
+        if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
+        if (pinnedOnly) 'pinnedOnly': true,
+        'limit': ?limit,
+        'offset': ?offset,
+      };
+  static Map<String, dynamic> deleteMemory(String id, String memoryId) => {'type': 'memory_delete', 'id': id, 'memoryId': memoryId};
+  static Map<String, dynamic> agenda(String id, {int? horizonHours}) => {'type': 'agenda_get', 'id': id, 'horizonHours': ?horizonHours};
+  static Map<String, dynamic> weather(String id, {String? location}) =>
+      {'type': 'weather_get', 'id': id, if (location != null && location.trim().isNotEmpty) 'location': location.trim()};
+}
+
 class ServerRequestError implements Exception {
   const ServerRequestError(this.code, this.message);
 
@@ -1137,6 +1379,11 @@ sealed class ServerMessage {
       'session_delete_result' => SessionDeleteResponse.fromJson(json),
       'session_updated' => SessionUpdatedMessage.fromJson(json),
       'session_deleted' => SessionDeletedMessage.fromJson(json),
+      'data_stats_response' => DataStatsResponse.fromJson(json),
+      'memories_list_response' => MemoriesListResponse.fromJson(json),
+      'memory_delete_response' => MemoryDeleteResponse.fromJson(json),
+      'agenda_response' => AgendaResponse.fromJson(json),
+      'weather_response' => WeatherResponse.fromJson(json),
       'proactive_pending' => ProactivePendingMessage.fromJson(json),
       'proactive_message' => ProactiveMessage.fromJson(json),
       'subagent_event' when (json['v'] as num? ?? 1) > 1 => const UnknownMessage(type: 'subagent_event'),

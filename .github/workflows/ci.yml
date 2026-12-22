@@ -13,6 +13,27 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      desktop: ${{ steps.filter.outputs.desktop }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            desktop:
+              - 'src/desktop/**'
+              - 'src/shared/**'
+              - 'package*.json'
+              - '.github/workflows/ci.yml'
+
   backend:
     name: Backend
     runs-on: ubuntu-latest
@@ -60,7 +81,10 @@ jobs:
 
   desktop:
     name: Desktop
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       PUPPETEER_SKIP_DOWNLOAD: "true"
       JARVIS_DESKTOP_E2E: "1"
@@ -102,7 +126,10 @@ jobs:
 
   desktop-check:
     name: Desktop (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:

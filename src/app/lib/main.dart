@@ -14,7 +14,7 @@ import 'core/app_config.dart';
 import 'services/automation/system_assistant_service.dart';
 import 'services/background/background_connection_service.dart';
 import 'services/ws/connection_controller.dart';
-import 'ui/chat_screen.dart';
+import 'ui/shell/app_shell.dart';
 import 'ui/setup_screen.dart';
 import 'ui/theme/jarvis_theme.dart';
 
@@ -127,6 +127,6 @@ class _HomeRouterState extends ConsumerState<HomeRouter> with WidgetsBindingObse
     final showChat = connection.status == ConnectionStatus.connected ||
         (connection.hasConnectedOnce &&
             (connection.status == ConnectionStatus.retrying || connection.status == ConnectionStatus.connecting));
-    return showChat ? const ChatScreen() : const SetupScreen();
+    return showChat ? const AppShell() : const SetupScreen();
   }
 }

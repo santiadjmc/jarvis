@@ -8,6 +8,7 @@ import { ProviderRegistry } from "../ai/providers/registry";
 import { loadConfig } from "../config/jarvisConfig";
 import { closeDb } from "../db/connection";
 import { testKey } from "./authHelpers";
+import { repos } from "../db/repositories";
 
 writeFileSync(configFile, JSON.stringify({
     version: 1,
@@ -55,7 +56,47 @@ const fakeFetch = async (url: string, init: { method: string; body?: string }): 
     return new Response(JSON.stringify({}), { status: 404 });
 };
 
+const realFetch = globalThis.fetch;
+
+globalThis.fetch = (async (input: any, init?: any) => {
+    const url = typeof input === "string" ? input : input?.url ?? String(input);
+    if (url.startsWith("https://wttr.in/")) {
+        return new Response(JSON.stringify({
+            current_condition: [{
+                temp_C: "18", temp_F: "64", FeelsLikeC: "16", humidity: "55", windspeedKmph: "11",
+                weatherDesc: [{ value: "Partly cloudy" }], observation_time: "09:00 AM",
+            }],
+            nearest_area: [{ areaName: [{ value: "Testville" }], region: [{ value: "Test" }], country: [{ value: "Nowhere" }] }],
+        }), { status: 200 });
+    }
+    return realFetch(input, init);
+}) as typeof fetch;
+
+function seedData(): void {
+    const { memories, tasks, calendar } = repos();
+    const now = Date.now();
+    for (let n = 1; n <= 45; n += 1) {
+        memories.insert({
+            content: `Seed memory ${n}: note about topic ${n}`,
+            type: n % 2 === 0 ? "fact" : "note",
+            source: "seed",
+            untrusted: n % 15 === 0,
+            pinned: n % 10 === 0,
+            createdAt: now - n * 60_000,
+            updatedAt: now - n * 60_000,
+        });
+    }
+    memories.insert({ content: "Franco drinks espresso every morning", type: "fact", source: "seed", pinned: true, createdAt: now, updatedAt: now });
+    tasks.insert({ instructions: "Send the weekly report", dueAt: now + 3 * 3_600_000, recurringEveryMs: 7 * 86_400_000 });
+    tasks.insert({ instructions: "Check the backups", dueAt: now + 30 * 3_600_000, recurringEveryMs: null });
+    const failed = tasks.insert({ instructions: "Renew the certificate", dueAt: now - 3_600_000, recurringEveryMs: null });
+    repos().db.prepare("UPDATE scheduled_tasks SET status = 'failed', last_error = ? WHERE id = ?").run("The renewal endpoint timed out", failed.id);
+    calendar.insert({ title: "Dentist", description: null, location: "Main Street 4", startAt: now + 2 * 3_600_000, endAt: now + 3 * 3_600_000 });
+    calendar.insert({ title: "Team lunch", description: null, location: null, startAt: now + 26 * 3_600_000, endAt: null });
+}
+
 async function main(): Promise<void> {
+    seedData();
     (llmClient as any).registry = new ProviderRegistry(loadConfig().config, process.env, fakeFetch as any);
     llmClient.reload = () => { (llmClient as any).registry = new ProviderRegistry(loadConfig().config, process.env, fakeFetch as any); };
     modelManager.loadFromConfig();

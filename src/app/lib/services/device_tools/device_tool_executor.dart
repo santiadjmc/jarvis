@@ -18,23 +18,14 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/app_config.dart';
 import '../automation/accessibility_service.dart';
+import '../notifications/notifications_hub.dart';
 
 const _telephonySms = TelephonySMS();
 
-final _localNotifications = FlutterLocalNotificationsPlugin();
-bool _notificationsInitialized = false;
+final _localNotifications = NotificationsHub.plugin;
 int _notificationId = 0;
 
-Future<void> _ensureNotificationsInitialized() async {
-  if (_notificationsInitialized) return;
-  await _localNotifications.initialize(
-    settings: const InitializationSettings(
-      android: AndroidInitializationSettings('@mipmap/ic_launcher'),
-    ),
-  );
-  // Only after success, so a failed initialize is retried next time.
-  _notificationsInitialized = true;
-}
+Future<void> _ensureNotificationsInitialized() => NotificationsHub.ensureInitialized();
 
 /// `+` and 2-15 digits, `00` and up to 15 more (international prefix), or a
 /// plain 2-15 digit number (local numbers and short service codes).

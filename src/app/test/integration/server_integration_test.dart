@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:jarvis/autonomy/autonomy_controller.dart';
@@ -14,6 +15,9 @@ import 'package:jarvis/chat/chat_controller.dart';
 import 'package:jarvis/chat/draft_controller.dart';
 import 'package:jarvis/chat/sessions_controller.dart';
 import 'package:jarvis/core/app_config.dart';
+import 'package:jarvis/data/data_controller.dart';
+import 'package:jarvis/home/agenda_controller.dart';
+import 'package:jarvis/home/weather_controller.dart';
 import 'package:jarvis/models/models_controller.dart';
 import 'package:jarvis/protocol/jarvis_protocol.dart';
 import 'package:jarvis/services/attachments/attachment_service.dart';
@@ -21,6 +25,7 @@ import 'package:jarvis/services/ws/connection_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/attachment_fakes.dart';
+import '../support/data_fakes.dart';
 
 final _repoRoot = Directory.current.parent.parent;
 final _tsx = File('${_repoRoot.path}/node_modules/.bin/tsx');
@@ -72,8 +77,8 @@ Future<void> until(bool Function() done, {String what = 'condition', Duration ti
   }
 }
 
-Future<ProviderContainer> connectClient(TestServer server, String key, String deviceName) async {
-  final container = ProviderContainer();
+Future<ProviderContainer> connectClient(TestServer server, String key, String deviceName, {List<Override> overrides = const []}) async {
+  final container = ProviderContainer(overrides: overrides);
   addTearDown(container.dispose);
   final settings = container.read(settingsControllerProvider.notifier);
   await settings.loaded;
@@ -291,6 +296,114 @@ void main() {
     await until(() => !tablet.read(sessionsControllerProvider).items.any((s) => s.sessionId == sessionId), what: 'the other device to drop the deleted chat');
     await admin.read(sessionsControllerProvider.notifier).reload();
     expect(admin.read(sessionsControllerProvider).items.any((s) => s.sessionId == sessionId), false);
+  }, skip: missing);
+  test('reads the stats with the admin key and refuses a key without admin rights', () async {
+    final data = admin.read(dataControllerProvider.notifier);
+    await data.loadStats();
+    final stats = admin.read(dataControllerProvider).stats!;
+    expect(stats.memories.total, 46);
+    expect(stats.memories.pinned, 5);
+    expect(stats.memories.untrusted, 3);
+    expect(stats.tasks, 3);
+    expect(stats.events, 2);
+    expect(stats.dbSizeBytes, isNotNull);
+
+    await viewer.read(dataControllerProvider.notifier).refresh();
+    final denied = viewer.read(dataControllerProvider);
+    expect(denied.statsProblem, DataProblem.forbidden);
+    expect(denied.problem, DataProblem.forbidden);
+    expect(denied.stats, isNull);
+  }, skip: missing);
+
+  test('pages through memories, searches them and filters the pinned ones', () async {
+    final data = admin.read(dataControllerProvider.notifier);
+    await data.loadMemories();
+    var s = admin.read(dataControllerProvider);
+    expect(s.memories.length, 30);
+    expect(s.hasMore, true);
+    expect(s.memories.first.content, 'Franco drinks espresso every morning');
+    await data.loadMore();
+    s = admin.read(dataControllerProvider);
+    expect(s.memories.length, 46);
+    expect(s.hasMore, false);
+    expect({for (final m in s.memories) m.id}.length, 46);
+
+    await data.search('espresso');
+    s = admin.read(dataControllerProvider);
+    expect(s.memories.map((m) => m.content), ['Franco drinks espresso every morning']);
+    expect(s.hasMore, false);
+    await data.search('');
+
+    await data.setPinnedOnly(true);
+    s = admin.read(dataControllerProvider);
+    expect(s.memories.length, 5);
+    expect(s.memories.every((m) => m.pinned), true);
+    expect(s.memories.map((m) => m.content), contains('Seed memory 40: note about topic 40'));
+    await data.setPinnedOnly(false);
+  }, skip: missing);
+
+  test('deleting a memory needs the admin key and updates the counts', () async {
+    final data = admin.read(dataControllerProvider.notifier);
+    await data.loadMemories();
+    await data.loadMore();
+    final target = admin.read(dataControllerProvider).memories.firstWhere((m) => m.content == 'Seed memory 45: note about topic 45');
+
+    final viewerData = viewer.read(dataControllerProvider.notifier);
+    expect(await viewerData.removeMemory(target.id), false);
+    expect(viewer.read(dataControllerProvider).actionError, contains('admin'));
+
+    expect(await data.removeMemory(target.id), true);
+    await until(() => admin.read(dataControllerProvider).stats?.memories.total == 45, what: 'the stats to drop');
+    expect(admin.read(dataControllerProvider).memories.any((m) => m.id == target.id), false);
+    await data.loadMemories();
+    await data.loadMore();
+    final after = admin.read(dataControllerProvider).memories;
+    expect(after.length, 45);
+    expect(after.any((m) => m.id == target.id), false);
+    expect(await data.removeMemory(target.id), false);
+  }, skip: missing);
+
+  test('loads the agenda for the next two days and the weather', () async {
+    final agenda = await admin.read(agendaControllerProvider.notifier).load();
+    expect(agenda.events.map((e) => e.title), ['Dentist', 'Team lunch']);
+    expect(agenda.events.first.location, 'Main Street 4');
+    expect(agenda.tasks.map((t) => t.instructions), containsAll(['Send the weekly report', 'Check the backups', 'Renew the certificate']));
+    final failed = agenda.tasks.firstWhere((t) => t.failed);
+    expect(failed.lastError, 'The renewal endpoint timed out');
+    expect(agenda.tasks.firstWhere((t) => t.instructions == 'Send the weekly report').recurringEveryMs, 7 * 86400000);
+
+    final viewerAgenda = await viewer.read(agendaControllerProvider.notifier).load();
+    expect(viewerAgenda.events.length, 2);
+
+    final weather = await admin.read(weatherControllerProvider.notifier).load();
+    expect(weather!.location, 'Testville, Nowhere');
+    expect(weather.tempC, 18);
+    expect(weather.feelsLikeC, 16);
+    expect(weather.description, 'Partly cloudy');
+    expect(weather.windKmph, 11);
+  }, skip: missing);
+
+  test('exports every chat with its messages and never overwrites an earlier export', () async {
+    final sink = MemoryExportSink();
+    final exporter = await connectClient(server, server.adminKey, 'exporter', overrides: [
+      exportSinkProvider.overrideWithValue(sink),
+      dataClockProvider.overrideWithValue(() => DateTime.utc(2026, 12, 22, 12, 0, 0)),
+    ]);
+    final data = exporter.read(dataControllerProvider.notifier);
+    final first = await data.exportChats();
+    final second = await data.exportChats();
+    expect(first, isNot(second));
+    expect(sink.saved.map((e) => e.$1), ['jarvis-chats-2026-12-22T12-00-00.json', 'jarvis-chats-2026-12-22T12-00-00-1.json']);
+    final json = jsonDecode(sink.saved.first.$2) as Map<String, dynamic>;
+    final sessions = (json['sessions'] as List).cast<Map<String, dynamic>>();
+    expect(sessions, isNotEmpty);
+    final withImage = sessions.firstWhere((s) => s['sessionId'] == imageSessionId);
+    final messages = (withImage['messages'] as List).cast<Map<String, dynamic>>();
+    expect(messages.first['role'], 'user');
+    expect(messages.any((m) => m['role'] == 'assistant' && (m['content'] as String).contains('I can see')), true);
+    expect(messages.any((m) => (m['images'] as List?)?.isNotEmpty ?? false), true);
+    expect(withImage['messageCount'], messages.length);
+    expect(exporter.read(dataControllerProvider).work, isNull);
   }, skip: missing);
 }
 
