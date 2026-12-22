@@ -576,7 +576,7 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(find.descendant(of: find.byKey(const ValueKey('unread-badge')), matching: find.text('2')), findsOneWidget);
-      expect(find.text('Morning brief ready'), findsOneWidget);
+      expect(find.textContaining('Morning brief ready', findRichText: true), findsOneWidget);
       container.read(proactiveControllerProvider.notifier).reportSeen();
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('unread-badge')), findsNothing);

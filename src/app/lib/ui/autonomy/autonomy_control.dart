@@ -141,8 +141,13 @@ class _FullConfirmDialogState extends State<_FullConfirmDialog> {
           FilledButton(
             key: const ValueKey('autonomy-confirm'),
             onPressed: _understood ? () => Navigator.of(context).pop(true) : null,
-            style: FilledButton.styleFrom(backgroundColor: JarvisColors.danger, foregroundColor: JarvisColors.void_),
-            child: const Text('Turn on full autonomy'),
+            style: FilledButton.styleFrom(
+              backgroundColor: JarvisColors.danger,
+              foregroundColor: JarvisColors.void_,
+              disabledBackgroundColor: JarvisColors.panelRaised,
+              disabledForegroundColor: JarvisColors.inkFaint,
+            ),
+            child: const Text('Turn on Full'),
           ),
         ],
       );

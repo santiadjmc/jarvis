@@ -96,14 +96,22 @@ class AttachmentChips extends ConsumerWidget {
       children: [
         if (draft.attachments.isNotEmpty)
           SizedBox(
-            height: 76,
-            child: ListView.separated(
-              key: const ValueKey('draft-attachments'),
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.only(bottom: JarvisSpace.xs, top: 6),
-              itemCount: draft.attachments.length,
-              separatorBuilder: (_, _) => const SizedBox(width: JarvisSpace.sm),
-              itemBuilder: (context, i) => DraftChip(attachment: draft.attachments[i]),
+            height: 82,
+            child: ShaderMask(
+              blendMode: BlendMode.dstIn,
+              shaderCallback: (rect) => const LinearGradient(
+                colors: [Colors.white, Colors.white, Colors.transparent],
+                stops: [0, 0.9, 1],
+              ).createShader(rect),
+              child: ListView.separated(
+                key: const ValueKey('draft-attachments'),
+                scrollDirection: Axis.horizontal,
+                clipBehavior: Clip.none,
+                padding: const EdgeInsets.only(bottom: JarvisSpace.xs, top: 12, right: 40),
+                itemCount: draft.attachments.length,
+                separatorBuilder: (_, _) => const SizedBox(width: JarvisSpace.sm),
+                itemBuilder: (context, i) => DraftChip(attachment: draft.attachments[i]),
+              ),
             ),
           ),
         if (notice != null)

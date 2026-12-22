@@ -342,11 +342,18 @@ class _SessionTile extends StatelessWidget {
         onTap: onTap,
         onLongPress: onActions,
         leading: Icon(pinned ? Icons.bolt : Icons.chat_bubble_outline, size: 20, color: selected ? JarvisColors.cyan : JarvisColors.inkMuted),
-        title: Row(children: [
-          Expanded(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: JarvisText.label.copyWith(color: selected ? JarvisColors.cyan : JarvisColors.ink))),
-          if (when.isNotEmpty && unread == 0) ...[const SizedBox(width: 8), Text(when, style: JarvisText.monoSmall)],
-        ]),
-        subtitle: subtitle.isEmpty ? null : Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: JarvisText.caption),
+        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: JarvisText.label.copyWith(color: selected ? JarvisColors.cyan : JarvisColors.ink)),
+        subtitle: (when.isEmpty && subtitle.isEmpty)
+            ? null
+            : Text.rich(
+                TextSpan(children: [
+                  if (when.isNotEmpty) TextSpan(text: subtitle.isEmpty ? when : '$when · ', style: JarvisText.monoSmall),
+                  if (subtitle.isNotEmpty) TextSpan(text: subtitle),
+                ]),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: JarvisText.caption,
+              ),
         trailing: busy != null
             ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
             : unread > 0

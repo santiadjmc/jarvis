@@ -323,9 +323,14 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('autonomy-confirm')), warnIfMissed: false);
       await tester.pumpAndSettle();
       expect(conn.configSets, isEmpty);
-      await tester.tap(find.byKey(const ValueKey('autonomy-full-ack')));
+      Color? background() => tester.widget<FilledButton>(confirm).style!.backgroundColor!.resolve({if (tester.widget<FilledButton>(confirm).onPressed == null) WidgetState.disabled});
+      expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, false);
+      expect(background(), JarvisColors.panelRaised);
+      await tester.tap(find.byType(Checkbox));
       await tester.pump();
+      expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, true);
       expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
+      expect(background(), JarvisColors.danger);
       await tester.tap(confirm);
       await tester.pumpAndSettle();
       expect(conn.configSets.single, ('autonomy', 'full'));

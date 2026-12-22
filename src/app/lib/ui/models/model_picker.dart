@@ -233,7 +233,9 @@ class _ModelTile extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => ListTile(
+  Widget build(BuildContext context) => Opacity(
+        opacity: onTap == null ? 0.45 : 1,
+        child: ListTile(
         onTap: onTap,
         enabled: onTap != null,
         selected: selected,
@@ -242,6 +244,7 @@ class _ModelTile extends StatelessWidget {
         title: Text(title, style: JarvisText.label.copyWith(fontFamily: JarvisType.mono, fontSize: 13), overflow: TextOverflow.ellipsis),
         subtitle: Text(subtitle, style: JarvisText.caption, overflow: TextOverflow.ellipsis),
         trailing: selected ? const Icon(Icons.check, color: JarvisColors.cyan, size: 18) : null,
+      ),
       );
 }
 
