@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 
 import 'chat/chat_controller.dart';
 import 'core/app_config.dart';
@@ -15,7 +14,6 @@ import 'ui/theme/jarvis_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  JustAudioMediaKit.ensureInitialized();
   BackgroundConnectionService.init();
   runApp(const ProviderScope(child: JarvisApp()));
 }

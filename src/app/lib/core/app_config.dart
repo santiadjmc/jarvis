@@ -38,12 +38,7 @@ class AppConfig {
   String get effectiveDeviceId => deviceId ?? (_storedDeviceId ??= SettingsController._generateId());
 
   String get deviceType {
-    if (kIsWeb) return 'web';
     if (defaultTargetPlatform == TargetPlatform.android) return 'android';
-    if (defaultTargetPlatform == TargetPlatform.iOS) return 'ios';
-    if (defaultTargetPlatform == TargetPlatform.windows) return 'windows';
-    if (defaultTargetPlatform == TargetPlatform.macOS) return 'macos';
-    if (defaultTargetPlatform == TargetPlatform.linux) return 'linux';
     return 'other';
   }
 
@@ -83,8 +78,6 @@ class SettingsController extends Notifier<AppConfig> {
   static const _kAllowInsecureWs = 'jarvis.allow_insecure_ws';
   static const _secureStorage = FlutterSecureStorage();
 
-  /// A locked or missing keyring (mostly Linux/libsecret) can block for the
-  /// D-Bus timeout or wait on an unlock prompt; don't let that hold up startup.
   static const _secureStorageTimeout = Duration(seconds: 3);
   int _revision = 0;
   final Completer<void> _loaded = Completer<void>();
@@ -200,8 +193,6 @@ class SettingsController extends Notifier<AppConfig> {
       }
       return await _secureStorage.read(key: _kKey).timeout(_secureStorageTimeout);
     } catch (e) {
-      // No usable keystore (e.g. Linux without a secret service, or a locked
-      // keyring that timed out): keep the old behaviour.
       debugPrint('Jarvis: secure storage unavailable, using preferences: $e');
       return legacy;
     }

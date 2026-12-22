@@ -9,7 +9,7 @@ Detailed server setup. The short version is in the [README](../README.md#quick-s
 | **Node.js 22.19+** | the server | `engines.node` is `>=22.19` (CI runs Node 24). |
 | A model endpoint | chat | Any OpenAI-compatible `/v1` API. [Ollama](https://ollama.com/) is the path of least resistance. |
 | An embedding model (for example `nomic-embed-text` on Ollama) | memory recall (optional) | Set it as the `embedding` role. Without one, memory search is keyword-only, and `jarvis doctor` and the startup log warn about it. |
-| **Flutter** (stable, Dart SDK ≥ 3.13.2) | the mobile client | Set by `environment.sdk` in `src/app/pubspec.yaml`. |
+| **Flutter** (stable, Dart SDK ≥ 3.13.2) | the Android client | Set by `environment.sdk` in `src/app/pubspec.yaml`. |
 | [Rust](https://rustup.rs) (stable) and the Tauri build libraries | the desktop app | See [desktop](desktop.md). |
 | [SearXNG](https://docs.searxng.org/) with JSON output | `web_search` (optional) | Defaults to `http://127.0.0.1:8080`. |
 | [Piper](https://github.com/rhasspy/piper) + a voice model | server TTS (optional) | Off unless `TTS_ENABLED=true`. |

@@ -30,7 +30,6 @@ Future<void> _ensureNotificationsInitialized() async {
   await _localNotifications.initialize(
     settings: const InitializationSettings(
       android: AndroidInitializationSettings('@mipmap/ic_launcher'),
-      linux: LinuxInitializationSettings(defaultActionName: 'Open Jarvis'),
     ),
   );
   // Only after success, so a failed initialize is retried next time.
@@ -122,17 +121,8 @@ List<String> capabilitiesFor(String deviceType) {
     'device:get_clipboard',
     'device:show_notification',
   ];
-  if (deviceType == 'android' || deviceType == 'ios') {
-    caps.add('device:vibrate');
-  }
-  if (deviceType != 'ios' && deviceType != 'web') {
-    caps.add('device:run_command');
-  }
-  if (deviceType == 'android' || deviceType == 'ios' || deviceType == 'linux' || deviceType == 'windows' || deviceType == 'macos') {
-    caps.add('device:get_battery');
-  }
-  if (deviceType == 'android' || deviceType == 'ios' || deviceType == 'linux' || deviceType == 'windows' || deviceType == 'macos') {
-    caps.add('device:get_location');
+  if (deviceType == 'android') {
+    caps.addAll(const ['device:vibrate', 'device:run_command', 'device:get_battery', 'device:get_location']);
   }
   caps.add('device:play_music');
   if (deviceType == 'android') {
@@ -173,20 +163,6 @@ class DeviceToolExecutor {
         model = info.model;
         manufacturer = info.manufacturer;
         osVersion = info.version.release;
-      } else if (info is IosDeviceInfo) {
-        model = info.utsname.machine;
-        manufacturer = 'Apple';
-        osVersion = info.systemVersion;
-      } else if (info is LinuxDeviceInfo) {
-        model = info.machineId;
-        manufacturer = 'Linux';
-        osVersion = info.prettyName;
-      } else if (info is WindowsDeviceInfo) {
-        manufacturer = 'Windows';
-        osVersion = info.computerName;
-      } else if (info is MacOsDeviceInfo) {
-        manufacturer = 'macOS';
-        osVersion = info.computerName;
       }
     } catch (_) {}
     final type = config.deviceType;
@@ -307,7 +283,6 @@ class DeviceToolExecutor {
             importance: Importance.high,
             priority: Priority.high,
           ),
-          linux: LinuxNotificationDetails(),
         ),
       );
       return const DeviceToolResult(success: true);

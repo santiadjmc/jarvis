@@ -1,12 +1,8 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:record/record.dart';
 import 'package:speech_to_text/speech_to_text.dart';
-import 'package:whisper_ggml/whisper_ggml.dart';
 
 enum VoiceStatus { idle, listening, transcribing, unavailable }
 
@@ -43,15 +39,8 @@ const _stopEventGrace = Duration(seconds: 5);
 
 class VoiceController extends Notifier<VoiceState> {
   SpeechToText? _stt;
-  AudioRecorder? _recorder;
-  WhisperController? _whisper;
-  WhisperLiveSession? _liveSession;
   bool _nativeInitialized = false;
   void Function(String text)? _onFinal;
-  StreamSubscription<Uint8List>? _audioStreamSub;
-  StreamSubscription<Object?>? _partialsSub;
-  Timer? _silenceTimer;
-  Timer? _maxDurationTimer;
   Timer? _nativeWatchdog;
 
   /// Set synchronously while start() is setting up (permission prompt, model
@@ -62,29 +51,20 @@ class VoiceController extends Notifier<VoiceState> {
   @override
   VoiceState build() {
     ref.onDispose(() {
-      _silenceTimer?.cancel();
-      _maxDurationTimer?.cancel();
       _nativeWatchdog?.cancel();
-      unawaited(_audioStreamSub?.cancel());
-      unawaited(_partialsSub?.cancel());
-      unawaited(_recorder?.dispose());
       unawaited(_stt?.stop());
-      unawaited(_liveSession?.stop());
     });
     return const VoiceState(status: VoiceStatus.idle);
   }
 
-  bool get _isNative => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
-  bool get _isWhisper => !kIsWeb && (Platform.isLinux);
-
-  bool get supported => _isNative || _isWhisper;
+  bool get supported => Platform.isAndroid;
 
   Future<void> start(void Function(String text) onFinal) async {
     // Starting again while a session is live would orphan it (mic left open).
     if (_starting || state.status == VoiceStatus.transcribing) return;
     if (state.status == VoiceStatus.listening) {
       // The recognizer stopped without telling us; don't stay stuck.
-      if (_isNative && !(_stt?.isListening ?? false)) {
+      if (!(_stt?.isListening ?? false)) {
         _resetNativeToIdle();
       } else {
         return;
@@ -93,10 +73,8 @@ class VoiceController extends Notifier<VoiceState> {
     _starting = true;
     _onFinal = onFinal;
     try {
-      if (_isNative) {
+      if (supported) {
         await _startNative();
-      } else if (_isWhisper) {
-        await _startWhisper();
       } else {
         state = const VoiceState(
           status: VoiceStatus.unavailable,
@@ -124,11 +102,7 @@ class VoiceController extends Notifier<VoiceState> {
   }
 
   Future<void> stop() async {
-    if (_isNative) {
-      await _stopNative();
-    } else if (_isWhisper) {
-      await _stopAndTranscribeWhisper();
-    }
+    if (supported) await _stopNative();
   }
 
   Future<void> _startNative() async {
@@ -178,7 +152,7 @@ class VoiceController extends Notifier<VoiceState> {
       },
       listenOptions: SpeechListenOptions(
         partialResults: true,
-        onDevice: _isNative,
+        onDevice: true,
         listenMode: ListenMode.dictation,
         listenFor: _maxListenDuration,
         pauseFor: _silenceStopDelay,
@@ -193,104 +167,6 @@ class VoiceController extends Notifier<VoiceState> {
       _nativeWatchdog = Timer(_stopEventGrace, _resetNativeToIdle);
     } else {
       _resetNativeToIdle();
-    }
-  }
-
-  Future<void> _startWhisper() async {
-    _recorder ??= AudioRecorder();
-    _whisper ??= WhisperController();
-    final permission = await _recorder!.hasPermission();
-    if (!permission) {
-      state = const VoiceState(
-        status: VoiceStatus.unavailable,
-        error: 'Microphone permission denied.',
-      );
-      return;
-    }
-
-    const model = WhisperModel.baseEn;
-    String modelPath;
-    try {
-      modelPath = await _whisper!.downloadModel(model);
-    } catch (e) {
-      state = VoiceState(status: VoiceStatus.unavailable, error: 'Could not download speech model: $e');
-      return;
-    }
-
-    final Stream<Uint8List> audioStream;
-    try {
-      audioStream = await _recorder!.startStream(
-        const RecordConfig(encoder: AudioEncoder.pcm16bits, sampleRate: 16000, numChannels: 1),
-      );
-      _liveSession = await startWhisperLiveSession(modelPath: modelPath, lang: 'auto');
-    } catch (e) {
-      // Don't leave the microphone streaming when the session failed to start.
-      try {
-        await _recorder?.stop();
-      } catch (_) {}
-      _liveSession = null;
-      state = VoiceState(status: VoiceStatus.idle, error: 'Could not start voice input: $e');
-      return;
-    }
-
-    state = state.copyWith(status: VoiceStatus.listening, transcript: '', soundLevel: 0, clearError: true);
-
-    await _partialsSub?.cancel();
-    _partialsSub = _liveSession!.partials.listen((text) {
-      if (state.status == VoiceStatus.listening) state = state.copyWith(transcript: text, clearError: true);
-    });
-
-    _audioStreamSub?.cancel();
-    _audioStreamSub = audioStream.listen((chunk) {
-      if (state.status != VoiceStatus.listening) return;
-      _liveSession?.feed(chunk);
-
-      final normalized = _pcm16Loudness(chunk);
-      state = state.copyWith(soundLevel: normalized);
-      if (normalized > 0.08) {
-        _silenceTimer?.cancel();
-        _silenceTimer = Timer(_silenceStopDelay, () {
-          if (state.status == VoiceStatus.listening) _stopAndTranscribeWhisper();
-        });
-      }
-    });
-
-    _maxDurationTimer?.cancel();
-    _maxDurationTimer = Timer(_maxListenDuration, () {
-      if (state.status == VoiceStatus.listening) _stopAndTranscribeWhisper();
-    });
-  }
-
-  static double _pcm16Loudness(Uint8List chunk) {
-    if (chunk.length < 2) return 0;
-    final data = ByteData.sublistView(chunk);
-    final sampleCount = chunk.length ~/ 2;
-    var sumSquares = 0.0;
-    for (var i = 0; i < sampleCount; i++) {
-      final sample = data.getInt16(i * 2, Endian.little);
-      sumSquares += sample * sample;
-    }
-    final rms = sqrt(sumSquares / sampleCount);
-    return (rms / 3000).clamp(0.0, 1.0);
-  }
-
-  Future<void> _stopAndTranscribeWhisper() async {
-    final session = _liveSession;
-    if (session == null) return;
-    _liveSession = null;
-    _silenceTimer?.cancel();
-    _maxDurationTimer?.cancel();
-    unawaited(_audioStreamSub?.cancel());
-    unawaited(_partialsSub?.cancel());
-    _partialsSub = null;
-    try {
-      await _recorder?.stop();
-      state = state.copyWith(status: VoiceStatus.transcribing, soundLevel: 0);
-      final text = (await session.stop()).trim();
-      state = const VoiceState(status: VoiceStatus.idle);
-      if (text.isNotEmpty) _onFinal?.call(text);
-    } catch (e) {
-      state = VoiceState(status: VoiceStatus.idle, error: 'Transcription failed: $e');
     }
   }
 }
