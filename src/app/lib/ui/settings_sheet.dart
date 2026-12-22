@@ -8,6 +8,7 @@ import '../chat/chat_controller.dart';
 import '../core/app_config.dart';
 import '../services/automation/system_assistant_service.dart';
 import '../services/ws/connection_controller.dart';
+import 'autonomy/autonomy_control.dart';
 import 'chat/connection_badge.dart';
 import 'models/models_section.dart';
 import 'server_address.dart';
@@ -135,38 +136,10 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
     await _loadAssistantStatus();
   }
 
-  Future<void> _setAutoApprove(bool value) async {
-    if (value) {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Enable full autonomous mode?'),
-          content: const Text(
-            'Jarvis will run every tool it decides to use — including shell commands, '
-            'file writes/deletes, and device actions — without asking you first. '
-            'Only enable this if you trust it completely.',
-            style: TextStyle(fontSize: 13, color: JarvisColors.inkMuted),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              style: FilledButton.styleFrom(backgroundColor: JarvisColors.danger),
-              child: const Text('Enable'),
-            ),
-          ],
-        ),
-      );
-      if (confirmed != true || !mounted) return;
-    }
-    ref.read(chatControllerProvider.notifier).setAutoApprove(value);
-  }
-
   @override
   Widget build(BuildContext context) {
     final connection = ref.watch(connectionControllerProvider);
     final cfg = ref.watch(settingsControllerProvider);
-    final autoApprove = ref.watch(chatControllerProvider.select((s) => s.autoApprove));
     final connected = connection.status == ConnectionStatus.connected;
     final presentation = connectionPresentation(connection);
 
@@ -263,26 +236,10 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                     ),
                   ],
                 ),
-                SettingsSection(
+                const SettingsSection(
                   title: 'Safety',
                   icon: Icons.shield_outlined,
-                  children: [
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Full autonomous mode', style: JarvisText.label),
-                      subtitle: Text(
-                        autoApprove
-                            ? 'Jarvis runs every tool automatically — nothing needs approval'
-                            : connected
-                                ? 'Jarvis asks before risky actions (shell, file writes, device control)'
-                                : 'Connect to change this setting',
-                        style: JarvisText.caption.copyWith(color: autoApprove ? JarvisColors.danger : JarvisColors.inkMuted),
-                      ),
-                      activeThumbColor: JarvisColors.danger,
-                      value: autoApprove,
-                      onChanged: connected ? _setAutoApprove : null,
-                    ),
-                  ],
+                  children: [AutonomyControl()],
                 ),
                 SettingsSection(
                   title: 'Integrations',

@@ -1,9 +1,15 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'chat/chat_controller.dart';
+import 'chat/draft_controller.dart';
+import 'chat/proactive_controller.dart';
+import 'chat/sessions_controller.dart';
+import 'package:image_picker/image_picker.dart' show XFile;
+import 'services/attachments/share_intent_service.dart';
 import 'core/app_config.dart';
 import 'services/automation/system_assistant_service.dart';
 import 'services/background/background_connection_service.dart';
@@ -47,8 +53,11 @@ class _HomeRouterState extends ConsumerState<HomeRouter> with WidgetsBindingObse
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    ref.read(sessionsControllerProvider);
+    ref.read(proactiveControllerProvider);
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAutoConnect());
     unawaited(_checkAssistantTrigger());
+    unawaited(_checkShared());
   }
 
   @override
@@ -61,6 +70,24 @@ class _HomeRouterState extends ConsumerState<HomeRouter> with WidgetsBindingObse
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_checkAssistantTrigger());
+      unawaited(_checkShared());
+    }
+  }
+
+  Future<void> _checkShared() async {
+    if (ref.read(connectionControllerProvider).status != ConnectionStatus.connected) return;
+    final shared = await ShareIntentService.consume();
+    if (shared == null || !mounted) return;
+    final text = shared.text;
+    if (text != null && text.trim().isNotEmpty) ref.read(sharedTextProvider.notifier).offer(text);
+    if (shared.files.isEmpty) return;
+    await ref.read(draftControllerProvider.notifier).addFiles([
+      for (final f in shared.files) XFile(f.path, name: f.name, mimeType: f.mime),
+    ]);
+    for (final f in shared.files) {
+      try {
+        await File(f.path).delete();
+      } catch (_) {}
     }
   }
 
@@ -82,6 +109,9 @@ class _HomeRouterState extends ConsumerState<HomeRouter> with WidgetsBindingObse
   Widget build(BuildContext context) {
     final connection = ref.watch(connectionControllerProvider);
     final config = ref.watch(settingsControllerProvider);
+    ref.listen(connectionControllerProvider.select((c) => c.status), (prev, next) {
+      if (next == ConnectionStatus.connected) unawaited(_checkShared());
+    });
 
     if (config.isConfigured && !_autoConnectTried && connection.status == ConnectionStatus.disconnected) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAutoConnect());

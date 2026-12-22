@@ -40,6 +40,14 @@ jobs:
         with:
           channel: stable
           cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        working-directory: ${{ github.workspace }}
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter test

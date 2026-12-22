@@ -3,10 +3,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../chat/chat_controller.dart';
+import '../../chat/draft_controller.dart';
+import '../../chat/vision_gate.dart';
 import '../../services/voice/tts_controller.dart';
 import '../../services/voice/voice_controller.dart';
 import '../models/models_section.dart' show ConversationModelChip;
 import '../theme/jarvis_theme.dart';
+import 'attachment_widgets.dart';
 
 /// Message input with voice controls. Enter sends, Shift+Enter inserts a
 /// newline (desktop hardware keyboards); on phones the keyboard's action key
@@ -34,6 +37,15 @@ class _ComposerState extends ConsumerState<Composer> {
     };
   }
 
+  void _adoptSharedText(String? text) {
+    if (text == null || text.trim().isEmpty) return;
+    final current = _controller.text;
+    _controller.text = current.trim().isEmpty ? text : '$current\n$text';
+    _controller.selection = TextSelection.collapsed(offset: _controller.text.length);
+    ref.read(sharedTextProvider.notifier).take();
+    setState(() => _hasText = _controller.text.trim().isNotEmpty);
+  }
+
   @override
   void dispose() {
     _controller.dispose();
@@ -43,7 +55,8 @@ class _ComposerState extends ConsumerState<Composer> {
 
   Future<void> _send() async {
     final text = _controller.text;
-    if (text.trim().isEmpty) return;
+    final draft = ref.read(draftControllerProvider);
+    if (text.trim().isEmpty && draft.ready.isEmpty) return;
     final sent = await ref.read(chatControllerProvider.notifier).send(text);
     // Keep the text if the send was rejected (offline / still answering).
     if (!sent || !mounted) return;
@@ -54,9 +67,13 @@ class _ComposerState extends ConsumerState<Composer> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<String?>(sharedTextProvider, (_, next) => _adoptSharedText(next));
     final chat = ref.watch(chatControllerProvider);
     final streaming = chat.messages.any((m) => !m.complete);
-    final canSend = _hasText && chat.online;
+    final draft = ref.watch(draftControllerProvider);
+    final blocked = ref.watch(visionBlockProvider) != null;
+    final hasContent = _hasText || draft.ready.isNotEmpty;
+    final canSend = hasContent && chat.online && !draft.uploading && !blocked;
 
     return SafeArea(
       child: Padding(
@@ -66,6 +83,7 @@ class _ComposerState extends ConsumerState<Composer> {
           children: [
             const Align(alignment: Alignment.centerLeft, child: ConversationModelChip()),
             const VoiceStatusLine(),
+            const AttachmentChips(),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
@@ -82,8 +100,14 @@ class _ComposerState extends ConsumerState<Composer> {
                     onChanged: (v) => setState(() => _hasText = v.trim().isNotEmpty),
                     style: const TextStyle(color: JarvisColors.ink, fontSize: 15),
                     decoration: InputDecoration(
-                      hintText: chat.online ? 'Message Jarvis' : 'Offline — reconnecting…',
+                      hintText: chat.online ? (draft.attachments.isEmpty ? 'Message Jarvis' : 'Add a message') : 'Offline — reconnecting…',
                       helperText: null,
+                      suffixIcon: IconButton(
+                        key: const ValueKey('attach-button'),
+                        tooltip: 'Attach photos or files',
+                        icon: const Icon(Icons.attach_file, color: JarvisColors.inkMuted),
+                        onPressed: () => showAttachSheet(context, ref),
+                      ),
                       contentPadding: const EdgeInsets.symmetric(horizontal: JarvisSpace.lg, vertical: JarvisSpace.md),
                     ),
                   ),

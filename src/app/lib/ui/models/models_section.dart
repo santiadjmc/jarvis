@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../chat/chat_controller.dart';
+import '../../chat/draft_controller.dart';
 import '../../core/app_config.dart';
 import '../../models/models_controller.dart';
 import '../../protocol/jarvis_protocol.dart';
@@ -248,6 +249,7 @@ class ConversationModelChip extends ConsumerWidget {
       title: 'Model for this chat',
       automaticLabel: defaultModel == null ? 'Automatic' : 'Default ($defaultModel)',
       automaticHint: defaultModel == null ? 'Let Jarvis pick the fast or deep model' : 'Use the model set in Settings',
+      requireVision: ref.read(draftControllerProvider).hasImages,
     );
     if (choice == null || !context.mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);

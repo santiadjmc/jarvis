@@ -31,6 +31,8 @@ dependencies:
   installed_apps: ^2.2.1
   telephony_sms: ^0.1.0
   flutter_phone_dialer: ^0.1.0
+  image_picker: ^1.2.4
+  file_picker: ^13.6.3
 
 dev_dependencies:
   flutter_test:

@@ -1,6 +1,6 @@
 # Jarvis Flutter client
 
-The Android client for [Jarvis](../../README.md), a local-first AI assistant, built with Flutter. The desktop client is the Tauri app in [`src/desktop`](../desktop). It provides chat, voice input, settings, setup, and the device-side tools that the server can invoke.
+The Android client for [Jarvis](../../README.md), a local-first AI assistant, built with Flutter. The desktop client is the Tauri app in [`src/desktop`](../desktop). It provides chat with history and attachments, autonomy levels, voice input, settings, setup, and the device-side tools that the server can invoke.
 
 ## Run
 
@@ -22,7 +22,8 @@ flutter test
 
 ## Structure
 
-- `lib/chat` — chat state and protocol handling.
+- `lib/autonomy` — the autonomy level and who may change it.
+- `lib/chat` — chat, history, drafts with attachments, and unread state.
 - `lib/core` — shared configuration and utilities.
 - `lib/protocol` — WebSocket message types.
 - `lib/services` — WebSocket, voice, device tools, automation, and background services.

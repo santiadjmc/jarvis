@@ -2,10 +2,21 @@ import 'dart:convert';
 
 enum TokenKind { assistant, thinking }
 
+class AttachmentRef {
+  const AttachmentRef({required this.name, required this.mime, required this.ref});
+
+  final String name;
+  final String mime;
+  final String ref;
+
+  Map<String, dynamic> toJson() => {'name': name, 'mime': mime, 'ref': ref};
+}
+
 class ChatMessage {
   const ChatMessage({
     required this.id,
     required this.content,
+    this.attachments = const [],
     this.sessionId,
     this.model,
     this.systemPrompt,
@@ -16,6 +27,7 @@ class ChatMessage {
 
   final String id;
   final String content;
+  final List<AttachmentRef> attachments;
   final String? sessionId;
   final String? model;
   final String? systemPrompt;
@@ -27,6 +39,7 @@ class ChatMessage {
         'type': 'chat',
         'id': id,
         'content': content,
+        if (attachments.isNotEmpty) 'attachments': [for (final a in attachments) a.toJson()],
         if (sessionId != null) 'sessionId': sessionId,
         if (model != null) 'model': model,
         if (systemPrompt != null) 'systemPrompt': systemPrompt,
@@ -406,8 +419,32 @@ class GoogleAccountStatusMessage extends ServerMessage {
       );
 }
 
+enum Autonomy {
+  ask,
+  on,
+  full;
+
+  static Autonomy? parse(Object? value) => switch (value) {
+        'ask' => Autonomy.ask,
+        'on' => Autonomy.on,
+        'full' => Autonomy.full,
+        _ => null,
+      };
+
+  String get wire => name;
+
+  bool isRaiseFrom(Autonomy? from) => index > (from ?? Autonomy.ask).index;
+}
+
 class ConnectedMessage extends ServerMessage {
-  const ConnectedMessage({required this.clientId, required this.serverTime, this.deviceId, this.features = const {}});
+  const ConnectedMessage({
+    required this.clientId,
+    required this.serverTime,
+    this.deviceId,
+    this.features = const {},
+    this.autonomy,
+    this.admin,
+  });
 
   factory ConnectedMessage.fromJson(Map<String, dynamic> json) => ConnectedMessage(
         clientId: json['clientId'] as String,
@@ -417,9 +454,13 @@ class ConnectedMessage extends ServerMessage {
           for (final f in json['features'] as List<dynamic>? ?? const [])
             if (f is String) f,
         },
+        autonomy: Autonomy.parse(json['autonomy']),
+        admin: json['admin'] as bool?,
       );
 
   final Set<String> features;
+  final Autonomy? autonomy;
+  final bool? admin;
 
   final String clientId;
   final int serverTime;
@@ -777,6 +818,271 @@ class SubagentListResponse extends ServerMessage implements RequestReply {
       );
 }
 
+class SessionSummary {
+  const SessionSummary({
+    required this.sessionId,
+    required this.title,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.messageCount,
+    this.preview = '',
+    this.model,
+  });
+
+  final String sessionId;
+  final String title;
+  final int createdAt;
+  final int updatedAt;
+  final int messageCount;
+  final String preview;
+  final String? model;
+
+  SessionSummary copyWith({String? title, int? updatedAt, int? messageCount, String? preview, String? model}) => SessionSummary(
+        sessionId: sessionId,
+        title: title ?? this.title,
+        createdAt: createdAt,
+        updatedAt: updatedAt ?? this.updatedAt,
+        messageCount: messageCount ?? this.messageCount,
+        preview: preview ?? this.preview,
+        model: model ?? this.model,
+      );
+
+  factory SessionSummary.fromJson(Map<String, dynamic> json) => SessionSummary(
+        sessionId: json['sessionId'] as String,
+        title: json['title'] as String? ?? '',
+        createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
+        updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
+        messageCount: (json['messageCount'] as num?)?.toInt() ?? 0,
+        preview: json['preview'] as String? ?? '',
+        model: json['model'] as String?,
+      );
+}
+
+class HistoryImage {
+  const HistoryImage({required this.ref, required this.name, required this.mime});
+
+  final String ref;
+  final String name;
+  final String mime;
+
+  factory HistoryImage.fromJson(Map<String, dynamic> json) => HistoryImage(
+        ref: json['ref'] as String,
+        name: json['name'] as String? ?? 'image',
+        mime: json['mime'] as String? ?? 'image/jpeg',
+      );
+}
+
+class HistoryToolCall {
+  const HistoryToolCall({this.id, required this.name, this.arguments = const {}});
+
+  final String? id;
+  final String name;
+  final Map<String, dynamic> arguments;
+
+  factory HistoryToolCall.fromJson(Map<String, dynamic> json) => HistoryToolCall(
+        id: json['id'] as String?,
+        name: json['name'] as String,
+        arguments: (json['arguments'] as Map<String, dynamic>? ?? const {}),
+      );
+}
+
+class HistoryMessage {
+  const HistoryMessage({
+    required this.seq,
+    required this.role,
+    required this.content,
+    required this.createdAt,
+    this.model,
+    this.toolName,
+    this.toolCallId,
+    this.toolCalls = const [],
+    this.images = const [],
+  });
+
+  final int seq;
+  final String role;
+  final String content;
+  final int createdAt;
+  final String? model;
+  final String? toolName;
+  final String? toolCallId;
+  final List<HistoryToolCall> toolCalls;
+  final List<HistoryImage> images;
+
+  factory HistoryMessage.fromJson(Map<String, dynamic> json) {
+    final images = [
+      for (final i in json['images'] as List<dynamic>? ?? const []) HistoryImage.fromJson(i as Map<String, dynamic>),
+    ];
+    final legacyRef = json['imageRef'] as String?;
+    return HistoryMessage(
+      seq: (json['seq'] as num).toInt(),
+      role: json['role'] as String,
+      content: json['content'] as String? ?? '',
+      createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
+      model: json['model'] as String?,
+      toolName: json['toolName'] as String?,
+      toolCallId: json['toolCallId'] as String?,
+      toolCalls: [
+        for (final c in json['toolCalls'] as List<dynamic>? ?? const []) HistoryToolCall.fromJson(c as Map<String, dynamic>),
+      ],
+      images: images.isEmpty && legacyRef != null ? [HistoryImage(ref: legacyRef, name: 'image', mime: 'image/jpeg')] : images,
+    );
+  }
+}
+
+class SessionsListResponse extends ServerMessage implements RequestReply {
+  const SessionsListResponse({required this.requestId, required this.sessions, this.nextCursor});
+
+  @override
+  final String requestId;
+  final List<SessionSummary> sessions;
+  final String? nextCursor;
+
+  factory SessionsListResponse.fromJson(Map<String, dynamic> json) => SessionsListResponse(
+        requestId: json['requestId'] as String,
+        sessions: [for (final s in json['sessions'] as List<dynamic>? ?? const []) SessionSummary.fromJson(s as Map<String, dynamic>)],
+        nextCursor: json['nextCursor'] as String?,
+      );
+}
+
+class HistoryResponse extends ServerMessage implements RequestReply {
+  const HistoryResponse({required this.requestId, required this.sessionId, required this.messages, this.nextCursor, this.model});
+
+  @override
+  final String requestId;
+  final String sessionId;
+  final List<HistoryMessage> messages;
+  final String? nextCursor;
+  final String? model;
+
+  factory HistoryResponse.fromJson(Map<String, dynamic> json) => HistoryResponse(
+        requestId: json['requestId'] as String,
+        sessionId: json['sessionId'] as String,
+        messages: [for (final m in json['messages'] as List<dynamic>? ?? const []) HistoryMessage.fromJson(m as Map<String, dynamic>)],
+        nextCursor: json['nextCursor'] as String?,
+        model: json['model'] as String?,
+      );
+}
+
+class SessionRenameResponse extends ServerMessage implements RequestReply {
+  const SessionRenameResponse({required this.requestId, required this.sessionId, required this.title});
+
+  @override
+  final String requestId;
+  final String sessionId;
+  final String title;
+
+  factory SessionRenameResponse.fromJson(Map<String, dynamic> json) => SessionRenameResponse(
+        requestId: json['requestId'] as String,
+        sessionId: json['sessionId'] as String,
+        title: json['title'] as String,
+      );
+}
+
+class SessionDeleteResponse extends ServerMessage implements RequestReply {
+  const SessionDeleteResponse({required this.requestId, required this.sessionId});
+
+  @override
+  final String requestId;
+  final String sessionId;
+
+  factory SessionDeleteResponse.fromJson(Map<String, dynamic> json) => SessionDeleteResponse(
+        requestId: json['requestId'] as String,
+        sessionId: json['sessionId'] as String,
+      );
+}
+
+class SessionUpdatedMessage extends ServerMessage {
+  const SessionUpdatedMessage({required this.sessionId, required this.title, required this.updatedAt, required this.messageCount});
+
+  final String sessionId;
+  final String title;
+  final int updatedAt;
+  final int messageCount;
+
+  factory SessionUpdatedMessage.fromJson(Map<String, dynamic> json) => SessionUpdatedMessage(
+        sessionId: json['sessionId'] as String,
+        title: json['title'] as String? ?? '',
+        updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
+        messageCount: (json['messageCount'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class SessionDeletedMessage extends ServerMessage {
+  const SessionDeletedMessage({required this.sessionId});
+
+  final String sessionId;
+
+  factory SessionDeletedMessage.fromJson(Map<String, dynamic> json) => SessionDeletedMessage(sessionId: json['sessionId'] as String);
+}
+
+class ProactiveEntry {
+  const ProactiveEntry({required this.id, required this.title, required this.firedAt, required this.status, required this.content, this.taskId});
+
+  final String id;
+  final String? taskId;
+  final String title;
+  final int firedAt;
+  final String status;
+  final String content;
+
+  bool get failed => status == 'failed';
+
+  factory ProactiveEntry.fromJson(Map<String, dynamic> json) => ProactiveEntry(
+        id: json['id'] as String,
+        taskId: json['taskId'] as String?,
+        title: json['title'] as String? ?? '',
+        firedAt: (json['firedAt'] as num?)?.toInt() ?? 0,
+        status: json['status'] as String? ?? 'ok',
+        content: json['content'] as String? ?? '',
+      );
+}
+
+class ProactivePendingMessage extends ServerMessage {
+  const ProactivePendingMessage({required this.messages});
+
+  final List<ProactiveEntry> messages;
+
+  factory ProactivePendingMessage.fromJson(Map<String, dynamic> json) => ProactivePendingMessage(
+        messages: [for (final m in json['messages'] as List<dynamic>? ?? const []) ProactiveEntry.fromJson(m as Map<String, dynamic>)],
+      );
+}
+
+class ProactiveMessage extends ServerMessage {
+  const ProactiveMessage({required this.message});
+
+  final ProactiveEntry message;
+
+  factory ProactiveMessage.fromJson(Map<String, dynamic> json) =>
+      ProactiveMessage(message: ProactiveEntry.fromJson(json['message'] as Map<String, dynamic>));
+}
+
+class SessionRequests {
+  static Map<String, dynamic> list(String id, {String? before, int? limit, String? query}) => {
+        'type': 'sessions_list',
+        'id': id,
+        'before': ?before,
+        'limit': ?limit,
+        if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
+      };
+  static Map<String, dynamic> history(String id, String sessionId, {String? before, int? limit}) =>
+      {'type': 'history_get', 'id': id, 'sessionId': sessionId, 'before': ?before, 'limit': ?limit};
+  static Map<String, dynamic> rename(String id, String sessionId, String title) =>
+      {'type': 'session_rename', 'id': id, 'sessionId': sessionId, 'title': title};
+  static Map<String, dynamic> delete(String id, String sessionId) => {'type': 'session_delete', 'id': id, 'sessionId': sessionId};
+  static Map<String, dynamic> proactiveAck(String id, List<String> ids) => {'type': 'proactive_ack', 'id': id, 'ids': ids};
+}
+
+class ServerRequestError implements Exception {
+  const ServerRequestError(this.code, this.message);
+
+  final String code;
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// A frame with a `type` this client does not know (e.g. from a newer server).
 /// Ignored by the app instead of being reported as an error.
 class UnknownMessage extends ServerMessage {
@@ -825,6 +1131,14 @@ sealed class ServerMessage {
       'model_select_response' => ModelSelectResponse.fromJson(json),
       'models_set_role_response' => ModelsSetRoleResponse.fromJson(json),
       'subagent_list_response' => SubagentListResponse.fromJson(json),
+      'sessions_list_result' => SessionsListResponse.fromJson(json),
+      'history_result' => HistoryResponse.fromJson(json),
+      'session_rename_result' => SessionRenameResponse.fromJson(json),
+      'session_delete_result' => SessionDeleteResponse.fromJson(json),
+      'session_updated' => SessionUpdatedMessage.fromJson(json),
+      'session_deleted' => SessionDeletedMessage.fromJson(json),
+      'proactive_pending' => ProactivePendingMessage.fromJson(json),
+      'proactive_message' => ProactiveMessage.fromJson(json),
       'subagent_event' when (json['v'] as num? ?? 1) > 1 => const UnknownMessage(type: 'subagent_event'),
       'subagent_event' => SubagentEvent.fromJson(json),
       final type => UnknownMessage(type: type is String ? type : null),
