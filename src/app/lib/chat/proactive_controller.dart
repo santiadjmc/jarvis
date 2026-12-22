@@ -6,12 +6,14 @@ import '../protocol/jarvis_protocol.dart';
 import '../services/ws/connection_controller.dart';
 
 const proactiveAckBatch = 100;
+const proactiveRecentLimit = 20;
 
 class ProactiveState {
-  const ProactiveState({this.unread = const [], this.acked = const []});
+  const ProactiveState({this.unread = const [], this.acked = const [], this.recent = const []});
 
   final List<ProactiveEntry> unread;
   final List<String> acked;
+  final List<ProactiveEntry> recent;
 
   int get unreadCount => unread.length;
 }
@@ -44,7 +46,12 @@ class ProactiveController extends Notifier<ProactiveState> {
     final known = {...state.unread.map((e) => e.id), ...state.acked};
     final fresh = [for (final e in entries) if (!known.contains(e.id)) e];
     if (fresh.isEmpty) return;
-    state = ProactiveState(unread: [...state.unread, ...fresh], acked: state.acked);
+    final recent = [...fresh.reversed, ...state.recent];
+    state = ProactiveState(
+      unread: [...state.unread, ...fresh],
+      acked: state.acked,
+      recent: recent.length > proactiveRecentLimit ? recent.sublist(0, proactiveRecentLimit) : recent,
+    );
   }
 
   int reportSeen() {
@@ -59,6 +66,7 @@ class ProactiveController extends Notifier<ProactiveState> {
     state = ProactiveState(
       unread: [for (final e in state.unread) if (!gone.contains(e.id)) e],
       acked: acked.length > 500 ? acked.sublist(acked.length - 500) : acked,
+      recent: state.recent,
     );
     return ids.length;
   }
