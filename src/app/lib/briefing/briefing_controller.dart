@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../chat/chat_controller.dart';
 import '../chat/proactive_controller.dart';
 import '../home/agenda_controller.dart';
 import '../home/weather_controller.dart';
@@ -14,6 +13,7 @@ import '../core/app_config.dart';
 import 'briefing_content.dart';
 import 'briefing_platform.dart';
 import 'briefing_schedule.dart';
+import 'briefing_speaker.dart';
 import 'briefing_settings.dart';
 import 'zone.dart';
 
@@ -31,10 +31,6 @@ final briefingPlatformProvider = Provider<BriefingPlatform>((ref) => LocalNotifi
 final briefingClockProvider = Provider<int Function()>((ref) => () => DateTime.now().millisecondsSinceEpoch);
 
 final briefingZoneProvider = Provider<Zone>((ref) => const DeviceZone());
-
-final briefingSpeakProvider = Provider<void Function(String id, String text)>(
-  (ref) => (id, text) => ref.read(chatControllerProvider.notifier).speakMessage(id, text),
-);
 
 int noticeId(BriefingKind kind) => switch (kind) {
       BriefingKind.morning => 4001,
@@ -374,19 +370,21 @@ class BriefingController extends Notifier<BriefingState> {
       }
       state = state.copyWith(lastNotified: notify);
 
+      final speaker = ref.read(briefingSpeakerProvider);
       final decision = speakDecision(SpeakGate(
         enabled: settings.speak,
         voiceReplies: ref.read(settingsControllerProvider).voiceReplies,
         quiet: quiet,
-        busy: ref.read(voiceControllerProvider).status == VoiceStatus.listening ||
+        busy: speaker.speaking ||
+            ref.read(voiceControllerProvider).status == VoiceStatus.listening ||
             ref.read(voiceControllerProvider).status == VoiceStatus.transcribing ||
             ref.read(ttsControllerProvider).status == TtsStatus.playing,
-        canSpeak: _connected && ref.read(connectionControllerProvider).features.contains('voice'),
+        canSpeak: speaker.available,
       ));
       state = state.copyWith(lastSpeech: decision);
       if (decision == SpeakReason.ok && card.spoken.isNotEmpty) {
         _speakingId = card.id;
-        ref.read(briefingSpeakProvider)(card.id, card.spoken);
+        unawaited(speaker.speak(card.spoken));
       }
       await rearm();
     } catch (e) {
@@ -400,7 +398,7 @@ class BriefingController extends Notifier<BriefingState> {
   void _stopSpeech(String id) {
     if (_speakingId != id) return;
     _speakingId = null;
-    ref.read(ttsControllerProvider.notifier).clear();
+    unawaited(ref.read(briefingSpeakerProvider).stop());
   }
 
   Future<void> dismiss() async {

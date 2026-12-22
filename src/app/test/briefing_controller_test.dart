@@ -4,6 +4,7 @@ import 'package:jarvis/briefing/briefing_content.dart';
 import 'package:jarvis/briefing/briefing_controller.dart';
 import 'package:jarvis/briefing/briefing_platform.dart';
 import 'package:jarvis/briefing/briefing_schedule.dart';
+import 'package:jarvis/briefing/briefing_speaker.dart';
 import 'package:jarvis/briefing/briefing_settings.dart';
 import 'package:jarvis/chat/proactive_controller.dart';
 import 'package:jarvis/core/app_config.dart';
@@ -15,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/scripted_connection.dart';
 import 'support/briefing_fakes.dart';
+import 'support/home_rig.dart' show FakeSpeaker;
 
 const utcZone = FixedZone(0);
 
@@ -33,11 +35,14 @@ class Rig {
     BriefingPlatform? platform,
     ConnectionState? connection,
     Object? weatherError,
-    Set<String> features = const {'voice'},
+    Set<String> features = const {},
+    bool speakerAvailable = true,
+    bool speakerBusy = false,
     bool voiceReplies = true,
     bool ttsPlaying = false,
     bool listening = false,
   })  : platform = (platform as FakeBriefingPlatform?) ?? FakeBriefingPlatform(),
+        speaker = FakeSpeaker(available: speakerAvailable, speaking: speakerBusy),
         clock = utc(2026, 12, 22, 7, 0) {
     conn = ScriptedConnection(
       initial: connection ?? ConnectionState(status: ConnectionStatus.connected, hasConnectedOnce: true, features: features, admin: true),
@@ -79,7 +84,7 @@ class Rig {
       briefingPlatformProvider.overrideWithValue(this.platform),
       briefingClockProvider.overrideWithValue(() => clock),
       briefingZoneProvider.overrideWithValue(utcZone),
-      briefingSpeakProvider.overrideWithValue((id, text) => spoken.add((id, text))),
+      briefingSpeakerProvider.overrideWithValue(speaker),
       if (ttsPlaying) ttsControllerProvider.overrideWith(PlayingTts.new),
       if (listening) voiceControllerProvider.overrideWith(ListeningVoice.new),
     ]);
@@ -93,7 +98,10 @@ class Rig {
   int clock;
   int agendaCalls = 0;
   final weatherLocations = <String?>[];
-  final spoken = <(String, String)>[];
+  final FakeSpeaker speaker;
+  List<String> get spoken => speaker.spoken;
+
+  Iterable<Map<String, dynamic>> get serverSpeech => [for (final f in conn.sent) if (f['type'] == 'speak') f];
 
   BriefingController get controller => container.read(briefingControllerProvider.notifier);
   BriefingState get state => container.read(briefingControllerProvider);
@@ -399,17 +407,18 @@ void main() {
     test('reads the briefing once when switched on', () async {
       final rig = await run(speak: true);
       expect(rig.spoken.length, 1);
-      expect(rig.spoken.single.$1, rig.state.card!.id);
-      expect(rig.spoken.single.$2, rig.state.card!.spoken);
+      expect(rig.spoken.single, rig.state.card!.spoken);
+      expect(rig.serverSpeech, isEmpty);
+      expect(rig.conn.requests.where((r) => r['type'] == 'speak'), isEmpty);
       expect(rig.state.lastSpeech, SpeakReason.ok);
     });
 
-    test('stays quiet while Voice replies is off or the server has no voice', () async {
+    test('stays quiet while Voice replies is off or the phone has no voice', () async {
       final off = await run(speak: true, rig: Rig(voiceReplies: false));
       expect(off.spoken, isEmpty);
       expect(off.state.lastSpeech, SpeakReason.voiceOff);
       SharedPreferences.setMockInitialValues({});
-      final none = await run(speak: true, rig: Rig(features: const {}));
+      final none = await run(speak: true, rig: Rig(speakerAvailable: false));
       expect(none.state.error, isNull);
       expect(none.spoken, isEmpty);
       expect(none.state.lastSpeech, SpeakReason.unavailable);
@@ -433,8 +442,17 @@ void main() {
       expect(rig.state.lastSpeech, SpeakReason.quiet);
     });
 
+    test('works without any server voice and never asks the server to speak', () async {
+      final rig = await run(speak: true, rig: Rig(features: const {}));
+      expect(rig.spoken.length, 1);
+      expect(rig.serverSpeech, isEmpty);
+      await rig.controller.dismiss();
+      expect(rig.speaker.stops, 1);
+      expect(rig.serverSpeech, isEmpty);
+    });
+
     test('does not talk over Jarvis that is already speaking or listening', () async {
-      for (final rig in [Rig(ttsPlaying: true), Rig(listening: true)]) {
+      for (final rig in [Rig(ttsPlaying: true), Rig(listening: true), Rig(speakerBusy: true)]) {
         await rig.controller.load();
         await rig.controller.update(const BriefingSettings(speak: true, quiet: QuietHours(enabled: false, start: '22:00', end: '07:00')));
         await rig.controller.briefNow();

@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:jarvis/briefing/briefing_controller.dart';
+import 'package:jarvis/briefing/briefing_speaker.dart';
 import 'package:jarvis/briefing/zone.dart';
 import 'package:jarvis/ui/home/home_screen.dart' show homeClockProvider;
 import 'package:jarvis/core/app_config.dart';
@@ -16,6 +17,25 @@ import 'briefing_fakes.dart';
 final homeNow = DateTime(2026, 12, 22, 9, 0);
 
 int at(Duration d) => homeNow.add(d).millisecondsSinceEpoch;
+
+class FakeSpeaker implements BriefingSpeaker {
+  FakeSpeaker({this.available = true, this.speaking = false});
+
+  @override
+  bool available;
+
+  @override
+  bool speaking;
+
+  final spoken = <String>[];
+  int stops = 0;
+
+  @override
+  Future<void> speak(String text) async => spoken.add(text);
+
+  @override
+  Future<void> stop() async => stops++;
+}
 
 class FakeSettings extends SettingsController {
   FakeSettings(this.initial);
@@ -136,7 +156,7 @@ class HomeRig {
         briefingClockProvider.overrideWithValue(() => homeNow.millisecondsSinceEpoch),
         briefingZoneProvider.overrideWithValue(zone),
         homeClockProvider.overrideWithValue(() => homeNow),
-        briefingSpeakProvider.overrideWithValue((id, text) {}),
+        briefingSpeakerProvider.overrideWithValue(FakeSpeaker()),
         modelsControllerProvider.overrideWith(
           () => FakeModels(const ModelsState(
             supported: true,

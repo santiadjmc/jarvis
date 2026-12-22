@@ -80,6 +80,7 @@ void main() {
   testWidgets('spoken briefings are off by default and can be switched on', (tester) async {
     final rig = HomeRig();
     final container = await pumpSettings(tester, rig);
+    expect(find.textContaining("phone's own voice"), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('speak-switch')));
     await tester.pump(const Duration(milliseconds: 100));
     expect(container.read(briefingControllerProvider).settings.speak, true);

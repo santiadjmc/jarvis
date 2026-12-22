@@ -93,7 +93,7 @@ Briefings are a morning and an optional evening summary: your agenda, tasks, unr
 - **Brief me now** builds one on demand without a notification.
 - **Quiet hours** (22:00 to 07:00 by default) hold a briefing back until they end; nothing is notified or spoken during them. A briefing that would land after midnight inside quiet hours is skipped.
 - Each briefing goes out once per day. If the app was not running or offline at the time, it is delivered when you open it again within 90 minutes; later than that it is skipped.
-- **Read briefings aloud** is off by default. When on, the briefing is spoken through the same voice replies Jarvis already uses, so it follows **Voice replies**, needs a server with a voice, and is skipped in quiet hours or while Jarvis is speaking or listening.
+- **Read briefings aloud** is off by default. When on, the briefing is spoken with the phone's own Android text-to-speech voice, so nothing is sent to the server for it. It follows **Voice replies**, and is skipped in quiet hours or while Jarvis is speaking or listening.
 
 Times follow the phone's time zone and daylight saving changes.
 

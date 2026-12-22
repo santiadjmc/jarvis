@@ -14,7 +14,7 @@ String speechNote(SpeakReason? reason) => switch (reason) {
       SpeakReason.voiceOff => 'Not read aloud: Voice replies are off in settings.',
       SpeakReason.quiet => 'Not read aloud: quiet hours.',
       SpeakReason.busy => 'Not read aloud: Jarvis was already speaking or listening.',
-      SpeakReason.unavailable => 'Not read aloud: the server has no voice available.',
+      SpeakReason.unavailable => 'Not read aloud: this phone has no text-to-speech voice available.',
       SpeakReason.ok => 'Read aloud.',
       null => '',
     };
@@ -121,7 +121,7 @@ class _BriefingSettingsScreenState extends ConsumerState<BriefingSettingsScreen>
             title: const Text('Read briefings aloud', style: JarvisText.label),
             subtitle: Text(
               voiceReplies
-                  ? 'Uses the voice Jarvis already speaks with. Never during quiet hours or while you are talking to Jarvis.'
+                  ? 'Spoken with your phone\'s own voice, nothing leaves the device. Never during quiet hours or while you are talking to Jarvis.'
                   : 'Voice replies are off in settings, so briefings stay silent too.',
               style: JarvisText.caption,
             ),
