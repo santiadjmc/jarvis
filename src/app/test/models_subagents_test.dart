@@ -72,7 +72,7 @@ class ApiConnection extends ConnectionController {
   void sendConfigGet(String key) {}
 
   @override
-  bool sendChat({required String id, required String content, String? sessionId, String? model, bool stream = true, bool voice = false}) {
+  bool sendChat({required String id, required String content, List<AttachmentRef> attachments = const [], String? sessionId, String? model, bool stream = true, bool voice = false}) {
     chats.add({'content': content, 'model': model, 'sessionId': sessionId});
     return true;
   }
