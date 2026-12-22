@@ -18,6 +18,36 @@ In the app, enter the server address shown in the server log (for example `192.1
 
 The client uses encrypted `wss://` by default, but the stock server only speaks plain HTTP. For a server on your own LAN, turn on **Insecure LAN (ws://)** in the app settings; otherwise put the server behind a TLS reverse proxy and enter its `https://` address. Installs from before this setting existed are switched to Insecure LAN automatically if their saved address had no scheme or used `ws://`.
 
+## Install the APK
+
+Each release carries two APKs on the [releases page](https://github.com/santiadjmc/jarvis/releases): `jarvis-<version>-arm64-v8a.apk` for almost every phone made in the last several years, and `jarvis-<version>-universal.apk` if you are not sure or have an older 32-bit or x86 device. To install one, download it on the phone, open it and allow your browser or file manager to install unknown apps when Android asks. Android 7.0 or newer is needed.
+
+An APK whose name ends in `-debug-signed` was built without a release key. It installs and runs the same, but Android treats each such build as coming from a different publisher than your signed ones, so to move between signed and debug-signed builds you have to uninstall first, which clears the app's data. Sign your own releases once and keep updating over them.
+
+Settings, About shows the app version, the server version (when the server reports it) and the open-source licenses.
+
+### Signing secrets
+
+The release workflow signs the APK only when all four repository secrets exist. Without them it still builds, signed with the debug key and named accordingly. Add them under Settings, Secrets and variables, Actions.
+
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | The keystore file, base64 encoded |
+| `ANDROID_KEYSTORE_PASSWORD` | The keystore password |
+| `ANDROID_KEY_ALIAS` | The alias of the key inside it |
+| `ANDROID_KEY_PASSWORD` | The key password |
+
+Create a keystore once and keep it somewhere safe, since an app can only be updated by an APK signed with the same key:
+
+```bash
+keytool -genkeypair -v -keystore jarvis-release.jks -alias jarvis -keyalg RSA -keysize 4096 -validity 10000
+base64 -w0 jarvis-release.jks
+```
+
+The output of the second command goes into `ANDROID_KEYSTORE_BASE64`. For a local signed build, put `storeFile`, `storePassword`, `keyAlias` and `keyPassword` in `src/app/android/key.properties` (git ignores it) and run `flutter build apk --release`.
+
+Release builds are shrunk with R8. The rules in `src/app/android/app/proguard-rules.pro` keep the notification, secure storage, speech, audio and picker plugins intact, in particular the classes the notification plugin serializes when it schedules a briefing. After every release build, `src/app/tool/verify_release_apk.sh <apk> [mapping.txt]` checks the version, permissions, that the notification receivers survived shrinking and that none of the notification plugin's classes or fields were renamed.
+
 ## Chats and history
 
 The menu button in the app bar opens the list of your conversations, newest first. It loads in pages as you scroll, and works with any server that has the chat history API.
