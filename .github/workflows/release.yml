@@ -1,12 +1,18 @@
-name: Desktop release
+name: Release
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      platform:
+        description: What to build
+        type: choice
+        default: all
+        options: [all, desktop, android]
 
 concurrency:
-  group: desktop-release-${{ github.ref }}
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -15,6 +21,7 @@ permissions:
 jobs:
   build:
     name: ${{ matrix.name }}
+    if: ${{ inputs.platform != 'android' }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
@@ -162,3 +169,138 @@ jobs:
           path: ${{ steps.artifacts.outputs.paths }}
           if-no-files-found: error
           retention-days: 7
+
+  android:
+    name: Android APK
+    if: ${{ inputs.platform != 'desktop' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: src/app
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Read the app version
+        id: version
+        run: |
+          full="$(sed -n 's/^version: *//p' pubspec.yaml | head -1)"
+          echo "name=${full%%+*}" >> "${GITHUB_OUTPUT}"
+          echo "build=${full##*+}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up signing
+        id: signing
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_BASE64//[[:space:]]/}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD}" ] && [ -n "${ANDROID_KEY_ALIAS}" ] && [ -n "${ANDROID_KEY_PASSWORD}" ]; then
+            keystore="${RUNNER_TEMP}/jarvis-release.jks"
+            echo "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${keystore}"
+            {
+              echo "storeFile=${keystore}"
+              echo "storePassword=${ANDROID_KEYSTORE_PASSWORD}"
+              echo "keyAlias=${ANDROID_KEY_ALIAS}"
+              echo "keyPassword=${ANDROID_KEY_PASSWORD}"
+            } > android/key.properties
+            echo "signed=true" >> "${GITHUB_OUTPUT}"
+            echo "suffix=" >> "${GITHUB_OUTPUT}"
+          else
+            echo "signed=false" >> "${GITHUB_OUTPUT}"
+            echo "suffix=-debug-signed" >> "${GITHUB_OUTPUT}"
+            echo "::warning::No Android signing secrets are set, so this APK is signed with the debug key."
+          fi
+
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - run: flutter pub get
+
+      - name: Build the arm64 APK
+        run: flutter build apk --release --split-per-abi --target-platform android-arm64
+
+      - name: Build the universal APK
+        run: flutter build apk --release
+
+      - name: Name the files
+        id: files
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+          SUFFIX: ${{ steps.signing.outputs.suffix }}
+        run: |
+          out="${RUNNER_TEMP}/apk"
+          mkdir -p "${out}"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "${out}/jarvis-${VERSION}-arm64-v8a${SUFFIX}.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "${out}/jarvis-${VERSION}-universal${SUFFIX}.apk"
+          echo "dir=${out}" >> "${GITHUB_OUTPUT}"
+          ls -l "${out}"
+
+      - name: Check the release builds
+        env:
+          OUT: ${{ steps.files.outputs.dir }}
+        run: |
+          mapping=build/app/outputs/mapping/release/mapping.txt
+          for apk in "${OUT}"/*.apk; do
+            echo "::group::${apk##*/}"
+            tool/verify_release_apk.sh "${apk}" "${mapping}"
+            echo "::endgroup::"
+          done
+
+      - name: Keep the build as a workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: jarvis-android${{ steps.signing.outputs.suffix }}
+          path: ${{ steps.files.outputs.dir }}/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  attach-android:
+    name: Attach the APK to the draft release
+    if: ${{ github.ref_type == 'tag' && !cancelled() && needs.android.result == 'success' && needs.build.result == 'success' }}
+    needs: [build, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: jarvis-android*
+          path: apk
+          merge-multiple: true
+
+      - name: Attach to the draft release
+        working-directory: apk
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          OUT: ${{ github.workspace }}/apk
+        run: |
+          release="$(gh api "repos/${REPO}/releases" --paginate --jq ".[] | select(.tag_name == \"${TAG}\" and .draft) | .id" | head -1)"
+          if [ -z "${release}" ]; then
+            echo "::error::No draft release found for ${TAG}. The desktop build creates it first."
+            exit 1
+          fi
+          for apk in "${OUT}"/*.apk; do
+            name="${apk##*/}"
+            existing="$(gh api "repos/${REPO}/releases/${release}/assets" --paginate --jq ".[] | select(.name == \"${name}\") | .id")"
+            for id in ${existing}; do
+              gh api --method DELETE "repos/${REPO}/releases/assets/${id}"
+            done
+            gh api --method POST "https://uploads.github.com/repos/${REPO}/releases/${release}/assets?name=${name}" \
+              -H "Content-Type: application/vnd.android.package-archive" \
+              --input "${apk}" > /dev/null
+            echo "attached ${name}"
+          done
