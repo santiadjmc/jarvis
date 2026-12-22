@@ -164,7 +164,7 @@ class SubagentCardBody extends StatelessWidget {
         color: JarvisColors.void_,
         accentColor: run.isActive ? JarvisColors.cyanDim : null,
         padding: const EdgeInsets.all(10),
-        bevel: JarvisRadius.md,
+        radius: JarvisRadius.md,
         child: SizedBox(
           width: double.infinity,
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

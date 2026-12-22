@@ -196,7 +196,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
           builder: (context, box) => Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              ReactorCore(size: 22, active: streaming || speaking),
+              HoloCore(size: 24, state: coreStateFor(connection, busy: streaming, speaking: speaking)),
               if (box.maxWidth >= 110) ...[
                 const SizedBox(width: 10),
                 const Flexible(child: Text('JARVIS', overflow: TextOverflow.ellipsis)),

@@ -88,6 +88,7 @@ class _BriefingSettingsScreenState extends ConsumerState<BriefingSettingsScreen>
               action: TextButton(onPressed: () => unawaited(controller.fixPermissions()), child: const Text('Allow')),
             ),
           if (state.error != null && !state.notificationsBlocked) _Warn(key: const ValueKey('briefing-error'), text: state.error!),
+          _Group(title: 'Schedule', children: [
           SwitchListTile(
             key: const ValueKey('morning-switch'),
             contentPadding: EdgeInsets.zero,
@@ -106,7 +107,8 @@ class _BriefingSettingsScreenState extends ConsumerState<BriefingSettingsScreen>
             onChanged: (v) => unawaited(controller.setSlot(BriefingKind.evening, enabled: v)),
           ),
           timeRow('Evening at', s.evening.time, s.evening.enabled, (t) => unawaited(controller.setSlot(BriefingKind.evening, time: t)), const ValueKey('evening-time')),
-          const Divider(color: JarvisColors.hairline, height: JarvisSpace.xl),
+          ]),
+          _Group(title: 'Delivery', children: [
           SwitchListTile(
             key: const ValueKey('notify-switch'),
             contentPadding: EdgeInsets.zero,
@@ -137,7 +139,7 @@ class _BriefingSettingsScreenState extends ConsumerState<BriefingSettingsScreen>
             onChanged: (v) => unawaited(controller.update(s.copyWith(weather: v))),
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: JarvisSpace.sm),
+            padding: const EdgeInsets.only(top: JarvisSpace.xs, bottom: JarvisSpace.sm),
             child: TextField(
               key: const ValueKey('weather-location'),
               controller: _location,
@@ -147,7 +149,8 @@ class _BriefingSettingsScreenState extends ConsumerState<BriefingSettingsScreen>
               decoration: const InputDecoration(labelText: 'Weather location', hintText: 'Leave blank to let the server detect it'),
             ),
           ),
-          const Divider(color: JarvisColors.hairline, height: JarvisSpace.xl),
+          ]),
+          _Group(title: 'Quiet hours', children: [
           SwitchListTile(
             key: const ValueKey('quiet-switch'),
             contentPadding: EdgeInsets.zero,
@@ -158,7 +161,7 @@ class _BriefingSettingsScreenState extends ConsumerState<BriefingSettingsScreen>
           ),
           timeRow('Quiet from', s.quiet.start, s.quiet.enabled, (t) => unawaited(controller.update(s.copyWith(quiet: s.quiet.copyWith(start: t)))), const ValueKey('quiet-start')),
           timeRow('Quiet until', s.quiet.end, s.quiet.enabled, (t) => unawaited(controller.update(s.copyWith(quiet: s.quiet.copyWith(end: t)))), const ValueKey('quiet-end')),
-          const SizedBox(height: JarvisSpace.lg),
+          ]),
           FilledButton.icon(
             key: const ValueKey('brief-now'),
             onPressed: state.working ? null : () => unawaited(controller.briefNow().then((_) {
@@ -195,7 +198,7 @@ class _Warn extends StatelessWidget {
       child: HudPanel(
         color: JarvisSurface.warnPanel,
         borderColor: JarvisColors.amber.withValues(alpha: 0.5),
-        bevel: 6,
+        radius: JarvisRadius.md,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -205,6 +208,33 @@ class _Warn extends StatelessWidget {
             ?action,
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _Group extends StatelessWidget {
+  const _Group({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: JarvisSpace.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: JarvisSpace.xs, bottom: JarvisSpace.sm),
+            child: Semantics(header: true, child: Text(title.toUpperCase(), style: JarvisText.overline)),
+          ),
+          HudPanel(
+            padding: const EdgeInsets.symmetric(horizontal: JarvisSpace.lg, vertical: JarvisSpace.sm),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+          ),
+        ],
       ),
     );
   }

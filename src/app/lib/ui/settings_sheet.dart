@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../chat/chat_controller.dart';
 import '../core/app_config.dart';
+import '../core/app_info.dart';
 import '../services/automation/system_assistant_service.dart';
 import '../services/ws/connection_controller.dart';
 import 'autonomy/autonomy_control.dart';
@@ -300,6 +301,7 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                     ),
                   ],
                 ),
+                const AboutSection(),
               ],
             ),
           ),
@@ -332,7 +334,7 @@ class SettingsSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: JarvisSpace.xl),
+      padding: const EdgeInsets.only(bottom: JarvisSpace.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -343,13 +345,62 @@ class SettingsSection extends StatelessWidget {
               child: Row(children: [
                 Icon(icon, size: 16, color: JarvisColors.cyan),
                 const SizedBox(width: JarvisSpace.sm),
-                Text(title.toUpperCase(), style: JarvisText.monoSmall.copyWith(color: JarvisColors.cyan, letterSpacing: 1.2)),
+                Text(title.toUpperCase(), style: JarvisText.overline),
               ]),
             ),
           ),
           ...children,
         ],
       ),
+    );
+  }
+}
+
+class AboutSection extends ConsumerWidget {
+  const AboutSection({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final app = ref.watch(appVersionProvider);
+    final server = ref.watch(serverVersionProvider);
+    final connected = ref.watch(connectionControllerProvider.select((c) => c.status == ConnectionStatus.connected));
+    final appLabel = app.asData?.value.label ?? (app.hasError ? 'Unknown' : '…');
+    final serverLabel = !connected
+        ? 'Not connected'
+        : server.isLoading
+            ? '…'
+            : (server.asData?.value ?? 'Not reported');
+
+    Widget row(Key key, IconData icon, String title, String value) => ListTile(
+          key: key,
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          leading: Icon(icon, color: JarvisColors.inkMuted, size: 20),
+          title: Text(title, style: JarvisText.label),
+          trailing: Text(value, style: JarvisText.mono),
+        );
+
+    return SettingsSection(
+      key: const ValueKey('settings-about'),
+      title: 'About',
+      icon: Icons.info_outline,
+      children: [
+        row(const ValueKey('about-app-version'), Icons.smartphone_outlined, 'App version', appLabel),
+        row(const ValueKey('about-server-version'), Icons.dns_outlined, 'Server version', serverLabel),
+        ListTile(
+          key: const ValueKey('about-licenses'),
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          leading: const Icon(Icons.description_outlined, color: JarvisColors.inkMuted, size: 20),
+          title: const Text('Open-source licenses', style: JarvisText.label),
+          trailing: const Icon(Icons.chevron_right, color: JarvisColors.inkFaint),
+          onTap: () => showLicensePage(
+            context: context,
+            applicationName: 'Jarvis',
+            applicationVersion: app.asData?.value.label,
+          ),
+        ),
+      ],
     );
   }
 }

@@ -26,6 +26,13 @@ Color latencyColor(int latencyMs) {
   }
 }
 
+CoreState coreStateFor(ConnectionState c, {bool busy = false, bool speaking = false}) {
+  if (c.status == ConnectionStatus.disconnected) return CoreState.offline;
+  if (c.status != ConnectionStatus.connected) return CoreState.thinking;
+  if (speaking) return CoreState.speaking;
+  return busy ? CoreState.thinking : CoreState.idle;
+}
+
 /// Status readout for the app bar. Announced to screen readers on change.
 class ConnectionBadge extends StatelessWidget {
   const ConnectionBadge({super.key, required this.connection});

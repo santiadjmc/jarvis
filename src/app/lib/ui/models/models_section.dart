@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../chat/chat_controller.dart';
 import '../../chat/draft_controller.dart';
 import '../../core/app_config.dart';
+import '../../core/app_info.dart';
 import '../../models/models_controller.dart';
 import '../../protocol/jarvis_protocol.dart';
 import '../../services/ws/connection_controller.dart';
@@ -69,6 +70,7 @@ class _ModelsSettingsSectionState extends ConsumerState<ModelsSettingsSection> {
     final cfg = ref.watch(settingsControllerProvider);
     final connected = ref.watch(connectionControllerProvider.select((c) => c.status == ConnectionStatus.connected));
     final defaultName = cfg.model;
+    final serverVersion = ref.watch(serverVersionProvider).asData?.value;
 
     return SettingsSection(
       key: const ValueKey('settings-models'),
@@ -96,6 +98,11 @@ class _ModelsSettingsSectionState extends ConsumerState<ModelsSettingsSection> {
             ),
           ),
         if (state.supported) ...[
+          if (serverVersion != null)
+            Padding(
+              padding: const EdgeInsets.only(top: JarvisSpace.xs),
+              child: Text('Server $serverVersion', key: const ValueKey('models-server-version'), style: JarvisText.monoSmall),
+            ),
           const SizedBox(height: JarvisSpace.sm),
           Row(children: [
             const Expanded(child: Text('PROVIDERS', style: JarvisText.monoSmall)),
@@ -175,6 +182,7 @@ class ProviderTile extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(provider.id, style: JarvisText.label.copyWith(fontFamily: JarvisType.mono)),
               Text(detail, style: JarvisText.caption),
+              if (h.detail != null) Text(h.detail!, key: ValueKey('provider-detail-${provider.id}'), style: JarvisText.monoSmall.copyWith(color: JarvisColors.cyanBright)),
               if (h.error != null && h.state == ProviderHealthState.down)
                 Text(h.error!, style: JarvisText.caption.copyWith(color: JarvisColors.danger), maxLines: 2, overflow: TextOverflow.ellipsis),
             ]),

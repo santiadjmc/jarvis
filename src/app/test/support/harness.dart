@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jarvis/chat/chat_controller.dart';
+import 'package:jarvis/core/app_info.dart';
 import 'package:jarvis/services/ws/connection_controller.dart';
 import 'package:jarvis/ui/theme/jarvis_theme.dart';
 
@@ -72,14 +73,18 @@ Future<void> loadAppFonts() async {
   }
 }
 
-Widget harnessApp(Widget home, List<Override> overrides, {double textScale = 1.0, Key? boundaryKey}) {
+Widget harnessApp(Widget home, List<Override> overrides, {double textScale = 1.0, Key? boundaryKey, String? serverVersion, bool disableAnimations = false}) {
   return ProviderScope(
-    overrides: overrides,
+    overrides: [
+      serverInfoFetcherProvider.overrideWithValue((_) async => serverVersion),
+      appVersionProvider.overrideWithValue(const AsyncData(AppVersion(name: '1.1.0', build: '2'))),
+      ...overrides,
+    ],
     child: MaterialApp(
       debugShowCheckedModeBanner: false,
       theme: buildJarvisTheme(),
       builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale), disableAnimations: disableAnimations),
         child: RepaintBoundary(key: boundaryKey, child: child!),
       ),
       home: home,
