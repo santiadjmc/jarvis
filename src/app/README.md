@@ -1,6 +1,6 @@
 # Jarvis Flutter client
 
-The Flutter client for [Jarvis](../../README.md), a local-first AI assistant. It provides chat, voice input, settings, setup, and the device-side tools that the server can invoke.
+The Android client for [Jarvis](../../README.md), a local-first AI assistant, built with Flutter. The desktop client is the Tauri app in [`src/desktop`](../desktop). It provides chat, voice input, settings, setup, and the device-side tools that the server can invoke.
 
 ## Run
 
@@ -11,7 +11,7 @@ flutter run
 
 The app needs a running Jarvis server. On first launch, enter the server address printed by the server (for example `http://192.168.1.20:3000`) and the API key.
 
-For Linux desktop, install the usual Flutter Linux toolchain and the runtime libraries required by the audio and media plugins. For Android, use an Android SDK supported by the current Flutter stable channel.
+Use an Android SDK supported by the current Flutter stable channel, and a connected device or emulator.
 
 ## Checks
 
