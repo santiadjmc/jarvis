@@ -527,7 +527,12 @@ class ChatController extends Notifier<ChatState> {
             ModelsRolesResponse() ||
             ModelSelectResponse() ||
             ModelsSetRoleResponse() ||
-            SubagentListResponse():
+            SubagentListResponse() ||
+            DataStatsResponse() ||
+            MemoriesListResponse() ||
+            MemoryDeleteResponse() ||
+            AgendaResponse() ||
+            WeatherResponse():
         break;
     }
   }
