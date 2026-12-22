@@ -47,6 +47,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - run: flutter build apk --debug
 
   desktop:
