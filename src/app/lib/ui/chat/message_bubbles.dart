@@ -6,6 +6,7 @@ import '../../chat/chat_controller.dart';
 import '../../protocol/jarvis_protocol.dart' show ChatStatus;
 import '../format.dart';
 import '../theme/jarvis_theme.dart';
+import 'attachment_widgets.dart';
 import 'markdown_view.dart';
 import '../subagents/subagent_card.dart';
 import 'tool_card.dart';
@@ -125,11 +126,13 @@ class _UserBubbleState extends State<UserBubble> {
             crossAxisAlignment: CrossAxisAlignment.end,
             mainAxisSize: MainAxisSize.min,
             children: [
-              SelectableText(
-                m.content,
-                maxLines: long && !_expanded ? longMessageLines : null,
-                style: JarvisText.body,
-              ),
+              MessageAttachments(attachments: m.attachments),
+              if (m.content.isNotEmpty)
+                SelectableText(
+                  m.content,
+                  maxLines: long && !_expanded ? longMessageLines : null,
+                  style: JarvisText.body,
+                ),
               if (long)
                 TextButton(
                   onPressed: () => setState(() => _expanded = !_expanded),

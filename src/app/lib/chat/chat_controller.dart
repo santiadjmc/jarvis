@@ -14,7 +14,14 @@ import '../services/device_tools/device_tool_executor.dart';
 import '../services/voice/tts_controller.dart';
 import '../services/voice/voice_controller.dart';
 import '../core/app_config.dart';
+import '../models/models_controller.dart';
+import '../services/attachments/attachment_rules.dart';
 import '../subagents/subagent_controller.dart';
+import 'draft_controller.dart';
+import 'vision_gate.dart';
+
+const proactiveSessionId = 'jarvis-proactive';
+const historyPageSize = 40;
 
 enum MessageRole { user, assistant, error }
 
@@ -89,11 +96,27 @@ class ToolStep {
       );
 }
 
+class MessageAttachment {
+  const MessageAttachment({required this.ref, required this.name, required this.mime, required this.kind, this.size, this.inlineText});
+
+  final String ref;
+  final String name;
+  final String mime;
+  final AttachmentKind kind;
+  final int? size;
+  final String? inlineText;
+
+  bool get isImage => kind == AttachmentKind.image;
+}
+
 class ChatMessage {
   ChatMessage({
     required this.id,
     required this.role,
     this.content = '',
+    this.attachments = const [],
+    this.restored = false,
+    this.seq,
     this.thinking = '',
     this.complete = false,
     this.model,
@@ -109,6 +132,9 @@ class ChatMessage {
   final String id;
   final MessageRole role;
   final String content;
+  final List<MessageAttachment> attachments;
+  final bool restored;
+  final int? seq;
   final String thinking;
   final bool complete;
   final String? model;
@@ -139,6 +165,9 @@ class ChatMessage {
       id: id,
       role: role,
       content: content ?? this.content,
+      attachments: attachments,
+      restored: restored,
+      seq: seq,
       thinking: thinking ?? this.thinking,
       complete: complete ?? this.complete,
       model: model ?? this.model,
@@ -192,6 +221,7 @@ class ChatMessage {
             .toList(),
         proactive: json['proactive'] as bool? ?? false,
         subagent: json['subagent'] as bool? ?? false,
+        restored: true,
         createdAt: json['createdAt'] is String ? DateTime.tryParse(json['createdAt'] as String) : null,
       );
 }
@@ -203,17 +233,27 @@ class ChatState {
     this.online = false,
     this.pendingError,
     this.continuousVoice = false,
-    this.autoApprove = false,
     this.model,
+    this.loadingHistory = false,
+    this.loadingOlder = false,
+    this.hasOlder = false,
+    this.historyLoaded = false,
+    this.historyError,
   });
 
   final String? model;
+  final bool loadingHistory;
+  final bool loadingOlder;
+  final bool hasOlder;
+  final bool historyLoaded;
+  final String? historyError;
   final List<ChatMessage> messages;
   final String? sessionId;
   final bool online;
   final String? pendingError;
   final bool continuousVoice;
-  final bool autoApprove;
+
+  bool get isProactiveChat => sessionId == proactiveSessionId;
 
   ChatState copyWith({
     List<ChatMessage>? messages,
@@ -221,10 +261,15 @@ class ChatState {
     bool? online,
     String? pendingError,
     bool? continuousVoice,
-    bool? autoApprove,
     String? model,
+    bool? loadingHistory,
+    bool? loadingOlder,
+    bool? hasOlder,
+    bool? historyLoaded,
+    String? historyError,
     bool clearModel = false,
     bool clearError = false,
+    bool clearHistoryError = false,
   }) {
     return ChatState(
       model: clearModel ? null : (model ?? this.model),
@@ -233,7 +278,11 @@ class ChatState {
       online: online ?? this.online,
       pendingError: clearError ? null : (pendingError ?? this.pendingError),
       continuousVoice: continuousVoice ?? this.continuousVoice,
-      autoApprove: autoApprove ?? this.autoApprove,
+      loadingHistory: loadingHistory ?? this.loadingHistory,
+      loadingOlder: loadingOlder ?? this.loadingOlder,
+      hasOlder: hasOlder ?? this.hasOlder,
+      historyLoaded: historyLoaded ?? this.historyLoaded,
+      historyError: clearHistoryError ? null : (historyError ?? this.historyError),
     );
   }
 }
@@ -255,6 +304,9 @@ class ChatController extends Notifier<ChatState> {
   String? _voiceOriginatedRequestId;
   Timer? _relistenFallback;
   bool _ttsHooked = false;
+  String? _historyCursor;
+  final Set<String> _ignoredRequests = {};
+  final Set<String> _ownRequests = {};
 
   @override
   ChatState build() {
@@ -268,6 +320,7 @@ class ChatController extends Notifier<ChatState> {
     if (!_loadStarted) {
       _loadStarted = true;
       unawaited(_loadSession());
+      if (online) scheduleMicrotask(syncHistory);
     }
     return ChatState(online: online, sessionId: _sessionId, messages: _messages, model: _model);
   }
@@ -352,7 +405,7 @@ class ChatController extends Notifier<ChatState> {
       if (prev?.status != next.status) {
         state = state.copyWith(online: next.status == ConnectionStatus.connected);
         if (next.status == ConnectionStatus.connected) {
-          ref.read(connectionControllerProvider.notifier).sendConfigGet('autoApprove');
+          unawaited(syncHistory());
         } else if (prev?.status == ConnectionStatus.connected) {
           _settleInterrupted();
         }
@@ -453,11 +506,19 @@ class ChatController extends Notifier<ChatState> {
         _onError(error);
       case VoiceResponseMessage voice:
         _onVoice(voice);
-      case ConfigResponseMessage config:
-        _onConfigResponse(config);
+      case SessionDeletedMessage deleted:
+        onSessionDeleted(deleted.sessionId);
       case SubagentEvent event:
         _onSubagentEvent(event);
-      case PongMessage() ||
+      case ConfigResponseMessage() ||
+            SessionsListResponse() ||
+            HistoryResponse() ||
+            SessionRenameResponse() ||
+            SessionDeleteResponse() ||
+            SessionUpdatedMessage() ||
+            ProactivePendingMessage() ||
+            ProactiveMessage() ||
+            PongMessage() ||
             ConnectedMessage() ||
             GoogleAccountStatusMessage() ||
             UnknownMessage() ||
@@ -488,18 +549,115 @@ class ChatController extends Notifier<ChatState> {
     state = state.copyWith(messages: _messages);
   }
 
-  void _onConfigResponse(ConfigResponseMessage msg) {
-    if (msg.key == 'autoApprove' && msg.value is bool) {
-      state = state.copyWith(autoApprove: msg.value as bool);
-    }
+  bool _accepts(String requestId) {
+    if (_ignoredRequests.contains(requestId)) return false;
+    if (_bubble(requestId) != null || _ownRequests.contains(requestId)) return true;
+    return state.isProactiveChat;
   }
 
-  void setAutoApprove(bool value) {
+  Future<void> syncHistory() => _loadHistory(_sessionId!, older: false);
+
+  Future<void> loadOlder() => _loadHistory(_sessionId!, older: true);
+
+  Future<void> openSession(String id) async {
+    if (id == _sessionId) {
+      if (!state.historyLoaded) await _loadHistory(id, older: false);
+      return;
+    }
+    _switchTo(id);
+    await _loadHistory(id, older: false);
+  }
+
+  void newChat() => _switchTo(_uuid.v4(), loaded: true);
+
+  void onSessionDeleted(String id) {
+    if (id == _sessionId) newChat();
+  }
+
+  void _switchTo(String id, {bool loaded = false}) {
+    final active = _activeRequestId;
+    if (active != null) {
+      cancel();
+      _ignoredRequests.add(active);
+    }
+    for (final m in _messages) {
+      if (!m.complete) _ignoredRequests.add(m.id);
+    }
+    _messages = [];
+    _activeRequestId = null;
+    _voiceOriginatedRequestId = null;
+    _relistenFallback?.cancel();
+    _relistenFallback = null;
+    _callToMessage.clear();
+    _runningCalls.clear();
+    _speakRequestIds.clear();
+    _ownRequests.clear();
+    _historyCursor = null;
+    _sessionId = id;
+    _model = null;
+    ref.read(ttsControllerProvider.notifier).clear();
+    ref.read(draftControllerProvider.notifier).clear();
+    state = ChatState(
+      sessionId: id,
+      online: state.online,
+      continuousVoice: state.continuousVoice,
+      historyLoaded: loaded,
+    );
+    _schedulePersist();
+  }
+
+  Future<void> _loadHistory(String sessionId, {required bool older}) async {
+    if (ref.read(connectionControllerProvider).status != ConnectionStatus.connected) return;
+    if (older) {
+      if (_historyCursor == null || state.loadingOlder || state.loadingHistory) return;
+      state = state.copyWith(loadingOlder: true);
+    } else {
+      state = state.copyWith(loadingHistory: true, clearHistoryError: true);
+    }
     final connection = ref.read(connectionControllerProvider.notifier);
-    connection.sendConfigSet('autoApprove', value);
-    // Re-read the server's actual value so the switch reflects a rejected
-    // change (e.g. PERMISSION_DENIED for a non-admin key) or another client's.
-    connection.sendConfigGet('autoApprove');
+    try {
+      final reply = await connection.request<HistoryResponse>(
+        SessionRequests.history(
+          connection.newRequestId(),
+          sessionId,
+          limit: historyPageSize,
+          before: older ? _historyCursor : null,
+        ),
+        timeout: const Duration(seconds: 20),
+      );
+      if (_sessionId != sessionId) return;
+      final fetched = historyToMessages(reply.messages);
+      if (older) {
+        _messages = mergeOlderMessages(fetched, _messages);
+      } else {
+        _messages = mergeTailMessages(fetched, liveTail(_messages));
+        final model = reply.model;
+        if (model != null && model.isNotEmpty) _model = model;
+      }
+      _historyCursor = reply.nextCursor;
+      state = state.copyWith(
+        messages: _messages,
+        model: _model,
+        loadingHistory: false,
+        loadingOlder: false,
+        hasOlder: _historyCursor != null,
+        historyLoaded: true,
+        clearHistoryError: true,
+      );
+    } on ServerRequestError catch (e) {
+      if (_sessionId != sessionId) return;
+      state = state.copyWith(
+        loadingHistory: false,
+        loadingOlder: false,
+        historyLoaded: true,
+        hasOlder: false,
+        historyError: e.code == 'CONVERSATION_NOT_FOUND' ? null : e.message,
+        clearHistoryError: e.code == 'CONVERSATION_NOT_FOUND',
+      );
+    } catch (e) {
+      if (_sessionId != sessionId) return;
+      state = state.copyWith(loadingHistory: false, loadingOlder: false, historyLoaded: true, historyError: '$e');
+    }
   }
 
   ChatMessage? _bubble(String id) {
@@ -524,6 +682,7 @@ class ChatController extends Notifier<ChatState> {
 
   void _onToolCall(ToolCallMessage call) {
     if (_callToMessage.containsKey(call.callId)) return;
+    if (!_accepts(call.requestId)) return;
     final bubble = _ensureBubble(call.requestId);
     _callToMessage[call.callId] = bubble.id;
     final systemCard = call.isDevice;
@@ -656,6 +815,7 @@ class ChatController extends Notifier<ChatState> {
 
   void _onToken(TokenMessage token) {
     if (token.subagentRunId != null) return;
+    if (!token.subagent && !_accepts(token.requestId)) return;
     final bubble = _ensureBubble(token.requestId, proactive: token.proactive, subagent: token.subagent);
     final updated = token.kind == TokenKind.thinking
         ? bubble.copyWith(thinking: _appendStreamChunk(bubble.thinking, token.content))
@@ -669,6 +829,7 @@ class ChatController extends Notifier<ChatState> {
 
   void _onStreamEnd(StreamEndMessage end) {
     if (end.subagentRunId != null) return;
+    if (!end.subagent && !_accepts(end.requestId)) return;
     final bubble = _ensureBubble(end.requestId, proactive: end.proactive, subagent: end.subagent);
     if (_activeRequestId == end.requestId) _activeRequestId = null;
     final completed =
@@ -683,6 +844,7 @@ class ChatController extends Notifier<ChatState> {
   void _onStatus(StatusMessage status) {
     final requestId = status.requestId;
     if (requestId == null) return;
+    if (!_accepts(requestId)) return;
     final existing = _bubble(requestId);
     if (existing == null) {
       _replace(_ensureBubble(requestId).copyWith(status: status.status));
@@ -695,6 +857,7 @@ class ChatController extends Notifier<ChatState> {
   void _onError(JarvisError error) {
     final requestId = error.requestId;
     if (requestId != null) {
+      if (_ignoredRequests.contains(requestId)) return;
       final bubble = _ensureBubble(requestId);
       if (_activeRequestId == requestId) _activeRequestId = null;
       final settled = _settleStrayTools(
@@ -733,7 +896,29 @@ class ChatController extends Notifier<ChatState> {
 
   /// Returns true if the message was sent.
   Future<bool> send(String text, {String? model, bool voice = false, bool fromVoice = false}) async {
-    if (text.trim().isEmpty) return false;
+    final draft = ref.read(draftControllerProvider);
+    final ready = draft.ready;
+    if (text.trim().isEmpty && ready.isEmpty) return false;
+    if (draft.uploading) {
+      state = state.copyWith(pendingError: 'Wait for the attachments to finish uploading.');
+      return false;
+    }
+    final attachments = [
+      for (final a in ready)
+        MessageAttachment(ref: a.ref!, name: a.name, mime: a.mime, kind: a.kind, size: a.size),
+    ];
+    final sent = await _dispatch(text, attachments, model: model, voice: voice, fromVoice: fromVoice);
+    if (sent && attachments.isNotEmpty) ref.read(draftControllerProvider.notifier).clear();
+    return sent;
+  }
+
+  Future<bool> _dispatch(
+    String text,
+    List<MessageAttachment> attachments, {
+    String? model,
+    bool voice = false,
+    bool fromVoice = false,
+  }) async {
     if (_activeRequestId != null) {
       state = state.copyWith(pendingError: "Jarvis is still answering — tap stop first, or wait.");
       return false;
@@ -741,11 +926,23 @@ class ChatController extends Notifier<ChatState> {
     final requestId = _uuid.v4();
     final defaultModel = ref.read(settingsControllerProvider).model;
     final effectiveModel = _firstNonBlank([model, state.model, defaultModel]);
+    final blocked = visionBlockFor(
+      hasImages: attachments.any((a) => a.isImage),
+      model: ref.read(modelsControllerProvider).find(effectiveModel),
+    );
+    if (blocked != null) {
+      state = state.copyWith(pendingError: blocked.message);
+      return false;
+    }
     final sent = ref.read(connectionControllerProvider.notifier).sendChat(
           id: requestId,
           content: text,
           sessionId: state.sessionId,
           model: effectiveModel,
+          attachments: [
+            for (final a in attachments)
+              if (!a.ref.startsWith('inline-')) AttachmentRef(name: a.name, mime: a.mime, ref: a.ref),
+          ],
           voice: voice,
         );
     if (!sent) {
@@ -753,8 +950,9 @@ class ChatController extends Notifier<ChatState> {
       return false;
     }
     _activeRequestId = requestId;
+    _ownRequests.add(requestId);
     _voiceOriginatedRequestId = (voice || fromVoice) ? requestId : null;
-    final userMsg = ChatMessage(id: _uuid.v4(), role: MessageRole.user, content: text, complete: true);
+    final userMsg = ChatMessage(id: _uuid.v4(), role: MessageRole.user, content: text, attachments: attachments, complete: true);
     _messages = [..._messages, userMsg];
     state = state.copyWith(messages: _messages, clearError: true);
     _schedulePersist();
@@ -772,7 +970,8 @@ class ChatController extends Notifier<ChatState> {
   /// error bubbles). Returns true if it was sent.
   Future<bool> retryLast({String? model}) {
     for (var i = _messages.length - 1; i >= 0; i--) {
-      if (_messages[i].role == MessageRole.user) return send(_messages[i].content, model: model);
+      final m = _messages[i];
+      if (m.role == MessageRole.user) return _dispatch(m.content, m.attachments, model: model);
     }
     return Future.value(false);
   }
@@ -814,26 +1013,165 @@ class ChatController extends Notifier<ChatState> {
   }
 
   Future<void> reset() async {
-    _messages = [];
-    _activeRequestId = null;
-    _voiceOriginatedRequestId = null;
-    _relistenFallback?.cancel();
-    _relistenFallback = null;
-    _callToMessage.clear();
-    _runningCalls.clear();
-    _speakRequestIds.clear();
-    _sessionId = _uuid.v4();
-    _persistTimer?.cancel();
-    ref.read(ttsControllerProvider.notifier).clear();
-    _model = null;
-    state = ChatState(sessionId: _sessionId, online: state.online);
-    try {
-      final file = await _getStoreFile();
-      if (file != null && await file.exists()) {
-        await file.delete();
-      }
-    } catch (_) {}
+    newChat();
   }
 }
 
 final chatControllerProvider = NotifierProvider<ChatController, ChatState>(ChatController.new);
+
+final _attachmentBlock = RegExp(r'<attachment name="((?:[^"\\]|\\.)*)">\n([\s\S]*?)\n</attachment>');
+
+String _unescapeName(String raw) {
+  try {
+    return jsonDecode('"$raw"') as String;
+  } catch (_) {
+    return raw;
+  }
+}
+
+({String text, List<MessageAttachment> files}) splitTextAttachments(String content, int seq) {
+  final files = <MessageAttachment>[];
+  final text = content.replaceAllMapped(_attachmentBlock, (m) {
+    final body = m.group(2) ?? '';
+    files.add(MessageAttachment(
+      ref: 'inline-$seq-${files.length}',
+      name: _unescapeName(m.group(1) ?? 'attachment'),
+      mime: 'text/plain',
+      kind: AttachmentKind.text,
+      size: utf8.encode(body).length,
+      inlineText: body,
+    ));
+    return '';
+  }).trim();
+  return (text: text, files: files);
+}
+
+String _clip(String value) => value.length > 2000 ? '${value.substring(0, 2000)}…' : value;
+
+List<ChatMessage> historyToMessages(List<HistoryMessage> history) {
+  final ordered = [...history]..sort((a, b) => a.seq.compareTo(b.seq));
+  final out = <ChatMessage>[];
+  ChatMessage? current;
+
+  ChatMessage assistant(HistoryMessage m) {
+    return current ??= () {
+      final created = ChatMessage(
+        id: 'h${m.seq}',
+        role: MessageRole.assistant,
+        complete: true,
+        restored: true,
+        seq: m.seq,
+        model: m.model,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(m.createdAt),
+      );
+      out.add(created);
+      return created;
+    }();
+  }
+
+  void put(ChatMessage next) {
+    out[out.length - 1] = next;
+    current = next;
+  }
+
+  for (final m in ordered) {
+    if (m.role == 'user') {
+      current = null;
+      final split = splitTextAttachments(m.content, m.seq);
+      out.add(ChatMessage(
+        id: 'h${m.seq}',
+        role: MessageRole.user,
+        content: split.text,
+        complete: true,
+        restored: true,
+        seq: m.seq,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(m.createdAt),
+        attachments: [
+          for (final i in m.images)
+            MessageAttachment(ref: i.ref, name: i.name, mime: i.mime, kind: AttachmentKind.image),
+          ...split.files,
+        ],
+      ));
+    } else if (m.role == 'assistant') {
+      var bubble = assistant(m);
+      final text = m.content.trim();
+      final tools = [...bubble.tools];
+      for (final call in m.toolCalls) {
+        final callId = call.id ?? '${m.seq}-${call.name}';
+        if (tools.any((t) => t.callId == callId)) continue;
+        tools.add(ToolStep(callId: callId, name: call.name, params: call.arguments, status: ToolStepStatus.done));
+      }
+      bubble = bubble.copyWith(
+        content: text.isEmpty ? bubble.content : (bubble.content.isEmpty ? text : '${bubble.content}\n\n$text'),
+        model: m.model,
+        tools: tools,
+      );
+      put(bubble);
+    } else {
+      final bubble = assistant(m);
+      final callId = m.toolCallId ?? '${m.seq}-${m.toolName ?? 'tool'}';
+      final tools = [...bubble.tools];
+      final index = tools.indexWhere((t) => t.callId == callId);
+      if (index >= 0) {
+        tools[index] = tools[index].copyWith(status: ToolStepStatus.done, result: _clip(m.content));
+      } else {
+        tools.add(ToolStep(callId: callId, name: m.toolName ?? 'tool', params: const {}, status: ToolStepStatus.done, result: _clip(m.content)));
+      }
+      put(bubble.copyWith(tools: tools));
+    }
+  }
+  return [for (final m in out) if (m.role == MessageRole.user || m.content.isNotEmpty || m.tools.isNotEmpty) m];
+}
+
+List<ChatMessage> liveTail(List<ChatMessage> messages) {
+  final open = messages.lastIndexWhere((m) => !m.complete && m.role == MessageRole.assistant && m.subagentRunId == null);
+  if (open < 0) return const [];
+  final start = open > 0 && messages[open - 1].role == MessageRole.user ? open - 1 : open;
+  return messages.sublist(start);
+}
+
+List<ChatMessage> mergeTailMessages(List<ChatMessage> history, List<ChatMessage> tail) {
+  if (tail.isEmpty) return history;
+  var base = history;
+  final first = tail.first;
+  if (first.role == MessageRole.user) {
+    final at = history.lastIndexWhere((m) => m.role == MessageRole.user && m.content == first.content);
+    if (at >= 0) base = history.sublist(0, at);
+  }
+  return [...base, ...tail];
+}
+
+List<ChatMessage> mergeOlderMessages(List<ChatMessage> older, List<ChatMessage> existing) {
+  final seen = existing.map((m) => m.id).toSet();
+  final fresh = [for (final m in older) if (!seen.contains(m.id)) m];
+  if (fresh.isEmpty || existing.isEmpty) return [...fresh, ...existing];
+  final tail = fresh.last;
+  final head = existing.first;
+  if (tail.role == MessageRole.assistant && head.role == MessageRole.assistant && tail.seq != null && head.seq != null) {
+    final tools = [...tail.tools];
+    for (final step in head.tools) {
+      final at = tools.indexWhere((t) => t.callId == step.callId);
+      if (at < 0) {
+        tools.add(step);
+      } else {
+        final earlier = tools[at];
+        tools[at] = ToolStep(
+          callId: earlier.callId,
+          name: earlier.name,
+          params: earlier.params.isNotEmpty ? earlier.params : step.params,
+          status: step.status,
+          result: step.result ?? earlier.result,
+          error: step.error ?? earlier.error,
+          executor: earlier.executor,
+        );
+      }
+    }
+    final merged = tail.copyWith(
+      content: [tail.content, head.content].where((c) => c.isNotEmpty).join('\n\n'),
+      model: head.model ?? tail.model,
+      tools: tools,
+    );
+    return [...fresh.sublist(0, fresh.length - 1), merged, ...existing.skip(1)];
+  }
+  return [...fresh, ...existing];
+}

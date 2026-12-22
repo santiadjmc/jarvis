@@ -21,3 +21,5 @@ bool needsTimeDivider(DateTime? prev, DateTime next, {Duration gap = const Durat
   if (prev.year != next.year || prev.month != next.month || prev.day != next.day) return true;
   return next.difference(prev) >= gap;
 }
+
+String formatSessionTime(DateTime t, DateTime now) => formatDay(t, now) == 'Today' ? formatClock(t) : formatDay(t, now);

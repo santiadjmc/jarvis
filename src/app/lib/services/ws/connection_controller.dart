@@ -34,9 +34,16 @@ class ConnectionState {
     this.latencyMs,
     this.hasConnectedOnce = false,
     this.features = const {},
+    this.autonomy,
+    this.autonomyReported = false,
+    this.admin,
   });
 
   final ConnectionStatus status;
+
+  final Autonomy? autonomy;
+  final bool autonomyReported;
+  final bool? admin;
 
   final Set<String> features;
   final String? errorMessage;
@@ -49,10 +56,16 @@ class ConnectionState {
     int? latencyMs,
     bool? hasConnectedOnce,
     Set<String>? features,
+    Autonomy? autonomy,
+    bool? autonomyReported,
+    bool? admin,
     bool clearError = false,
   }) {
     return ConnectionState(
       features: features ?? this.features,
+      autonomy: autonomy ?? this.autonomy,
+      autonomyReported: autonomyReported ?? this.autonomyReported,
+      admin: admin ?? this.admin,
       status: status ?? this.status,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       latencyMs: latencyMs ?? this.latencyMs,
@@ -316,7 +329,16 @@ class ConnectionController extends Notifier<ConnectionState> with WidgetsBinding
               state = state.copyWith(latencyMs: DateTime.now().difference(sentAt).inMilliseconds);
             }
           }
-          if (parsed is ConnectedMessage) state = state.copyWith(features: parsed.features);
+          if (parsed is ConnectedMessage) {
+            state = state.copyWith(
+              features: parsed.features,
+              autonomy: parsed.autonomy ?? Autonomy.ask,
+              autonomyReported: parsed.autonomy != null,
+              admin: parsed.admin,
+            );
+            if (parsed.autonomy == null) sendConfigGet('autoApprove');
+          }
+          if (parsed is ConfigResponseMessage) _applyAutonomyConfig(parsed);
           if (_settleConfigRequest(parsed)) return;
           _messages.add(parsed);
         } on FormatException catch (e) {
@@ -340,6 +362,15 @@ class ConnectionController extends Notifier<ConnectionState> with WidgetsBinding
       },
       cancelOnError: false,
     );
+  }
+
+  void _applyAutonomyConfig(ConfigResponseMessage msg) {
+    if (msg.key == 'autonomy') {
+      final level = Autonomy.parse(msg.value);
+      if (level != null) state = state.copyWith(autonomy: level, autonomyReported: true);
+    } else if (msg.key == 'autoApprove' && msg.value is bool && !state.autonomyReported) {
+      state = state.copyWith(autonomy: (msg.value as bool) ? Autonomy.on : Autonomy.ask);
+    }
   }
 
   void _resetInactivityCheck() {
@@ -381,6 +412,7 @@ class ConnectionController extends Notifier<ConnectionState> with WidgetsBinding
     required String content,
     String? sessionId,
     String? model,
+    List<AttachmentRef> attachments = const [],
     bool stream = true,
     bool voice = false,
   }) {
@@ -388,6 +420,7 @@ class ConnectionController extends Notifier<ConnectionState> with WidgetsBinding
     _send(JsonEncoder().convert(ChatMessage(
       id: id,
       content: content,
+      attachments: attachments,
       sessionId: sessionId,
       model: model,
       stream: stream,
@@ -484,12 +517,21 @@ class ConnectionController extends Notifier<ConnectionState> with WidgetsBinding
   /// Asks the server for config [key] and waits for the answer. Throws a
   /// [StateError] with the server's message if it refuses, or if there's no
   /// connection or no reply within [timeout].
-  Future<Object?> requestConfig(String key, {Duration timeout = const Duration(seconds: 10)}) async {
+  Future<Object?> requestConfig(String key, {Duration timeout = const Duration(seconds: 10)}) {
     final id = _uuid.v4();
+    return _configCall(id, ConfigGetMessage(id: id, key: key).toJson(), timeout);
+  }
+
+  Future<Object?> setConfig(String key, Object? value, {Duration timeout = const Duration(seconds: 10)}) {
+    final id = _uuid.v4();
+    return _configCall(id, ConfigSetMessage(id: id, key: key, value: value).toJson(), timeout);
+  }
+
+  Future<Object?> _configCall(String id, Map<String, dynamic> frame, Duration timeout) async {
     final completer = Completer<Object?>();
     _pendingConfig[id] = completer;
     try {
-      if (!_send(JsonEncoder().convert(ConfigGetMessage(id: id, key: key).toJson()))) {
+      if (!_send(JsonEncoder().convert(frame))) {
         throw StateError('Not connected to the server.');
       }
       return await completer.future.timeout(timeout, onTimeout: () => throw StateError('The server did not answer.'));
@@ -512,15 +554,15 @@ class ConnectionController extends Notifier<ConnectionState> with WidgetsBinding
       case ConfigResponseMessage(:final id, :final value):
         _pendingConfig.remove(id)?.complete(value);
         return false;
-      case JarvisError(:final requestId?, :final message):
+      case JarvisError(:final requestId?, :final message, :final code):
         final reply = _pendingReplies.remove(requestId);
         if (reply != null) {
-          reply.completeError(StateError(message));
+          reply.completeError(ServerRequestError(code, message));
           return true;
         }
         final completer = _pendingConfig.remove(requestId);
         if (completer == null) return false;
-        completer.completeError(StateError(message));
+        completer.completeError(ServerRequestError(code, message));
         return true;
       default:
         return false;

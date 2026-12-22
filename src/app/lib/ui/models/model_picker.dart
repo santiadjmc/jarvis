@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/models_controller.dart';
 import '../../protocol/jarvis_protocol.dart';
+import '../../services/attachments/attachment_rules.dart';
 import '../theme/jarvis_theme.dart';
 
 class ModelChoice {
@@ -31,6 +32,7 @@ Future<ModelChoice?> showModelPicker(
   String automaticLabel = 'Automatic',
   String automaticHint = 'Let Jarvis pick the fast or deep model',
   bool allowAutomatic = true,
+  bool requireVision = false,
 }) {
   return showModalBottomSheet<ModelChoice>(
     context: context,
@@ -42,6 +44,7 @@ Future<ModelChoice?> showModelPicker(
       automaticLabel: automaticLabel,
       automaticHint: automaticHint,
       allowAutomatic: allowAutomatic,
+      requireVision: requireVision,
     ),
   );
 }
@@ -54,8 +57,10 @@ class ModelPickerSheet extends ConsumerStatefulWidget {
     this.automaticLabel = 'Automatic',
     this.automaticHint = 'Let Jarvis pick the fast or deep model',
     this.allowAutomatic = true,
+    this.requireVision = false,
   });
 
+  final bool requireVision;
   final String? current;
   final String title;
   final String automaticLabel;
@@ -165,10 +170,10 @@ class _ModelPickerSheetState extends ConsumerState<ModelPickerSheet> {
                     _ModelTile(
                       key: ValueKey('model-${m.ref}'),
                       title: m.alias ?? m.displayName,
-                      subtitle: _subtitle(m),
+                      subtitle: widget.requireVision && lacksVision(m.capabilities) ? 'No image support' : _subtitle(m),
                       selected: _isCurrent(m),
                       icon: Icons.memory_outlined,
-                      onTap: () => Navigator.of(context).pop(ModelChoice(m.ref)),
+                      onTap: widget.requireVision && lacksVision(m.capabilities) ? null : () => Navigator.of(context).pop(ModelChoice(m.ref)),
                     ),
                 ],
                 if (groups.isEmpty && !offerCustom && !state.loading)
@@ -225,11 +230,12 @@ class _ModelTile extends StatelessWidget {
   final String subtitle;
   final bool selected;
   final IconData icon;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) => ListTile(
         onTap: onTap,
+        enabled: onTap != null,
         selected: selected,
         selectedColor: JarvisColors.cyan,
         leading: Icon(icon, size: 20, color: selected ? JarvisColors.cyan : JarvisColors.inkMuted),
