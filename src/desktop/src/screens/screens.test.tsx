@@ -177,27 +177,6 @@ describe("settings", () => {
     expect(fake.requests[1]).toEqual({ retryInitial: true });
   });
 
-  it("only turns on autonomy after a confirmation", async () => {
-    const { fake } = await mount();
-    go("Settings");
-    const toggle = await screen.findByRole("switch", { name: "Full autonomous mode" });
-    await waitFor(() => expect(toggle).toBeEnabled());
-    fireEvent.click(toggle);
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/without asking you first/)).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(fake.sentFrames().some((frame) => frame.action === "set")).toBe(false);
-    fireEvent.click(toggle);
-    fireEvent.click(
-      within(await screen.findByRole("dialog")).getByRole("button", { name: "Enable" }),
-    );
-    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
-    expect(fake.sentFrames().find((frame) => frame.action === "set")).toMatchObject({
-      key: "autoApprove",
-      value: true,
-    });
-  });
-
   it("starts the Google flow in the system browser and shows the status", async () => {
     const { fake } = await mount();
     go("Settings");

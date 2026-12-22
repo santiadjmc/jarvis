@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { HoloCore } from "@/components/core/HoloCore";
 import { useCoreIntensity } from "@/components/core/useCoreIntensity";
+import { AutonomyBadge } from "@/components/shell/AutonomyBadge";
 import { ConnectionIndicator } from "@/components/shell/ConnectionIndicator";
 import { BriefingCard } from "@/components/briefing/BriefingCard";
 import { WidgetStrip } from "@/components/widgets/WidgetStrip";
@@ -144,6 +145,7 @@ export function PresenceScreen() {
       <header className="presence__top">
         <div className="presence__status">
           <ConnectionIndicator />
+          <AutonomyBadge lowerable />
           <span className="presence__host mono">{hostLabel(url)}</span>
         </div>
         <PresenceClock />

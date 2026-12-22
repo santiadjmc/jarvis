@@ -1,0 +1,164 @@
+name: Desktop release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64
+            slug: linux-x64
+            os: ubuntu-22.04
+            args: ""
+            targets: ""
+          - name: Windows x64
+            slug: windows-x64
+            os: windows-latest
+            args: ""
+            targets: ""
+          - name: macOS arm64
+            slug: macos-arm64
+            os: macos-latest
+            args: --target aarch64-apple-darwin
+            targets: aarch64-apple-darwin
+          - name: macOS x64
+            slug: macos-x64
+            os: macos-15-intel
+            args: --target x86_64-apple-darwin
+            targets: x86_64-apple-darwin
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: "true"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            src/desktop/package-lock.json
+
+      - name: Check the version
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            node src/desktop/scripts/version.mjs --check "${GITHUB_REF_NAME}"
+          else
+            node src/desktop/scripts/version.mjs --check
+          fi
+
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl wget file patchelf libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src/desktop/src-tauri
+          key: release-${{ matrix.slug }}
+
+      - run: npm ci
+      - run: npm ci
+        working-directory: src/desktop
+
+      - name: Pick up the signing secrets that exist
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          for name in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD TAURI_UPDATER_PUBKEY APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID WINDOWS_CERTIFICATE WINDOWS_CERTIFICATE_PASSWORD; do
+            value="${!name:-}"
+            if [ -n "${value//[[:space:]]/}" ]; then
+              echo "::add-mask::${value}"
+              {
+                echo "${name}<<JARVIS_SECRET_EOF"
+                echo "${value}"
+                echo "JARVIS_SECRET_EOF"
+              } >> "${GITHUB_ENV}"
+            fi
+          done
+
+      - name: Import the Windows certificate
+        if: runner.os == 'Windows' && env.WINDOWS_CERTIFICATE != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'jarvis-signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $password = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $imported = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item $pfx
+          "WINDOWS_CERTIFICATE_THUMBPRINT=$($imported.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Prepare the build configuration
+        id: config
+        shell: bash
+        run: node src/desktop/scripts/release-config.mjs --out "${RUNNER_TEMP}/tauri-release.json"
+
+      - name: Build and bundle
+        id: tauri
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NO_STRIP: "true"
+        with:
+          projectPath: src/desktop
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          releaseName: ${{ github.ref_type == 'tag' && format('Jarvis {0}', github.ref_name) || '' }}
+          releaseBody: Installers for Windows, macOS and Linux. Unsigned builds need a one-time OS prompt, see docs/setup.md.
+          releaseDraft: true
+          prerelease: false
+          uploadUpdaterJson: ${{ steps.config.outputs.updater == 'true' }}
+          args: ${{ matrix.args }} --config ${{ steps.config.outputs.config }}
+
+      - name: List the artifacts
+        id: artifacts
+        shell: bash
+        env:
+          ARTIFACT_PATHS: ${{ steps.tauri.outputs.artifactPaths }}
+        run: |
+          {
+            echo "paths<<JARVIS_PATHS_EOF"
+            node -e 'for (const p of JSON.parse(process.env.ARTIFACT_PATHS)) console.log(p)'
+            echo "JARVIS_PATHS_EOF"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Keep the build as a workflow artifact
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v7
+        with:
+          name: jarvis-${{ matrix.slug }}
+          path: ${{ steps.artifacts.outputs.paths }}
+          if-no-files-found: error
+          retention-days: 7

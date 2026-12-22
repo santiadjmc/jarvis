@@ -7,6 +7,7 @@ import { ApprovalCard } from "@/components/presence/ApprovalCard";
 import { QuickInput } from "@/components/presence/QuickInput";
 import { tailText, usePresence } from "@/components/presence/usePresence";
 import { Icon } from "@/components/ui";
+import { AutonomyBadge } from "@/components/shell/AutonomyBadge";
 import { ConnectionIndicator } from "@/components/shell/ConnectionIndicator";
 import type { NativeBridge } from "@/lib/bridge";
 import { CORE_LOOKS } from "@/lib/coreState";
@@ -223,7 +224,10 @@ export function OverlayView() {
           <span className="overlay__state" role="status" aria-live="polite">
             {LISTENING_LABEL[voicePhase] ?? look.label}
           </span>
-          <ConnectionIndicator />
+          <div className="overlay__badges">
+            <ConnectionIndicator />
+            <AutonomyBadge compact lowerable />
+          </div>
         </div>
         <div className="overlay__tools">
           {micLive ? (

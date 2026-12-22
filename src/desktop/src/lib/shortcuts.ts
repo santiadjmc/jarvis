@@ -1,7 +1,7 @@
 import type { Platform } from "./platform";
 
 export type ShortcutId =
-  "newChat" | "search" | "stop" | "deleteChat" | "presence" | "send" | "newline";
+  "newChat" | "search" | "stop" | "deleteChat" | "presence" | "autonomyAsk" | "send" | "newline";
 
 export interface KeyLike {
   key: string;
@@ -17,6 +17,7 @@ const LABELS: Record<ShortcutId, { mac: string; other: string }> = {
   stop: { mac: "Esc", other: "Esc" },
   deleteChat: { mac: "⌘⇧⌫", other: "Ctrl+Shift+Backspace" },
   presence: { mac: "⌘⇧P", other: "Ctrl+Shift+P" },
+  autonomyAsk: { mac: "⌘⇧A", other: "Ctrl+Shift+A" },
   send: { mac: "Enter", other: "Enter" },
   newline: { mac: "⇧Enter", other: "Shift+Enter" },
 };
@@ -38,6 +39,7 @@ export function matchShortcut(event: KeyLike, platform: Platform): ShortcutId | 
   if (mod && !event.shiftKey && key === "n") return "newChat";
   if (mod && !event.shiftKey && key === "k") return "search";
   if (mod && event.shiftKey && key === "p") return "presence";
+  if (mod && event.shiftKey && key === "a") return "autonomyAsk";
   if (mod && event.shiftKey && (event.key === "Backspace" || event.key === "Delete")) {
     return "deleteChat";
   }

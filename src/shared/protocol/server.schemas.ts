@@ -14,6 +14,7 @@ export const ConnectedMessageSchema = z.object({
     serverTime: z.number(),
     features: z.array(z.string()),
     autonomy: z.enum(["ask", "on", "full"]).optional(),
+    admin: z.boolean().optional(),
 });
 
 export const TokenMessageSchema = z.object({

@@ -3,7 +3,15 @@ import { AppShell } from "@/components/shell/AppShell";
 import { useSystemReducedMotion } from "@/components/core/useReducedMotion";
 import { Loader, ToastViewport } from "@/components/ui";
 import { resolvePerformance, resolveReducedMotion } from "@/lib/platform";
-import { useBridge, useConnection, useConnectionStore, useUi, useUiStore } from "@/state/context";
+import {
+  useBridge,
+  useConnection,
+  useConnectionStore,
+  useServer,
+  useServerStore,
+  useUi,
+  useUiStore,
+} from "@/state/context";
 import { StoresProvider } from "@/state/StoresProvider";
 import { createStores } from "@/state/createStores";
 import type { NativeBridge } from "@/lib/bridge";
@@ -53,18 +61,23 @@ function usePersistWarning() {
 
 function usePresenceShortcut(enabled: boolean) {
   const ui = useUiStore();
+  const server = useServerStore();
   const platform = useConnection((state) => state.platform);
   useEffect(() => {
     if (!enabled) return;
     const onKey = (event: KeyboardEvent) => {
-      if (matchShortcut(event, platform) === "presence") {
+      const shortcut = matchShortcut(event, platform);
+      if (shortcut === "presence") {
         event.preventDefault();
         ui.getState().togglePresence();
+      } else if (shortcut === "autonomyAsk") {
+        event.preventDefault();
+        void server.getState().lowerAutonomy();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [enabled, platform, ui]);
+  }, [enabled, platform, ui, server]);
 }
 
 const NAVIGABLE: readonly View[] = ["presence", "settings", "chat", "home"];
@@ -91,12 +104,29 @@ function useShellEvents() {
 
 function useTraySync() {
   const bridge = useBridge();
+  const server = useServerStore();
   const phase = useConnection((state) => state.phase);
   const presence = usePresence();
+  const autonomy = useServer((state) => state.autonomy);
   const state = trayStateFor(phase, presence.core);
   useEffect(() => {
     void bridge.desktop.setTrayState(state).catch(() => undefined);
   }, [bridge, state]);
+  useEffect(() => {
+    void bridge.desktop.setTrayAutonomy(autonomy).catch(() => undefined);
+  }, [bridge, autonomy]);
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    let stopped = false;
+    bridge.desktop
+      .onAutonomyLower(() => void server.getState().lowerAutonomy())
+      .then((unlisten) => (stopped ? unlisten() : (stop = unlisten)))
+      .catch(() => undefined);
+    return () => {
+      stopped = true;
+      stop?.();
+    };
+  }, [bridge, server]);
 }
 
 function Screen({ view }: { view: View }) {

@@ -19,10 +19,12 @@ pub const LISTEN: &str = "listen";
 pub const WIDGETS: &str = "widgets";
 pub const GHOST: &str = "ghost";
 pub const BRIEF: &str = "brief";
+pub const AUTONOMY: &str = "autonomy";
 pub const SETTINGS: &str = "settings";
 pub const QUIT: &str = "quit";
 
 const SIZE: u32 = 32;
+const LOWER_LABEL: &str = "Autonomy: back to Ask";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
@@ -34,6 +36,7 @@ pub enum TrayAction {
     ToggleWidgets,
     ToggleClickThrough,
     BriefNow,
+    LowerAutonomy,
     Settings,
     Quit,
 }
@@ -49,6 +52,7 @@ impl TrayAction {
             WIDGETS => Self::ToggleWidgets,
             GHOST => Self::ToggleClickThrough,
             BRIEF => Self::BriefNow,
+            AUTONOMY => Self::LowerAutonomy,
             SETTINGS => Self::Settings,
             QUIT => Self::Quit,
             _ => return None,
@@ -57,8 +61,8 @@ impl TrayAction {
 }
 
 #[cfg(test)]
-const MENU_IDS: [&str; 10] = [
-    OPEN, SUMMON, PRESENCE, BRIEF, PAUSE, LISTEN, WIDGETS, GHOST, SETTINGS, QUIT,
+const MENU_IDS: [&str; 11] = [
+    OPEN, SUMMON, PRESENCE, BRIEF, AUTONOMY, PAUSE, LISTEN, WIDGETS, GHOST, SETTINGS, QUIT,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -93,15 +97,62 @@ impl TrayState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Autonomy {
+    Ask,
+    On,
+    Full,
+}
+
+impl Autonomy {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ask => "asks first",
+            Self::On => "auto-approve",
+            Self::Full => "full autonomy",
+        }
+    }
+
+    fn badge(self) -> Option<([u8; 3], f32)> {
+        match self {
+            Self::Ask => None,
+            Self::On => Some(([255, 184, 77], 4.0)),
+            Self::Full => Some(([255, 45, 85], 6.0)),
+        }
+    }
+}
+
 const MIC_DOT: [u8; 3] = [255, 70, 70];
+const BADGE_RING: [u8; 3] = [5, 11, 20];
 
 #[cfg(test)]
 pub fn icon_rgba(state: TrayState) -> Vec<u8> {
-    icon_rgba_with_mic(state, false)
+    icon_rgba_full(state, false, None)
 }
 
-pub fn icon_rgba_with_mic(state: TrayState, mic: bool) -> Vec<u8> {
+pub fn icon_rgba_full(state: TrayState, mic: bool, autonomy: Option<Autonomy>) -> Vec<u8> {
     let mut pixels = base_pixels(state);
+    if let Some((colour, radius)) = autonomy.and_then(Autonomy::badge) {
+        let (cx, cy) = (SIZE as f32 - radius - 1.0, radius + 1.0);
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let dx = x as f32 - cx;
+                let dy = y as f32 - cy;
+                let distance = (dx * dx + dy * dy).sqrt();
+                if distance <= radius + 1.5 {
+                    let paint = if distance <= radius {
+                        colour
+                    } else {
+                        BADGE_RING
+                    };
+                    let offset = ((y * SIZE + x) * 4) as usize;
+                    pixels[offset..offset + 4]
+                        .copy_from_slice(&[paint[0], paint[1], paint[2], 255]);
+                }
+            }
+        }
+    }
     if mic {
         let size = SIZE as f32;
         let (cx, cy) = (size - 8.0, size - 8.0);
@@ -150,16 +201,20 @@ fn base_pixels(state: TrayState) -> Vec<u8> {
     pixels
 }
 
-fn icon(state: TrayState, mic: bool) -> Image<'static> {
-    Image::new_owned(icon_rgba_with_mic(state, mic), SIZE, SIZE)
+fn icon(state: TrayState, mic: bool, autonomy: Option<Autonomy>) -> Image<'static> {
+    Image::new_owned(icon_rgba_full(state, mic, autonomy), SIZE, SIZE)
 }
 
-pub fn tooltip_for(state: TrayState, mic: bool) -> String {
+pub fn tooltip_for(state: TrayState, mic: bool, autonomy: Option<Autonomy>) -> String {
+    let mut text = state.tooltip().to_string();
     if mic {
-        format!("{} (microphone on)", state.tooltip())
-    } else {
-        state.tooltip().to_string()
+        text.push_str(" (microphone on)");
     }
+    if let Some(level) = autonomy.filter(|level| *level != Autonomy::Ask) {
+        text.push_str(" - ");
+        text.push_str(level.label());
+    }
+    text
 }
 
 #[cfg(target_os = "linux")]
@@ -192,6 +247,8 @@ pub struct TrayHandles {
     listen: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     widgets: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     ghost: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    lower: Mutex<Option<MenuItem<tauri::Wry>>>,
+    autonomy: Mutex<Option<Autonomy>>,
     state: Mutex<TrayState>,
     mic: AtomicBool,
 }
@@ -204,6 +261,8 @@ impl TrayHandles {
             listen: Mutex::new(None),
             widgets: Mutex::new(None),
             ghost: Mutex::new(None),
+            lower: Mutex::new(None),
+            autonomy: Mutex::new(None),
             state: Mutex::new(TrayState::Connecting),
             mic: AtomicBool::new(false),
         }
@@ -247,6 +306,7 @@ pub fn run_action(app: &AppHandle, action: TrayAction) {
                 service.brief_now();
             }
         }
+        TrayAction::LowerAutonomy => shell::lower_autonomy(app),
         TrayAction::Quit => shell::quit(app),
     }
 }
@@ -283,6 +343,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         wanted.click_through,
         None::<&str>,
     )?;
+    let lower = MenuItem::with_id(app, AUTONOMY, LOWER_LABEL, false, None::<&str>)?;
     let preferences = MenuItem::with_id(app, SETTINGS, "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT, "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
@@ -292,6 +353,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             &summon,
             &presence,
             &brief,
+            &lower,
             &PredefinedMenuItem::separator(app)?,
             &pause,
             &listen,
@@ -303,7 +365,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         ],
     )?;
     let tray = TrayIconBuilder::with_id("jarvis")
-        .icon(icon(TrayState::Connecting, false))
+        .icon(icon(TrayState::Connecting, false, None))
         .tooltip(TrayState::Connecting.tooltip())
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -329,6 +391,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     *handles.listen.lock().unwrap_or_else(|e| e.into_inner()) = Some(listen);
     *handles.widgets.lock().unwrap_or_else(|e| e.into_inner()) = Some(widget_item);
     *handles.ghost.lock().unwrap_or_else(|e| e.into_inner()) = Some(ghost);
+    *handles.lower.lock().unwrap_or_else(|e| e.into_inner()) = Some(lower);
     Ok(())
 }
 
@@ -338,11 +401,29 @@ fn refresh(app: &AppHandle) {
     };
     let state = *handles.state.lock().unwrap_or_else(|e| e.into_inner());
     let mic = handles.mic.load(Ordering::Relaxed);
+    let autonomy = *handles.autonomy.lock().unwrap_or_else(|e| e.into_inner());
     let guard = handles.tray.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(tray) = guard.as_ref() {
-        let _ = tray.set_icon(Some(icon(state, mic)));
-        let _ = tray.set_tooltip(Some(tooltip_for(state, mic)));
+        let _ = tray.set_icon(Some(icon(state, mic, autonomy)));
+        let _ = tray.set_tooltip(Some(tooltip_for(state, mic, autonomy)));
     }
+    drop(guard);
+    let lower = handles.lower.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(item) = lower.as_ref() {
+        let raised = matches!(autonomy, Some(Autonomy::On | Autonomy::Full));
+        let _ = item.set_enabled(raised);
+    }
+}
+
+pub fn set_autonomy(app: &AppHandle, level: Option<Autonomy>) {
+    if let Some(handles) = app.try_state::<TrayHandles>() {
+        let mut current = handles.autonomy.lock().unwrap_or_else(|e| e.into_inner());
+        if *current == level {
+            return;
+        }
+        *current = level;
+    }
+    refresh(app);
 }
 
 pub fn set_state(app: &AppHandle, state: TrayState) {
@@ -411,6 +492,7 @@ mod tests {
                 TrayAction::Summon,
                 TrayAction::Presence,
                 TrayAction::BriefNow,
+                TrayAction::LowerAutonomy,
                 TrayAction::TogglePause,
                 TrayAction::ToggleListening,
                 TrayAction::ToggleWidgets,
@@ -446,8 +528,8 @@ mod tests {
     #[test]
     fn the_mic_dot_changes_the_icon_without_changing_its_size() {
         for state in [TrayState::Idle, TrayState::Busy, TrayState::Offline] {
-            let plain = icon_rgba_with_mic(state, false);
-            let live = icon_rgba_with_mic(state, true);
+            let plain = icon_rgba_full(state, false, None);
+            let live = icon_rgba_full(state, true, None);
             assert_eq!(plain, icon_rgba(state));
             assert_eq!(plain.len(), live.len());
             assert_ne!(plain, live);
@@ -461,8 +543,43 @@ mod tests {
 
     #[test]
     fn the_tooltip_mentions_a_live_microphone() {
-        assert_eq!(tooltip_for(TrayState::Idle, false), "Jarvis: ready");
-        assert!(tooltip_for(TrayState::Idle, true).contains("microphone on"));
+        assert_eq!(tooltip_for(TrayState::Idle, false, None), "Jarvis: ready");
+        assert!(tooltip_for(TrayState::Idle, true, None).contains("microphone on"));
+    }
+
+    #[test]
+    fn the_tooltip_names_a_raised_autonomy_level() {
+        let ask = tooltip_for(TrayState::Idle, false, Some(Autonomy::Ask));
+        assert_eq!(ask, "Jarvis: ready");
+        let on = tooltip_for(TrayState::Idle, false, Some(Autonomy::On));
+        assert_eq!(on, "Jarvis: ready - auto-approve");
+        let full = tooltip_for(TrayState::Busy, true, Some(Autonomy::Full));
+        assert!(full.ends_with("full autonomy") && full.contains("microphone on"));
+    }
+
+    #[test]
+    fn each_autonomy_level_has_its_own_icon() {
+        let ask = icon_rgba_full(TrayState::Idle, false, Some(Autonomy::Ask));
+        assert_eq!(ask, icon_rgba(TrayState::Idle));
+        assert_eq!(ask, icon_rgba_full(TrayState::Idle, false, None));
+        let on = icon_rgba_full(TrayState::Idle, false, Some(Autonomy::On));
+        let full = icon_rgba_full(TrayState::Idle, false, Some(Autonomy::Full));
+        assert_ne!(ask, on);
+        assert_ne!(on, full);
+        assert_ne!(ask, full);
+        let red = full
+            .chunks(4)
+            .filter(|p| p[0] == 255 && p[1] == 45 && p[2] == 85)
+            .count();
+        assert!(red > 80);
+        assert_eq!(full.len(), (SIZE * SIZE * 4) as usize);
+    }
+
+    #[test]
+    fn autonomy_deserialises_from_the_frontend() {
+        let level: Autonomy = serde_json::from_str("\"full\"").unwrap();
+        assert_eq!(level, Autonomy::Full);
+        assert!(serde_json::from_str::<Autonomy>("\"reckless\"").is_err());
     }
 
     #[test]

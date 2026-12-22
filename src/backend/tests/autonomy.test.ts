@@ -112,6 +112,8 @@ test("protocol: connected reports the level, enabling is admin only, switching o
     const admin = await open();
     const idle = await open(weak.key);
     assert.equal(admin.client.connected?.autonomy, "ask");
+    assert.equal(admin.client.connected?.admin, true);
+    assert.equal(idle.client.connected?.admin, false);
     assert.ok(!admin.client.connected?.features.some(f => f.startsWith("autonomy")));
 
     const writerClient = await open(writer.key);

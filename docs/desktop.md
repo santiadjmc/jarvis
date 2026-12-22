@@ -7,12 +7,12 @@ The desktop app lives in `src/desktop`. It is built with Tauri 2, React and Type
 - **Home**: a daily overview with what is coming up (calendar events and scheduled tasks for the next two days), proactive messages from Jarvis, recent chats and server status.
 - **Presence**: a full-window view built around an animated core that reflects what Jarvis is doing: idle, thinking, replying, using a tool, waiting for your approval, an error, or offline. Next to it you see the connection, the reply as it streams, running tools and subagents, a pending approval you can approve or deny (also with A and D), the latest proactive message, a quick input that sends to the current chat, and the clock. Open it from the sidebar or with Ctrl/Cmd+Shift+P.
 - **Summon overlay**: a small always-on-top window you open from anywhere with a global shortcut (Ctrl+Alt+Space by default). Type a message to your current chat or start a new one, watch the reply stream in, and approve or deny a pending action without leaving what you were doing. Esc or clicking away hides it.
-- **System tray**: an icon that shows whether Jarvis is connected, working or waiting for you, with a menu to open the app, summon the overlay, open Presence or Settings, pause notifications and quit.
+- **System tray**: an icon that shows whether Jarvis is connected, working or waiting for you, and whether it is allowed to act on its own, with a menu to open the app, summon the overlay, open Presence or Settings, pause notifications, go back to Ask and quit.
 - **Chat** with streaming markdown and code highlighting, tool approvals, file and image attachments, saved chats with a history sidebar and search, and a speaker button to hear a reply when the server has a speech engine.
 - **Subagents**: active runs with live progress and a cancel button, plus run history.
 - **Models**: providers with health and a connection test, the models behind them, and the fast, deep, subagent and embedding roles (editable with the admin key).
 - **Memory**: stats, search, browse and delete what Jarvis remembers; export all chats to a file or delete them all. Both ask for confirmation first.
-- **Settings**: server address, the "Allow insecure LAN" switch and key re-entry; appearance; system notifications for proactive messages; the summon shortcut, overlay, tray and startup options; full autonomous mode (admin key); the Google account connect flow.
+- **Settings**: server address, the "Allow insecure LAN" switch and key re-entry; appearance; system notifications for proactive messages; the summon shortcut, overlay, tray and startup options; the autonomy level (Ask, Auto-approve or Full, raising it needs the admin key); the Google account connect flow; and About, with the version, update check and release notes.
 
 - **Voice**: talk to Jarvis from the app with a wake word ("Hey Jarvis" by default), push to talk, or both. See [Voice](#voice).
 - **Widgets**: small glanceable tiles (what is next, weather, status, voice, the latest message from Jarvis) in an optional always-on-top window and as a strip on Home and Presence. See [Widgets](#widgets).
@@ -22,7 +22,17 @@ Adding or editing providers and API keys is done with the [CLI](cli.md), not in 
 
 The memory, stats and schedule views need a server that has the `data_stats`, `memories_list`, `memory_delete` and `agenda_get` messages; the weather widget and the weather line in briefings need `weather_get`. Stats, memories and delete need the admin key; the schedule needs history access. Against an older server the app says so instead of failing.
 
-## Requirements
+## Install
+
+Download the installer for your system from the [releases page](https://github.com/santiadjmc/jarvis/releases). Step by step instructions, including the one-time prompt unsigned builds trigger on Windows and macOS, are in [setup](setup.md#desktop-app).
+
+| System | Files |
+| --- | --- |
+| Windows | `Jarvis_<version>_x64-setup.exe` (installer for the current user), `Jarvis_<version>_x64_en-US.msi` |
+| macOS | `Jarvis_<version>_aarch64.dmg` for Apple silicon, `Jarvis_<version>_x64.dmg` for Intel |
+| Linux | `Jarvis_<version>_amd64.AppImage`, `Jarvis_<version>_amd64.deb`, `Jarvis-<version>-1.x86_64.rpm` |
+
+## Requirements for building from source
 
 - Node.js 22.19 or newer.
 - A stable [Rust toolchain](https://rustup.rs).
@@ -71,7 +81,20 @@ In Settings, under "Summon and tray", you can:
 - Launch Jarvis at login.
 - Pause notifications. The same switch is in the tray menu.
 
-The tray icon is cyan when Jarvis is ready, blue while it works, orange when it is waiting for your approval, amber while connecting and grey when offline. Clicking it opens the main window.
+The tray icon is cyan when Jarvis is ready, blue while it works, orange when it is waiting for your approval, amber while connecting and grey when offline. A small amber dot in the corner means Auto-approve is on, and a larger red dot means Full autonomy; the tooltip names the level too. Clicking the icon opens the main window.
+
+## Autonomy
+
+Settings, under Safety, has a three-way control for how freely Jarvis acts. The level lives on the server and applies to every connected device; see [configuration](configuration.md#autonomy).
+
+- **Ask** (the default): Jarvis asks before risky actions like shell commands and file writes.
+- **Auto-approve**: tool calls run without asking. The file, secret and private-network protections stay on.
+- **Full**: nothing asks, and those protections are lifted as well.
+
+Raising the level always asks for confirmation. Full gets a stronger one that spells out the lifted limits and the risk that a prompt injection (instructions hidden in a web page, file or email) could make Jarvis act without asking you, and you have to tick a box to continue. Lowering is never confirmed: it takes one click on Ask, on the level badge in Presence or the overlay, the tray item **Autonomy: back to Ask**, or Ctrl/Cmd+Shift+A.
+
+The current level shows in the Status widget, on Home, in Presence, in the overlay header and in the tray icon and tooltip, and follows changes made from the CLI or another device straight away. Only the admin key can raise the level. With any other key the control is read-only (the server still lets any key go back to Ask), and the admin key itself never reaches the web view.
+
 
 ### How the shortcut is delivered
 
@@ -95,6 +118,8 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
 Then log out and back in (group changes only apply to new sessions) and reopen Jarvis. Most distributions already give the `input` group read access, so the first line is usually all it takes; the rule is there for the ones that do not. The `input` group can read every keyboard on the machine, so add only users you trust. On X11 the shortcut keeps working through the fallback in the meantime. When the shortcut is off or on the fallback, Settings says so.
+
+The `.deb` and `.rpm` packages put the same rule at `/usr/share/doc/jarvis/70-jarvis-input.rules` but do not enable it and never change your groups. To use it, copy it to `/etc/udev/rules.d/`, add yourself to the `input` group and reload udev as above.
 
 The tray needs a status notifier on Linux. GNOME needs the AppIndicator extension. Without a tray the close-to-tray and start-minimized options stay off so the window can never get lost.
 
@@ -158,14 +183,56 @@ The schedule, tasks and unread results come from the server's `agenda_get` and p
 | Ctrl/Cmd+N | New chat |
 | Ctrl/Cmd+K | Search chats |
 | Ctrl/Cmd+Shift+P | Open or leave Presence |
+| Ctrl/Cmd+Shift+A | Go back to Ask autonomy |
 | A / D | Approve or deny a pending action (Presence) |
 | Esc | Stop a running reply (in the main window) |
 | Ctrl/Cmd+Shift+Backspace | Delete the current chat |
+
+## Updates
+
+Settings, under About, shows the version and a link to the release notes. Builds that were signed for auto-update also show **Check for updates**; when a newer version exists, Install and restart downloads it, verifies its signature and restarts Jarvis. Builds without an update key (a local build, a fork) hide the update controls and only offer the link. A `.deb` or `.rpm` install cannot replace itself, so there it points to the releases page; the AppImage, Windows and macOS builds update in place.
+
+## Releasing
+
+For the repository owner. Releases are built by `.github/workflows/release.yml`.
+
+1. Pick the version and keep the three files that carry it in sync:
+
+   ```bash
+   npm run desktop:version 0.2.0
+   ```
+
+   This updates `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `Cargo.lock` and `src-tauri/tauri.conf.json`. Run it without a version to print the current one. CI fails when the files disagree.
+2. Commit the bump and merge it.
+3. Tag the merge commit and push the tag:
+
+   ```bash
+   git tag v0.2.0 && git push origin v0.2.0
+   ```
+
+   The workflow refuses a tag that does not match the version in the files. It builds Windows, macOS (Apple silicon and Intel) and Linux, then creates a **draft** release with the installers and, when update signing is set up, `latest.json`.
+4. Open the draft, write the release notes, and publish it. Publishing is what makes `latest.json` live for the updater.
+
+You can also run the workflow by hand from the Actions tab (Run workflow). That builds every platform and attaches the installers to the run as workflow artifacts. It never creates a release.
+
+### Secrets
+
+Everything is optional. With none of them, the workflow still produces working but unsigned installers and builds without an updater.
+
+| Secret | Turns on |
+| --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `TAURI_UPDATER_PUBKEY` | Auto-update. Generate the pair with `npx tauri signer generate -w jarvis-updater.key` in `src/desktop`: the private key and its password go into the first two, the contents of the `.pub` file into `TAURI_UPDATER_PUBKEY`. Keep the private key safe; clients refuse updates signed by any other key. The private key without the public one fails the build on purpose. |
+| `APPLE_CERTIFICATE` (base64 of a Developer ID Application `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY` (for example `Developer ID Application: Name (TEAMID)`) | Signing the macOS app with the hardened runtime and the microphone entitlement |
+| `APPLE_ID`, `APPLE_PASSWORD` (an app-specific password), `APPLE_TEAM_ID` | Notarizing the signed macOS app, so Gatekeeper opens it without a prompt |
+| `WINDOWS_CERTIFICATE` (base64 of a code signing `.pfx`), `WINDOWS_CERTIFICATE_PASSWORD` | Signing the Windows installers, which reduces SmartScreen warnings |
+
+Add them under Settings, Secrets and variables, Actions. The workflow only reads the ones that exist, and a run summary line says which of auto-update, signing and notarization were on.
 
 ## Layout
 
 - `src/desktop/src`: React app (`screens`, `components`, `state` stores, `lib`).
 - `src/desktop/src-tauri`: Rust side (`connection`, `keychain`, `attachments`, `commands`, plus `hotkey`, `input`, `service`, `overlay`, `tray`, `settings` and `fanout` for the shortcut, overlay and tray, and `voice` for capture, wake word, speech to text, voices and the server speech flow, `widgets` for the widget window, and `briefing` for the briefing clock) and its tests.
+- `src/desktop/scripts`: the version bump and release configuration scripts.
 - `src/desktop/e2e`: harness that runs the app's tests against a real backend.
 
 Tests and checks are in [testing](testing.md). Security notes for the IPC layer are in [security notes](security-notes.md).

@@ -83,7 +83,7 @@ Controls:
 
 - `jarvis autonomy [status|ask|on|full|off]` (`off` is `ask`). `full` asks for confirmation, or `--yes`. A running server notices the change within a couple of seconds, and it applies to the very next tool call, even in the middle of a turn.
 - Over the WebSocket: `config get|set` with key `autonomy` (`ask`, `on` or `full`). Raising the level needs an admin key; lowering it to `ask` is allowed for any connected client, so any device can pull the plug. The older boolean `autoApprove` key still works (`true` means `on`, or stays `full`; `false` means `ask`). Every change is broadcast to all clients as a `config_response`.
-- The `connected` message carries `autonomy` and, when it is not `ask`, a `autonomy:on` or `autonomy:full` entry in `features`, so clients can show an indicator without asking.
+- The `connected` message carries `autonomy` and, when it is not `ask`, a `autonomy:on` or `autonomy:full` entry in `features`, so clients can show an indicator without asking. It also carries `admin`, true when the connecting key is an admin key, so a client can show the control read-only for other keys.
 - Only admin keys get autonomy; other keys always ask.
 
 ## Local MCP servers
