@@ -55,7 +55,11 @@ abstract class BriefingPlatform {
 }
 
 class LocalNotificationsPlatform implements BriefingPlatform {
-  static bool get _supported => !kIsWeb && Platform.isAndroid;
+  LocalNotificationsPlatform({@visibleForTesting bool? supported}) : _forced = supported;
+
+  final bool? _forced;
+
+  bool get _supported => _forced ?? (!kIsWeb && Platform.isAndroid);
 
   AndroidFlutterLocalNotificationsPlugin? get _android =>
       NotificationsHub.plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../protocol/jarvis_protocol.dart';
@@ -164,7 +164,7 @@ class SubagentCardBody extends StatelessWidget {
         color: JarvisColors.void_,
         accentColor: run.isActive ? JarvisColors.cyanDim : null,
         padding: const EdgeInsets.all(10),
-        bevel: JarvisRadius.md,
+        radius: JarvisRadius.md,
         child: SizedBox(
           width: double.infinity,
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

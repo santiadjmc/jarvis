@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart' hide ConnectionState;
+import 'package:material_ui/material_ui.dart' hide ConnectionState;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../autonomy/autonomy_controller.dart';
@@ -9,11 +9,12 @@ import '../../chat/chat_controller.dart';
 import '../../chat/proactive_controller.dart';
 import '../../chat/sessions_controller.dart';
 import '../../core/app_config.dart';
+import '../../core/app_info.dart';
 import '../../home/agenda_controller.dart';
 import '../../home/google_status.dart';
 import '../../home/weather_controller.dart';
 import '../../models/models_controller.dart';
-import '../../protocol/jarvis_protocol.dart' show Autonomy;
+import '../../protocol/jarvis_protocol.dart' show Autonomy, ProviderHealthState;
 import '../../services/ws/connection_controller.dart';
 import '../../subagents/subagent_controller.dart';
 import '../autonomy/autonomy_control.dart';
@@ -108,7 +109,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final now = _now;
     return Scaffold(
       appBar: AppBar(
-        title: const Row(mainAxisSize: MainAxisSize.min, children: [ReactorCore(size: 22), SizedBox(width: 10), Flexible(child: Text('HOME', overflow: TextOverflow.ellipsis))]),
+        title: Row(mainAxisSize: MainAxisSize.min, children: [HoloCore(size: 24, state: coreStateFor(connection, busy: working)), const SizedBox(width: 10), const Flexible(child: Text('HOME', overflow: TextOverflow.ellipsis))]),
         actions: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: JarvisSpace.xs),
@@ -214,7 +215,7 @@ class HomeCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(children: [
-            Expanded(child: Semantics(header: true, child: Text(title.toUpperCase(), style: JarvisText.monoSmall.copyWith(color: JarvisColors.cyan, letterSpacing: 1.2)))),
+            Expanded(child: Semantics(header: true, child: Text(title.toUpperCase(), style: JarvisText.overline))),
             ?action,
           ]),
           const SizedBox(height: JarvisSpace.md),
@@ -226,13 +227,21 @@ class HomeCard extends StatelessWidget {
 }
 
 class _Empty extends StatelessWidget {
-  const _Empty(this.text, {this.color = JarvisColors.inkMuted});
+  const _Empty(this.text, {this.color = JarvisColors.inkMuted, this.icon = Icons.check_circle_outline});
 
   final String text;
   final Color color;
+  final IconData icon;
 
   @override
-  Widget build(BuildContext context) => Text(text, style: JarvisText.bodySmall.copyWith(color: color));
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: JarvisSpace.xs),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: JarvisSpace.md),
+          Expanded(child: Text(text, style: JarvisText.bodySmall.copyWith(color: color))),
+        ]),
+      );
 }
 
 class AgendaRow {
@@ -281,13 +290,13 @@ class ComingUpCard extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (agenda.unsupported)
-            const _Empty('This server is too old to share your schedule. Update the Jarvis server to see it here.', color: JarvisColors.amber)
+            const _Empty('This server is too old to share your schedule. Update the Jarvis server to see it here.', color: JarvisColors.amber, icon: Icons.system_update_alt)
           else if (agenda.error != null && !agenda.loaded || (agenda.error != null && rows.isEmpty))
-            _Empty(agenda.error!, color: JarvisColors.danger)
+            _Empty(agenda.error!, color: JarvisColors.danger, icon: Icons.error_outline)
           else if (!agenda.loaded)
             const Center(child: Padding(padding: EdgeInsets.all(JarvisSpace.sm), child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))))
           else if (rows.isEmpty)
-            const _Empty('Nothing scheduled for the next two days.'),
+            const _Empty('Nothing scheduled for the next two days.', icon: Icons.event_available_outlined),
           for (final r in shown)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
@@ -355,10 +364,10 @@ class WeatherCard extends ConsumerWidget {
               ],
             )
           : state.unsupported
-              ? const _Empty('This server is too old to share the weather. Update the Jarvis server to see it here.', color: JarvisColors.amber)
+              ? const _Empty('This server is too old to share the weather. Update the Jarvis server to see it here.', color: JarvisColors.amber, icon: Icons.system_update_alt)
               : state.error != null
-                  ? _Empty(state.error!)
-                  : const _Empty('Loading the weather…'),
+                  ? _Empty(state.error!, color: JarvisColors.danger, icon: Icons.cloud_off_outlined)
+                  : const _Empty('Loading the weather…', icon: Icons.cloud_queue),
     );
   }
 }
@@ -378,7 +387,7 @@ class FromJarvisCard extends ConsumerWidget {
       title: unread > 0 ? 'From Jarvis · $unread new' : 'From Jarvis',
       action: TextButton(key: const ValueKey('open-jarvis-chat'), onPressed: onOpen, child: const Text('Open')),
       child: proactive.recent.isEmpty
-          ? const _Empty('No new messages. Reminders and scheduled results show up here.')
+          ? const _Empty('No new messages. Reminders and scheduled results show up here.', icon: Icons.inbox_outlined)
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -425,7 +434,7 @@ class RecentChatsCard extends ConsumerWidget {
       title: 'Recent chats',
       action: TextButton.icon(key: const ValueKey('home-new-chat'), onPressed: onNew, icon: const Icon(Icons.add, size: 16), label: const Text('New chat')),
       child: items.isEmpty
-          ? _Empty(sessions.loaded ? 'No chats yet. Start one.' : 'Loading your chats…')
+          ? _Empty(sessions.loaded ? 'No chats yet. Start one.' : 'Loading your chats…', icon: Icons.chat_bubble_outline)
           : Column(
               children: [
                 for (final s in items)
@@ -466,6 +475,7 @@ class StatusCard extends ConsumerWidget {
     final autonomy = ref.watch(autonomyViewProvider);
     final google = ref.watch(googleStatusProvider);
     final cfg = ref.watch(settingsControllerProvider);
+    final serverVersion = ref.watch(serverVersionProvider).asData?.value;
     final presentation = connectionPresentation(connection);
     final roles = models.roles;
     String modelText(String? ref) {
@@ -493,6 +503,14 @@ class StatusCard extends ConsumerWidget {
         children: [
           row('Connection', HudReadout(label: presentation.label, color: presentation.color), key: const ValueKey('status-connection')),
           if (cfg.host.isNotEmpty) row('Server', Text(cfg.host, style: JarvisText.mono, overflow: TextOverflow.ellipsis)),
+          if (serverVersion != null) row('Server version', Text(serverVersion, style: JarvisText.mono), key: const ValueKey('status-server-version')),
+          for (final provider in models.providers)
+            if (provider.health.detail != null)
+              row(
+                provider.id,
+                Text(provider.health.detail!, style: JarvisText.monoSmall.copyWith(color: provider.health.state == ProviderHealthState.down ? JarvisColors.danger : JarvisColors.cyanBright), textAlign: TextAlign.right, maxLines: 2, overflow: TextOverflow.ellipsis),
+                key: ValueKey('status-provider-${provider.id}'),
+              ),
           row('Fast model', Text(modelText(roles?.fast), style: JarvisText.label, overflow: TextOverflow.ellipsis), key: const ValueKey('status-fast')),
           row('Deep model', Text(modelText(roles?.deep), style: JarvisText.label, overflow: TextOverflow.ellipsis), key: const ValueKey('status-deep')),
           row('Subagents', Text(running == 0 ? 'None running' : '$running running', style: JarvisText.label), key: const ValueKey('status-subagents')),

@@ -471,19 +471,28 @@ class ConnectedMessage extends ServerMessage {
 enum ProviderHealthState { ok, down, disabled, unknown }
 
 class ProviderHealth {
-  const ProviderHealth({this.state = ProviderHealthState.unknown, this.latencyMs, this.modelCount, this.error});
+  const ProviderHealth({this.state = ProviderHealthState.unknown, this.latencyMs, this.modelCount, this.error, this.detail});
 
   final ProviderHealthState state;
   final int? latencyMs;
   final int? modelCount;
   final String? error;
+  final String? detail;
 
   factory ProviderHealth.fromJson(Map<String, dynamic> json) => ProviderHealth(
         state: ProviderHealthState.values.asNameMap()[json['state']] ?? ProviderHealthState.unknown,
         latencyMs: (json['latencyMs'] as num?)?.toInt(),
         modelCount: (json['modelCount'] as num?)?.toInt(),
         error: json['error'] as String?,
+        detail: _cleanDetail(json['detail']),
       );
+
+  static String? _cleanDetail(Object? value) {
+    if (value is! String) return null;
+    final text = value.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (text.isEmpty) return null;
+    return text.length > 120 ? '${text.substring(0, 119)}…' : text;
+  }
 }
 
 class ProviderInfo {

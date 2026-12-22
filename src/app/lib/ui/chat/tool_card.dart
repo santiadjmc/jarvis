@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../chat/chat_controller.dart';
@@ -53,7 +53,7 @@ class _ToolCardState extends ConsumerState<ToolCard> {
         color: JarvisColors.void_,
         accentColor: pending ? JarvisColors.amber : null,
         padding: const EdgeInsets.all(10),
-        bevel: JarvisRadius.md,
+        radius: JarvisRadius.md,
         child: SizedBox(
           width: double.infinity,
           child: Column(

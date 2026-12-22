@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/app_config.dart';
 import '../services/ws/connection_controller.dart';
+import 'chat/connection_badge.dart' show coreStateFor;
 import 'server_address.dart';
 import 'theme/jarvis_theme.dart';
 
@@ -86,12 +87,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                ReactorCore(
-                  size: 88,
-                  active: connected,
-                  color: connected ? JarvisColors.signal : JarvisColors.cyan,
-                  icon: connected ? Icons.check : null,
-                ),
+                Center(child: HoloCore(size: 96, state: coreStateFor(connection))),
                 const SizedBox(height: 28),
                 const Text(
                   'JARVIS',

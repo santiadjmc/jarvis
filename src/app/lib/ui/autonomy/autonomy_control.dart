@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../autonomy/autonomy_controller.dart';
@@ -178,7 +178,11 @@ class AutonomyControl extends ConsumerWidget {
             : view.readOnly
                 ? 'This key can see the level but not raise it. Raising needs the admin key.'
                 : autonomyInfo(level).summary;
-    final accent = level == null ? JarvisColors.inkMuted : autonomyColor(level);
+    final accent = switch (level) {
+      null => JarvisColors.inkMuted,
+      Autonomy.ask => JarvisColors.cyan,
+      _ => autonomyColor(level),
+    };
     return Column(
       key: const ValueKey('autonomy-control'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -192,19 +196,24 @@ class AutonomyControl extends ConsumerWidget {
           onSelectionChanged: ui.busy ? null : (set) => set.isEmpty ? null : _choose(context, ref, view, set.first),
           style: ButtonStyle(
             visualDensity: VisualDensity.standard,
+            padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 6)),
+            textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: JarvisType.display, fontSize: 13, fontWeight: FontWeight.w600)),
+            shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(JarvisRadius.md))),
+            side: WidgetStateProperty.resolveWith((states) =>
+                BorderSide(color: states.contains(WidgetState.selected) ? accent.withValues(alpha: 0.7) : JarvisColors.hairline)),
             foregroundColor: WidgetStateProperty.resolveWith((states) {
               if (states.contains(WidgetState.disabled)) return JarvisColors.inkFaint;
-              return states.contains(WidgetState.selected) ? JarvisColors.void_ : JarvisColors.ink;
+              return states.contains(WidgetState.selected) ? accent : JarvisColors.ink;
             }),
             backgroundColor: WidgetStateProperty.resolveWith((states) =>
-                states.contains(WidgetState.selected) ? accent : JarvisColors.panelRaised),
+                states.contains(WidgetState.selected) ? accent.withValues(alpha: 0.16) : JarvisColors.panel),
           ),
           segments: [
             for (final info in autonomyLevels)
               ButtonSegment<Autonomy>(
                 value: info.level,
                 enabled: !ui.busy && view.connected && (view.canChoose(info.level) || info.level == level),
-                label: Text(info.label, key: ValueKey('autonomy-${info.level.name}')),
+                label: FittedBox(fit: BoxFit.scaleDown, child: Text(info.label, key: ValueKey('autonomy-${info.level.name}'), maxLines: 1, softWrap: false)),
               ),
           ],
         ),

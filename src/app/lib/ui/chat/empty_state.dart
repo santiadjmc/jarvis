@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../theme/jarvis_theme.dart';
 
@@ -16,7 +16,7 @@ class ChatEmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ReactorCore(size: 64, color: online ? JarvisColors.cyan : JarvisColors.inkFaint),
+            HoloCore(size: 72, state: online ? CoreState.idle : CoreState.offline),
             const SizedBox(height: 20),
             Text(online ? 'Connected to Jarvis' : 'Waiting for connection', style: JarvisText.heading),
             const SizedBox(height: 6),

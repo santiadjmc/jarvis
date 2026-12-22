@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart' hide ConnectionState;
+import 'package:material_ui/material_ui.dart' hide ConnectionState;
 
 import '../../services/ws/connection_controller.dart';
 import '../theme/jarvis_theme.dart';
@@ -24,6 +24,13 @@ Color latencyColor(int latencyMs) {
     case ConnectionStatus.disconnected:
       return (label: 'OFFLINE', color: JarvisColors.danger, semantics: 'Offline');
   }
+}
+
+CoreState coreStateFor(ConnectionState c, {bool busy = false, bool speaking = false}) {
+  if (c.status == ConnectionStatus.disconnected) return CoreState.offline;
+  if (c.status != ConnectionStatus.connected) return CoreState.thinking;
+  if (speaking) return CoreState.speaking;
+  return busy ? CoreState.thinking : CoreState.idle;
 }
 
 /// Status readout for the app bar. Announced to screen readers on change.

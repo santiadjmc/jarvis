@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart' hide ConnectionState;
+import 'package:material_ui/material_ui.dart' hide ConnectionState;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/data_controller.dart';
@@ -209,7 +209,7 @@ class _Note extends StatelessWidget {
       child: HudPanel(
         color: panel,
         borderColor: color.withValues(alpha: 0.5),
-        bevel: 6,
+        radius: 6,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -402,7 +402,7 @@ class MemoryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final created = DateTime.fromMillisecondsSinceEpoch(memory.createdAt);
     return HudPanel(
-      bevel: 6,
+      radius: 6,
       padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,

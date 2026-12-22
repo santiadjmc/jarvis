@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -119,9 +119,10 @@ class _UserBubbleState extends State<UserBubble> {
         label: 'You, ${formatClock(m.createdAt)}',
         child: HudPanel(
           margin: const EdgeInsets.only(left: 48),
-          color: JarvisColors.panelRaised,
+          color: const Color(0xFF0F2740),
+          borderColor: JarvisColors.cyan.withValues(alpha: 0.3),
           padding: const EdgeInsets.symmetric(horizontal: JarvisSpace.lg, vertical: 11),
-          bevel: JarvisRadius.bubble,
+          radius: JarvisRadius.bubble,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             mainAxisSize: MainAxisSize.min,
