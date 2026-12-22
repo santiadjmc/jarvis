@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -28,7 +28,7 @@ class JarvisMarkdown extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final sheet = MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+    final sheet = MarkdownStyleSheet(
       p: JarvisText.body,
       a: const TextStyle(color: JarvisColors.cyan, decoration: TextDecoration.underline, decorationColor: JarvisColors.cyanDim),
       h1: JarvisText.title,

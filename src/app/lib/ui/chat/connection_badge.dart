@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart' hide ConnectionState;
+import 'package:material_ui/material_ui.dart' hide ConnectionState;
 
 import '../../services/ws/connection_controller.dart';
 import '../theme/jarvis_theme.dart';
