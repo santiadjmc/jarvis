@@ -13,7 +13,7 @@ Chat, voice, tools, memory, and device control, all wired to the model you choos
 
 </div>
 
-Jarvis is a self-hosted AI assistant. A TypeScript server talks to any OpenAI-compatible model endpoint (Ollama by default) and serves two clients over a WebSocket: a Tauri 2 + React desktop app for Windows, macOS and Linux, and a Flutter app for mobile.
+Jarvis is a self-hosted AI assistant. A TypeScript server talks to any OpenAI-compatible model endpoint (Ollama by default) and serves two clients over a WebSocket: a Tauri 2 + React desktop app for Windows, macOS and Linux, and a Flutter app for Android.
 
 No hosted Jarvis service. No telemetry. No account. Just your machine, your model, and your data.
 
@@ -33,7 +33,7 @@ No hosted Jarvis service. No telemetry. No account. Just your machine, your mode
 ┌──────────────────────────┐  WebSocket / JSON (Bearer key)  ┌──────────────────────────┐
 │  Clients                 │ ◄──── wss:// or ws:// /ws ────► │  TypeScript server       │
 │  Tauri + React (desktop) │                                 │  Express + ws            │
-│  Flutter (mobile)        │                                 │  AI orchestrator         │
+│  Flutter (Android)       │                                 │  AI orchestrator         │
 └──────────────────────────┘                                 │  tools · memory · tasks  │
                                                              └────────────┬─────────────┘
                                                                           │
@@ -74,7 +74,7 @@ npm run desktop:dev
 
 On first launch, enter the server address and your master key. The key goes to the system keychain and never reaches the web view. `npm run desktop:build` builds an installable bundle.
 
-### 3. Mobile app
+### 3. Android app
 
 ```bash
 cd src/app

@@ -1,6 +1,6 @@
 # Desktop app
 
-The desktop app lives in `src/desktop`. It is built with Tauri 2, React and TypeScript, with a Rust side for networking and secrets, and runs on Windows, macOS and Linux. It replaces the Flutter desktop build; Flutter is now the [mobile client](mobile.md).
+The desktop app lives in `src/desktop`. It is built with Tauri 2, React and TypeScript, with a Rust side for networking and secrets, and runs on Windows, macOS and Linux. Flutter is the [mobile client](mobile.md).
 
 ## What works today
 

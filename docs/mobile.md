@@ -1,8 +1,6 @@
 # Mobile app (Flutter)
 
-The Flutter client in `src/app` is the mobile client. It has chat, voice input, settings, setup and the device-side tools the server can call (SMS, calls, contacts, location, notifications, clipboard, app launching and accessibility actions, gated by capability). For desktop, use the [Tauri app](desktop.md).
-
-The Flutter project still contains a Linux runner (`src/app/linux`). The desktop app above is the supported desktop client.
+The Flutter client in `src/app` is the mobile client. It has chat, voice input, settings, setup and the device-side tools the server can call (SMS, calls, contacts, location, notifications, clipboard, app launching and accessibility actions, gated by capability). It is Android only; for desktop, use the [Tauri app](desktop.md).
 
 ## Requirements
 
@@ -22,11 +20,7 @@ The client uses encrypted `wss://` by default, but the stock server only speaks 
 
 ## Voice
 
-Speech-to-text runs in the client: Android uses the platform recognizer (`speech_to_text`), and Linux uses on-device Whisper (`whisper_ggml`, which downloads the `base.en` model on first use). The server does not need Whisper. Server-side engines are optional, see [configuration](configuration.md#voice-server-stt-and-tts).
-
-## Linux runner
-
-If you build the Linux runner, the app stores the API key with libsecret. Building needs `libsecret-1-dev` (`sudo apt install libsecret-1-dev` on Debian/Ubuntu), and running needs `libsecret-1-0` plus a keyring such as GNOME Keyring or KWallet. If the keyring is locked or missing, the app falls back to its regular preferences file after a short timeout.
+Speech-to-text runs in the client: Android uses the platform recognizer (`speech_to_text`). The server does not need Whisper. Server-side engines are optional, see [configuration](configuration.md#voice-server-stt-and-tts).
 
 ## Checks
 

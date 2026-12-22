@@ -32,9 +32,9 @@ npm run dev
 
 All settings are documented in [docs/configuration.md](docs/configuration.md).
 
-### Flutter mobile app
+### Flutter Android app
 
-Install Flutter (stable channel, Dart 3.13.2 or newer).
+Install Flutter (stable channel, Dart 3.13.2 or newer) and an Android SDK. The Flutter app targets Android only; desktop is the Tauri app below.
 
 ```bash
 cd src/app

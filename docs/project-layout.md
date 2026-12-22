@@ -23,7 +23,7 @@
 │   ├── src/                React and TypeScript UI (screens, components, state, lib)
 │   ├── src-tauri/          Rust side (connection, keychain, attachments, commands, tests)
 │   └── e2e/                backend harness for the Rust end-to-end test
-├── src/app/                Flutter mobile client
+├── src/app/                Flutter Android client
 │   ├── lib/chat/           chat state
 │   ├── lib/core/           app config and settings migration
 │   ├── lib/protocol/       WebSocket protocol types
