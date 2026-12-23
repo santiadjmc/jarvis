@@ -73,7 +73,7 @@ export class VoiceRegistry {
             new PiperTts(),
             new SherpaTts({ model: text(env, "TTS_SHERPA_MODEL", DEFAULT_TTS_MODEL), speaker: Math.floor(Number(env.TTS_SHERPA_SPEAKER) || 0), speed, env }),
             new OpenAiCompatibleTts({ baseUrl: text(env, "TTS_OPENAI_BASE_URL"), apiKey: text(env, "TTS_OPENAI_API_KEY"), model: text(env, "TTS_OPENAI_MODEL"), voice: text(env, "TTS_OPENAI_VOICE", "alloy"), speed }),
-            new ElevenLabsTts({ apiKey: text(env, "TTS_ELEVENLABS_API_KEY"), voiceId: text(env, "TTS_ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM"), model: text(env, "TTS_ELEVENLABS_MODEL", "eleven_flash_v2_5") }),
+            new ElevenLabsTts({ apiKey: text(env, "TTS_ELEVENLABS_API_KEY"), voiceId: text(env, "TTS_ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM"), model: text(env, "TTS_ELEVENLABS_MODEL", "eleven_flash_v2_5"), transport: text(env, "TTS_ELEVENLABS_STREAMING", "ws").toLowerCase() === "http" ? "http" : "ws" }),
         ];
     }
 

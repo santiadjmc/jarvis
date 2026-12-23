@@ -6,7 +6,7 @@ import { cleanForSpeech, splitChunks } from "./TtsService";
 import { estimateSpeechMs, extractFirstChunk, extractSentences, spokenWords } from "./chunking";
 import { MAX_TTS_CHARS } from "./limits";
 import { detectLanguage, pickVoice } from "./language";
-import type { TtsEngine, TtsVoice } from "./types";
+import type { StreamingSynthesis, TtsEngine, TtsVoice } from "./types";
 
 const MAX_FRAME_BYTES = 16384;
 const MAX_BUFFERED_BYTES = 1024 * 1024;
@@ -46,6 +46,23 @@ interface CachedFiller {
     voice?: string;
 }
 
+interface SentText {
+    text: string;
+    filler: boolean;
+    message: number;
+}
+
+interface StreamState {
+    open: Promise<StreamingSynthesis | null>;
+    pump: Promise<void>;
+    sends: Promise<void>;
+    sent: SentText[];
+    chars: number;
+    alignedChars: number;
+    entry: number;
+    failed: boolean;
+}
+
 const fillerCache = new Map<string, CachedFiller>();
 
 function sleep(ms: number): Promise<void> {
@@ -68,6 +85,9 @@ export class SpeechSession {
     private firstChunkSent = false;
     private voiceList: Promise<TtsVoice[]> | null = null;
     private segments: Segment[] = [];
+    private stream: StreamState | null = null;
+    private replay: Promise<void> = Promise.resolve();
+    private streamDisabled = false;
     private message = 0;
     private queuedSpeech = 0;
     private lastAudioAt = 0;
@@ -101,7 +121,8 @@ export class SpeechSession {
     }
 
     get hasQueuedSpeech(): boolean {
-        return this.queuedSpeech > 0 || this.pending.trim().length > 0;
+        const streaming = !!this.stream && !this.stream.failed && this.stream.chars > this.stream.alignedChars;
+        return this.queuedSpeech > 0 || this.pending.trim().length > 0 || streaming;
     }
 
     get speakingFor(): number {
@@ -165,10 +186,15 @@ export class SpeechSession {
         if (cleaned) this.enqueueClean(cleaned, false);
     }
 
+    private get streamable(): boolean {
+        return !this.streamDisabled && typeof this.engine.openStream === "function" && this.options.format === "pcm_s16le";
+    }
+
     private enqueueClean(text: string, filler: boolean): void {
         if (!filler && !this.firstChunkAt) this.firstChunkAt = Date.now();
+        if (this.streamable && this.sendOverStream(text, filler)) return;
         this.queuedSpeech++;
-        this.tail = this.tail.then(() => this.speak(text, filler)).catch((err) => this.fail(err)).finally(() => { this.queuedSpeech--; });
+        this.tail = this.tail.then(() => this.replay).then(() => this.speak(text, filler)).catch((err) => this.fail(err)).finally(() => { this.queuedSpeech--; });
     }
 
     finish(): void {
@@ -177,7 +203,131 @@ export class SpeechSession {
         this.pending = "";
         if (rest.trim()) this.enqueue(rest);
         this.finishing = true;
-        this.tail = this.tail.then(() => this.close(false));
+        this.tail = this.tail.then(() => this.finishStream()).then(() => this.close(false));
+    }
+
+    private async finishStream(): Promise<void> {
+        const state = this.stream;
+        if (!state || state.failed) return;
+        await state.sends;
+        const handle = await state.open;
+        if (handle) handle.end();
+        await state.pump;
+        await this.replay;
+    }
+
+    private sendOverStream(text: string, filler: boolean): boolean {
+        let state = this.stream;
+        if (state?.failed) return false;
+        if (!state) {
+            const fresh: StreamState = { open: Promise.resolve(null), pump: Promise.resolve(), sends: Promise.resolve(), sent: [], chars: 0, alignedChars: 0, entry: 0, failed: false };
+            fresh.open = this.openUpstream(fresh);
+            fresh.pump = fresh.open.then(handle => (handle ? this.pump(handle, fresh) : undefined));
+            this.stream = fresh;
+            state = fresh;
+        }
+        state.sent.push({ text, filler, message: this.message });
+        state.chars += text.length + 1;
+        const target = state;
+        target.sends = target.sends.then(async () => {
+            const handle = await target.open;
+            if (handle && !target.failed) handle.send(text);
+        });
+        return true;
+    }
+
+    private async openUpstream(state: StreamState): Promise<StreamingSynthesis | null> {
+        try {
+            const language = this.options.language;
+            const voice = this.options.voice ?? await this.voiceFor(language);
+            const handle = await this.engine.openStream!({ voice, language, format: this.options.format, sampleRate: this.options.sampleRate, signal: this.abort.signal });
+            if (!handle) {
+                this.fallBackToRequests(state, null);
+                return null;
+            }
+            return handle;
+        } catch (err) {
+            this.fallBackToRequests(state, err);
+            return null;
+        }
+    }
+
+    private fallBackToRequests(state: StreamState, err: unknown): void {
+        if (this.abort.signal.aborted || state.failed) return;
+        if (this.started) {
+            if (err) this.fail(err);
+            return;
+        }
+        if (err) Log.warn("Streaming speech failed, falling back to per-sentence requests", { requestId: this.requestId, engine: this.engine.id, error: err instanceof Error ? err.message : String(err) });
+        state.failed = true;
+        this.streamDisabled = true;
+        const items = [...state.sent];
+        this.replay = (async () => {
+            for (const item of items) {
+                if (this.abort.signal.aborted) return;
+                await this.speak(item.text, item.filler);
+            }
+        })().catch(error => this.fail(error));
+    }
+
+    private async pump(handle: StreamingSynthesis, state: StreamState): Promise<void> {
+        const signal = this.abort.signal;
+        try {
+            for await (const item of handle.audio) {
+                if (signal.aborted) return;
+                const entry = state.sent[Math.min(state.entry, state.sent.length - 1)];
+                const aligned = item.text;
+                const text = aligned ?? entry?.text ?? "";
+                const segment: Segment = { text: text.trim(), filler: entry?.filler ?? false, message: entry?.message ?? this.message, bytes: 0, sampleRate: handle.sampleRate, pcm: handle.format === "pcm_s16le", finished: true };
+                this.segments.push(segment);
+                if (aligned) {
+                    state.alignedChars += aligned.length;
+                    let covered = 0;
+                    state.entry = 0;
+                    for (const sent of state.sent) {
+                        covered += sent.text.length + 1;
+                        if (covered > state.alignedChars) break;
+                        state.entry++;
+                    }
+                } else {
+                    state.entry = Math.min(state.entry + 1, state.sent.length);
+                    state.alignedChars = state.sent.slice(0, state.entry).reduce((n, t) => n + t.text.length + 1, 0);
+                }
+                if (!this.started) {
+                    this.started = true;
+                    this.sendJson({ type: "tts_start", id: uuid(), requestId: this.requestId, format: handle.format, sampleRate: handle.sampleRate, engine: this.engine.id, ...(handle.voice ? { voice: handle.voice } : {}) });
+                }
+                if (!(await this.emitAudio(item.audio, segment, segment.filler))) return;
+            }
+            if (state.alignedChars < state.chars) state.alignedChars = state.chars;
+        } catch (err) {
+            this.fallBackToRequests(state, err);
+        }
+    }
+
+    private async emitAudio(chunk: Uint8Array, segment: Segment, filler: boolean): Promise<boolean> {
+        const signal = this.abort.signal;
+        for (let offset = 0; offset < chunk.length; offset += MAX_FRAME_BYTES) {
+            if (signal.aborted) return false;
+            await this.waitForDrain();
+            if (signal.aborted) return false;
+            const payload = chunk.subarray(offset, offset + MAX_FRAME_BYTES);
+            if (!connectionManager.send(this.clientId, Buffer.from(encodeAudioFrame({ requestId: this.requestId, seq: this.seq++, payload })))) {
+                this.abort.abort();
+                return false;
+            }
+            segment.bytes += payload.length;
+            this.lastAudioAt = Date.now();
+            if (!this.firstAudioAt) {
+                this.firstAudioAt = this.lastAudioAt;
+                if (!filler) this.firstContentAudioAt = this.lastAudioAt;
+                this.onFirstAudio?.({ at: this.firstAudioAt, filler });
+            } else if (!filler && !this.firstContentAudioAt) {
+                this.firstContentAudioAt = this.lastAudioAt;
+                this.onFirstAudio?.({ at: this.firstContentAudioAt, filler: false });
+            }
+        }
+        return true;
     }
 
     cancel(playedMs?: number): string {
@@ -241,26 +391,7 @@ export class SpeechSession {
         for await (const chunk of stream.chunks) {
             if (signal.aborted) break;
             if (filler && !cached) collected.push(chunk);
-            for (let offset = 0; offset < chunk.length; offset += MAX_FRAME_BYTES) {
-                if (signal.aborted) return;
-                await this.waitForDrain();
-                if (signal.aborted) return;
-                const payload = chunk.subarray(offset, offset + MAX_FRAME_BYTES);
-                if (!connectionManager.send(this.clientId, Buffer.from(encodeAudioFrame({ requestId: this.requestId, seq: this.seq++, payload })))) {
-                    this.abort.abort();
-                    return;
-                }
-                segment.bytes += payload.length;
-                this.lastAudioAt = Date.now();
-                if (!this.firstAudioAt) {
-                    this.firstAudioAt = this.lastAudioAt;
-                    if (!filler) this.firstContentAudioAt = this.lastAudioAt;
-                    this.onFirstAudio?.({ at: this.firstAudioAt, filler });
-                } else if (!filler && !this.firstContentAudioAt) {
-                    this.firstContentAudioAt = this.lastAudioAt;
-                    this.onFirstAudio?.({ at: this.firstContentAudioAt, filler: false });
-                }
-            }
+            if (!(await this.emitAudio(chunk, segment, filler))) return;
         }
         segment.finished = true;
         if (filler && !cached && collected.length && !signal.aborted) {

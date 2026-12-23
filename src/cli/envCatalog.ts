@@ -137,6 +137,7 @@ export const ENV_SPECS: EnvSpec[] = [
     { key: "TTS_ELEVENLABS_API_KEY", group: G.tts, type: "secret", secret: true, description: "ElevenLabs API key (cloud engine, only active when set)", optional: true },
     { key: "TTS_ELEVENLABS_VOICE_ID", group: G.tts, type: "string", description: "ElevenLabs voice id", default: "21m00Tcm4TlvDq8ikWAM" },
     { key: "TTS_ELEVENLABS_MODEL", group: G.tts, type: "string", description: "ElevenLabs model id", default: "eleven_flash_v2_5" },
+    { key: "TTS_ELEVENLABS_STREAMING", group: G.tts, type: "enum", options: ["ws", "http"], description: "ElevenLabs transport for spoken replies: ws keeps one websocket open per reply and sends each clause as it is written (lowest latency), http makes one request per sentence", default: "ws" },
     b("JARVIS_VOICE_FILLERS", G.voice, "Speak a short in-character line (\"One moment, sir.\") when a spoken answer would otherwise start late or a tool is running; never in text-only chats", "true"),
     i("JARVIS_VOICE_FILLER_MS", G.voice, "How long a spoken turn may stay silent before the first filler (ms)", "900", 0),
     i("JARVIS_VOICE_TOOL_FILLER_MS", G.voice, "How long a tool may run in silence before a tool-aware filler (ms)", "700", 0),
