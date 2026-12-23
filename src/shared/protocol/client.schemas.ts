@@ -110,6 +110,7 @@ export const DeviceHelloMessageSchema = z.object({
     deviceName: z.string().max(80).optional(),
     deviceType: z.string().max(32).optional(),
     capabilities: z.array(z.string().max(64)).max(64).optional(),
+    features: z.array(z.string().max(32)).max(16).optional(),
 });
 
 export const ToolExecuteResultMessageSchema = z.object({
@@ -269,6 +270,36 @@ export const BargeInMessageSchema = z.object({
     playedMs: z.number().int().min(0).max(3_600_000).optional(),
 });
 
+export const AlertAckActionSchema = z.enum(["ack", "snooze", "dismiss", "open"]);
+
+export const AlertAckMessageSchema = z.object({
+    type: z.literal("alert_ack"),
+    id: z.string().uuid(),
+    ids: z.array(z.string().min(1).max(100)).min(1).max(50),
+    action: AlertAckActionSchema,
+    snoozeMs: z.number().int().min(60_000).max(7 * 24 * 60 * 60 * 1000).optional(),
+});
+
+export const AlertShownMessageSchema = z.object({
+    type: z.literal("alert_shown"),
+    id: z.string().uuid(),
+    alertId: z.string().min(1).max(100),
+});
+
+export const DevicePresenceStateSchema = z.enum(["active", "idle", "locked", "background"]);
+
+export const DevicePresenceMessageSchema = z.object({
+    type: z.literal("device_presence"),
+    id: z.string().uuid(),
+    state: DevicePresenceStateSchema,
+    focused: z.boolean(),
+    idleMs: z.number().int().min(0).max(30 * 24 * 60 * 60 * 1000),
+    dnd: z.boolean(),
+    screenOn: z.boolean().optional(),
+    charging: z.boolean().optional(),
+    battery: z.number().min(0).max(100).optional(),
+});
+
 export const ClientMessageSchema = z.discriminatedUnion("type", [
     ChatMessageSchema,
     SttStartMessageSchema,
@@ -301,6 +332,8 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     MemoryDeleteMessageSchema,
     AgendaGetMessageSchema,
     WeatherGetMessageSchema,
-
     BargeInMessageSchema,
+    AlertAckMessageSchema,
+    AlertShownMessageSchema,
+    DevicePresenceMessageSchema,
 ]);

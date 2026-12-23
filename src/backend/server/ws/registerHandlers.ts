@@ -21,6 +21,7 @@ import { ackProactive, pendingFor, wireEntry } from "../../agent/Scheduler/proac
 import { ModelsApi } from "./modelsApi";
 import { registerSessionHandlers } from "./sessionsApi";
 import { registerDataHandlers } from "./dataApi";
+import { awareness } from "../../awareness/engine";
 import type { AuthenticatedClient } from "../../types/ws";
 import Log from "../../Log";
 
@@ -226,6 +227,7 @@ export function registerMessageHandlers(): void {
         client.metadata.deviceName = message.deviceName || message.deviceId.slice(0, 8);
         client.metadata.deviceType = message.deviceType || "unknown";
         client.metadata.capabilities = message.capabilities || [];
+        client.metadata.features = message.features || [];
         Log.info("Device hello", {
             clientId: client.id,
             deviceId: message.deviceId,
@@ -234,7 +236,10 @@ export function registerMessageHandlers(): void {
             capabilityCount: (message.capabilities || []).length,
         });
         sendPendingProactive(client);
+        awareness().onHello(client);
     });
+
+    registerAlertHandlers();
 
     messageRouter.register("proactive_ack", (client, message) => {
         if (message.type !== "proactive_ack") return;
@@ -264,6 +269,37 @@ export function registerMessageHandlers(): void {
         if (message.type === "config") {
             await handleConfigMessage(client, message, modelsApi);
         }
+    });
+}
+
+function registerAlertHandlers(): void {
+    const owned = (client: AuthenticatedClient, id: string): boolean => {
+        if (authService.hasPermission(client.apiKeyId, "admin:*")) return true;
+        connectionManager.send(client.id, JSON.stringify({ type: "error", id: crypto.randomUUID(), code: "PERMISSION_DENIED", message: "Only the owner key can act on alerts.", requestId: id }));
+        return false;
+    };
+
+    messageRouter.register("alert_ack", (client, message) => {
+        if (message.type !== "alert_ack" || !owned(client, message.id)) return;
+        awareness().onAck(client, message.ids, message.action, message.snoozeMs);
+    });
+
+    messageRouter.register("alert_shown", (client, message) => {
+        if (message.type !== "alert_shown" || !owned(client, message.id)) return;
+        awareness().onShown(client, message.alertId);
+    });
+
+    messageRouter.register("device_presence", (client, message) => {
+        if (message.type !== "device_presence") return;
+        awareness().onPresence(client, {
+            state: message.state,
+            focused: message.focused,
+            idleMs: message.idleMs,
+            dnd: message.dnd,
+            screenOn: message.screenOn,
+            charging: message.charging,
+            battery: message.battery,
+        });
     });
 }
 

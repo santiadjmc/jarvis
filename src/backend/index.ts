@@ -26,6 +26,7 @@ import localMcp from "./mcp/manager";
 import { watchAutonomy } from "./agent/autonomy";
 import { broadcastAutonomy } from "./server/ws/registerHandlers";
 import { loadConfig } from "./config/jarvisConfig";
+import { awareness } from "./awareness/engine";
 
 const PORT = parseInt(process.env.PORT || "3000", 10);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -71,6 +72,7 @@ async function boot(): Promise<void> {
 
     watchAutonomy(level => broadcastAutonomy(level));
     startProactiveScheduler();
+    awareness().start();
     startAttachmentRetention();
     startHousekeeping();
     startGoogleAuthWatchdog();
@@ -118,6 +120,7 @@ async function boot(): Promise<void> {
     process.on("SIGINT", async () => {
         Log.info("Shutting down Jarvis...");
         conversationManager.stop();
+        awareness().stop();
         await closeBrowser();
         await localMcp.close();
         await cacheManager.shutdown();
@@ -128,6 +131,7 @@ async function boot(): Promise<void> {
     process.on("SIGTERM", async () => {
         Log.info("Shutting down Jarvis...");
         conversationManager.stop();
+        awareness().stop();
         await closeBrowser();
         await localMcp.close();
         await cacheManager.shutdown();

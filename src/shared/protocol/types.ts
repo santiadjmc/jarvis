@@ -108,3 +108,15 @@ export type ProactiveEntry = z.infer<typeof S.ProactiveEntrySchema>;
 export type ProactivePendingMessage = z.infer<typeof S.ProactivePendingMessageSchema>;
 export type ProactiveMessage = z.infer<typeof S.ProactiveMessageSchema>;
 export type VoiceLatencyMessage = z.infer<typeof S.VoiceLatencyMessageSchema>;
+
+export type AlertAckMessage = z.input<typeof C.AlertAckMessageSchema>;
+export type AlertShownMessage = z.input<typeof C.AlertShownMessageSchema>;
+export type DevicePresenceMessage = z.input<typeof C.DevicePresenceMessageSchema>;
+export type AlertAckAction = z.infer<typeof C.AlertAckActionSchema>;
+export type DevicePresenceState = z.infer<typeof C.DevicePresenceStateSchema>;
+export type AlertMessage = z.infer<typeof S.AlertMessageSchema>;
+export type AlertUpdateMessage = z.infer<typeof S.AlertUpdateMessageSchema>;
+export type AlertPendingMessage = z.infer<typeof S.AlertPendingMessageSchema>;
+export type AlertPayload = z.infer<typeof S.AlertPayloadSchema>;
+export type AlertState = z.infer<typeof S.AlertStateSchema>;
+export type AlertRoute = z.infer<typeof S.AlertRouteSchema>;

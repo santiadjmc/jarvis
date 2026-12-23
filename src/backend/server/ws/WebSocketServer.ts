@@ -19,6 +19,8 @@ import sttManager from "../../voice/SttSessions";
 import speechManager from "../../voice/SpeechStreamer";
 import voiceRegistry from "../../voice/registry";
 import { getAutonomy } from "../../agent/autonomy";
+import { awareness } from "../../awareness/engine";
+import { loadSettings as loadAwarenessSettings } from "../../awareness/settings";
 
 /** Close reason (max 123 bytes) for clients that still send ?key=. */
 export const LEGACY_QUERY_KEY_MESSAGE = "Outdated client: ?key= is no longer accepted. Update the app so it sends Authorization: Bearer <key>.";
@@ -30,6 +32,7 @@ const BASE_FEATURES = ["history", "models", "subagents", "proactive"];
 export function serverFeatures(): string[] {
     const level = getAutonomy();
     const features = voiceRegistry.anyAvailable() ? [...BASE_FEATURES, "voice"] : [...BASE_FEATURES];
+    if (loadAwarenessSettings().enabled) features.push("alerts");
     if (level !== "ask") features.push(`autonomy:${level}`);
     return features;
 }
@@ -184,6 +187,7 @@ class JarvisWebSocketServer {
             streamManager.cancelByClient(clientId);
             sttManager.cancelClient(clientId);
             speechManager.cancelClient(clientId);
+            awareness().onDisconnect(clientId);
             connectionManager.unregister(clientId);
         });
 
@@ -193,6 +197,7 @@ class JarvisWebSocketServer {
             streamManager.cancelByClient(clientId);
             sttManager.cancelClient(clientId);
             speechManager.cancelClient(clientId);
+            awareness().onDisconnect(clientId);
             connectionManager.unregister(clientId);
         });
 
