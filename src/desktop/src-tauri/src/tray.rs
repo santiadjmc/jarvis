@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
@@ -14,6 +14,7 @@ use crate::{overlay, settings, shell};
 pub const OPEN: &str = "open";
 pub const SUMMON: &str = "summon";
 pub const PRESENCE: &str = "presence";
+pub const ALERTS: &str = "alerts";
 pub const PAUSE: &str = "pause";
 pub const LISTEN: &str = "listen";
 pub const WIDGETS: &str = "widgets";
@@ -31,6 +32,7 @@ pub enum TrayAction {
     Open,
     Summon,
     Presence,
+    Alerts,
     TogglePause,
     ToggleListening,
     ToggleWidgets,
@@ -47,6 +49,7 @@ impl TrayAction {
             OPEN => Self::Open,
             SUMMON => Self::Summon,
             PRESENCE => Self::Presence,
+            ALERTS => Self::Alerts,
             PAUSE => Self::TogglePause,
             LISTEN => Self::ToggleListening,
             WIDGETS => Self::ToggleWidgets,
@@ -61,8 +64,8 @@ impl TrayAction {
 }
 
 #[cfg(test)]
-const MENU_IDS: [&str; 11] = [
-    OPEN, SUMMON, PRESENCE, BRIEF, AUTONOMY, PAUSE, LISTEN, WIDGETS, GHOST, SETTINGS, QUIT,
+const MENU_IDS: [&str; 12] = [
+    OPEN, SUMMON, PRESENCE, ALERTS, BRIEF, AUTONOMY, PAUSE, LISTEN, WIDGETS, GHOST, SETTINGS, QUIT,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -124,6 +127,7 @@ impl Autonomy {
 }
 
 const MIC_DOT: [u8; 3] = [255, 70, 70];
+const ALERT_DOT: [u8; 3] = [255, 98, 64];
 const BADGE_RING: [u8; 3] = [5, 11, 20];
 
 #[cfg(test)]
@@ -131,8 +135,39 @@ pub fn icon_rgba(state: TrayState) -> Vec<u8> {
     icon_rgba_full(state, false, None)
 }
 
+#[cfg(test)]
 pub fn icon_rgba_full(state: TrayState, mic: bool, autonomy: Option<Autonomy>) -> Vec<u8> {
+    icon_rgba_alerts(state, mic, autonomy, 0)
+}
+
+pub fn icon_rgba_alerts(
+    state: TrayState,
+    mic: bool,
+    autonomy: Option<Autonomy>,
+    alerts: u32,
+) -> Vec<u8> {
     let mut pixels = base_pixels(state);
+    if alerts > 0 {
+        let radius = 7.0f32;
+        let (cx, cy) = (radius + 1.0, radius + 1.0);
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let dx = x as f32 - cx;
+                let dy = y as f32 - cy;
+                let distance = (dx * dx + dy * dy).sqrt();
+                if distance <= radius + 1.5 {
+                    let paint = if distance <= radius {
+                        ALERT_DOT
+                    } else {
+                        BADGE_RING
+                    };
+                    let offset = ((y * SIZE + x) * 4) as usize;
+                    pixels[offset..offset + 4]
+                        .copy_from_slice(&[paint[0], paint[1], paint[2], 255]);
+                }
+            }
+        }
+    }
     if let Some((colour, radius)) = autonomy.and_then(Autonomy::badge) {
         let (cx, cy) = (SIZE as f32 - radius - 1.0, radius + 1.0);
         for y in 0..SIZE {
@@ -201,11 +236,28 @@ fn base_pixels(state: TrayState) -> Vec<u8> {
     pixels
 }
 
-fn icon(state: TrayState, mic: bool, autonomy: Option<Autonomy>) -> Image<'static> {
-    Image::new_owned(icon_rgba_full(state, mic, autonomy), SIZE, SIZE)
+fn icon(state: TrayState, mic: bool, autonomy: Option<Autonomy>, alerts: u32) -> Image<'static> {
+    Image::new_owned(icon_rgba_alerts(state, mic, autonomy, alerts), SIZE, SIZE)
 }
 
+pub fn alerts_label(alerts: u32) -> String {
+    match alerts {
+        0 => "Alerts".to_string(),
+        n => format!("Alerts ({n})"),
+    }
+}
+
+#[cfg(test)]
 pub fn tooltip_for(state: TrayState, mic: bool, autonomy: Option<Autonomy>) -> String {
+    tooltip_with_alerts(state, mic, autonomy, 0)
+}
+
+pub fn tooltip_with_alerts(
+    state: TrayState,
+    mic: bool,
+    autonomy: Option<Autonomy>,
+    alerts: u32,
+) -> String {
     let mut text = state.tooltip().to_string();
     if mic {
         text.push_str(" (microphone on)");
@@ -213,6 +265,12 @@ pub fn tooltip_for(state: TrayState, mic: bool, autonomy: Option<Autonomy>) -> S
     if let Some(level) = autonomy.filter(|level| *level != Autonomy::Ask) {
         text.push_str(" - ");
         text.push_str(level.label());
+    }
+    if alerts > 0 {
+        text.push_str(&format!(
+            " - {alerts} alert{} pending",
+            if alerts == 1 { "" } else { "s" }
+        ));
     }
     text
 }
@@ -248,6 +306,8 @@ pub struct TrayHandles {
     widgets: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     ghost: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     lower: Mutex<Option<MenuItem<tauri::Wry>>>,
+    alerts_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    alerts: AtomicU32,
     autonomy: Mutex<Option<Autonomy>>,
     state: Mutex<TrayState>,
     mic: AtomicBool,
@@ -262,6 +322,8 @@ impl TrayHandles {
             widgets: Mutex::new(None),
             ghost: Mutex::new(None),
             lower: Mutex::new(None),
+            alerts_item: Mutex::new(None),
+            alerts: AtomicU32::new(0),
             autonomy: Mutex::new(None),
             state: Mutex::new(TrayState::Connecting),
             mic: AtomicBool::new(false),
@@ -286,7 +348,7 @@ pub fn run_action(app: &AppHandle, action: TrayAction) {
     match action {
         TrayAction::Open => shell::show_main(app, None),
         TrayAction::Summon => overlay::toggle(app),
-        TrayAction::Presence => shell::show_main(app, Some("presence")),
+        TrayAction::Presence | TrayAction::Alerts => shell::show_main(app, Some("presence")),
         TrayAction::Settings => shell::show_main(app, Some("settings")),
         TrayAction::TogglePause => {
             let mut current = settings::load(app);
@@ -316,6 +378,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, OPEN, "Open Jarvis", true, None::<&str>)?;
     let summon = MenuItem::with_id(app, SUMMON, "Summon overlay", true, None::<&str>)?;
     let presence = MenuItem::with_id(app, PRESENCE, "Presence", true, None::<&str>)?;
+    let alerts_item = MenuItem::with_id(app, ALERTS, alerts_label(0), true, None::<&str>)?;
     let pause = CheckMenuItem::with_id(
         app,
         PAUSE,
@@ -352,6 +415,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             &open,
             &summon,
             &presence,
+            &alerts_item,
             &brief,
             &lower,
             &PredefinedMenuItem::separator(app)?,
@@ -365,7 +429,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         ],
     )?;
     let tray = TrayIconBuilder::with_id("jarvis")
-        .icon(icon(TrayState::Connecting, false, None))
+        .icon(icon(TrayState::Connecting, false, None, 0))
         .tooltip(TrayState::Connecting.tooltip())
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -392,6 +456,10 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     *handles.widgets.lock().unwrap_or_else(|e| e.into_inner()) = Some(widget_item);
     *handles.ghost.lock().unwrap_or_else(|e| e.into_inner()) = Some(ghost);
     *handles.lower.lock().unwrap_or_else(|e| e.into_inner()) = Some(lower);
+    *handles
+        .alerts_item
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(alerts_item);
     Ok(())
 }
 
@@ -402,10 +470,11 @@ fn refresh(app: &AppHandle) {
     let state = *handles.state.lock().unwrap_or_else(|e| e.into_inner());
     let mic = handles.mic.load(Ordering::Relaxed);
     let autonomy = *handles.autonomy.lock().unwrap_or_else(|e| e.into_inner());
+    let alerts = handles.alerts.load(Ordering::Relaxed);
     let guard = handles.tray.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(tray) = guard.as_ref() {
-        let _ = tray.set_icon(Some(icon(state, mic, autonomy)));
-        let _ = tray.set_tooltip(Some(tooltip_for(state, mic, autonomy)));
+        let _ = tray.set_icon(Some(icon(state, mic, autonomy, alerts)));
+        let _ = tray.set_tooltip(Some(tooltip_with_alerts(state, mic, autonomy, alerts)));
     }
     drop(guard);
     let lower = handles.lower.lock().unwrap_or_else(|e| e.into_inner());
@@ -422,6 +491,22 @@ pub fn set_autonomy(app: &AppHandle, level: Option<Autonomy>) {
             return;
         }
         *current = level;
+    }
+    refresh(app);
+}
+
+pub fn set_alerts(app: &AppHandle, count: u32) {
+    if let Some(handles) = app.try_state::<TrayHandles>() {
+        if handles.alerts.swap(count, Ordering::Relaxed) == count {
+            return;
+        }
+        let item = handles
+            .alerts_item
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(item) = item.as_ref() {
+            let _ = item.set_text(alerts_label(count));
+        }
     }
     refresh(app);
 }
@@ -491,6 +576,7 @@ mod tests {
                 TrayAction::Open,
                 TrayAction::Summon,
                 TrayAction::Presence,
+                TrayAction::Alerts,
                 TrayAction::BriefNow,
                 TrayAction::LowerAutonomy,
                 TrayAction::TogglePause,
@@ -573,6 +659,36 @@ mod tests {
             .count();
         assert!(red > 80);
         assert_eq!(full.len(), (SIZE * SIZE * 4) as usize);
+    }
+
+    #[test]
+    fn pending_alerts_put_a_badge_on_the_icon_and_a_count_in_the_tooltip() {
+        for state in [TrayState::Idle, TrayState::Offline] {
+            let none = icon_rgba_alerts(state, false, None, 0);
+            let some = icon_rgba_alerts(state, false, None, 3);
+            assert_eq!(none, icon_rgba(state));
+            assert_eq!(none.len(), some.len());
+            assert_ne!(none, some);
+            let badge = some
+                .chunks(4)
+                .filter(|p| p[0] == 255 && p[1] == 98 && p[2] == 64)
+                .count();
+            assert!(badge > 80);
+        }
+        assert_eq!(
+            tooltip_with_alerts(TrayState::Idle, false, None, 0),
+            "Jarvis: ready"
+        );
+        assert_eq!(
+            tooltip_with_alerts(TrayState::Idle, false, None, 1),
+            "Jarvis: ready - 1 alert pending"
+        );
+        assert!(
+            tooltip_with_alerts(TrayState::Busy, true, Some(Autonomy::On), 2)
+                .ends_with("2 alerts pending")
+        );
+        assert_eq!(alerts_label(0), "Alerts");
+        assert_eq!(alerts_label(4), "Alerts (4)");
     }
 
     #[test]

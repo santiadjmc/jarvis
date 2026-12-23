@@ -136,3 +136,8 @@ pub fn tray_set_state(app: AppHandle, state: TrayState) {
 pub fn tray_set_autonomy(app: AppHandle, level: Option<Autonomy>) {
     tray::set_autonomy(&app, level);
 }
+
+#[tauri::command]
+pub fn tray_set_alerts(app: AppHandle, count: u32) {
+    tray::set_alerts(&app, count);
+}

@@ -14,6 +14,7 @@ mod input;
 mod keychain;
 mod overlay;
 mod plugins;
+mod presence;
 mod service;
 mod settings;
 mod shell;
@@ -87,6 +88,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     tray::sync_widgets(&handle, &launch);
     widgets::apply(&handle);
     app.manage(briefing::service::BriefingService::start(&handle));
+    presence::start(&handle);
     let status = app.state::<service::HotkeyService>().start(&handle);
     if let Some(accelerator) = voice.settings().talk_shortcut {
         match hotkey::Chord::parse(&accelerator) {
@@ -181,6 +183,7 @@ pub fn run() {
             desktop_commands::window_show_main,
             desktop_commands::tray_set_state,
             desktop_commands::tray_set_autonomy,
+            desktop_commands::tray_set_alerts,
             updater::updater_status,
             updater::updater_check,
             updater::updater_install,
