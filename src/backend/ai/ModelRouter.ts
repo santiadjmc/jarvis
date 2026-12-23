@@ -3,7 +3,7 @@ import llmClient from "./LLMClient";
 import Log from "../Log";
 
 export type RouteTier = "fast" | "deep";
-export type RouteSource = "message" | "session" | "tier" | "routing";
+export type RouteSource = "message" | "session" | "tier" | "routing" | "voice";
 export type RoutingMode = "heuristic" | "classifier" | "fast" | "deep";
 
 export interface RouteResult {
@@ -18,6 +18,7 @@ export interface RouteInput {
     tier?: "auto" | "fast" | "deep";
     sessionOverride?: string;
     sessionKey?: string;
+    voice?: boolean;
 }
 
 export class UnknownModelError extends Error {
@@ -80,6 +81,16 @@ class ModelRouter {
     private classified = new Map<string, { at: number; deep: boolean }>();
 
     async route(input: RouteInput): Promise<RouteResult> {
+        const routed = await this.routeBase(input);
+        if (!input.voice || routed.tier !== "fast" || (routed.source !== "routing" && routed.source !== "tier")) return routed;
+        const voiceFast = modelManager.getVoiceFast();
+        if (!voiceFast || modelManager.isSameModel(voiceFast, routed.model)) return routed;
+        if (modelManager.supports(routed.model, "tools") && !modelManager.supports(voiceFast, "tools")) return routed;
+        Log.debug("Voice turn routed to the voice fast model", { model: voiceFast, replaced: routed.model });
+        return { model: voiceFast, tier: "fast", source: "voice" };
+    }
+
+    private async routeBase(input: RouteInput): Promise<RouteResult> {
         if (input.model) {
             const checked = modelManager.validate(input.model);
             if (!checked.id) throw new UnknownModelError(checked.error ?? `Unknown model "${input.model}".`);

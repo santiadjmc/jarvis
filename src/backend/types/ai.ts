@@ -55,6 +55,7 @@ export interface OllamaChatOptions {
     keepAlive?: number;
     thinking?: ThinkingRequest;
     harness?: HarnessOptions;
+    voice?: boolean;
 }
 
 export interface OllamaModelOptions {

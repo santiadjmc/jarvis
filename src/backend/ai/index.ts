@@ -193,6 +193,7 @@ class AIOrchestrator {
                 tier: message.tier,
                 sessionOverride: conversationManager.getModelOverride(identity, sessionKey),
                 sessionKey: this.laneKey(identity, sessionKey),
+                voice: message.voice === true || message.speak === true,
             });
         } catch (err) {
             streamManager.complete(requestId);
@@ -382,6 +383,7 @@ class AIOrchestrator {
                     tools: toolDefs,
                     thinking: thinkingRequest(model, tier === "deep", thinkingFlag),
                     harness,
+                    ...(voiceTurn ? { voice: true } : {}),
                 });
 
                 for await (const chunk of tokenStream) {
@@ -462,7 +464,8 @@ class AIOrchestrator {
             // Only fall back if nothing was streamed yet; otherwise the client would
             // receive two concatenated answers.
             if (model !== modelManager.getActive() && streamManager.getFullResponse(streamId) === "") {
-                const fallback = modelManager.getFallback();
+                const voiceFast = modelManager.getVoiceFast();
+                const fallback = voiceFast && modelManager.isSameModel(model, voiceFast) ? modelManager.getActive() : modelManager.getFallback();
                 if (fallback && fallback !== model) {
                     Log.info("Retrying with fallback model", { fallback, original: model });
                     return this.runAgent(client, conversationId, fallback, -1, tier, streamId, abortController, streaming, thinkingFlag);

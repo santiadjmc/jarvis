@@ -98,6 +98,7 @@ export const RolesSchema = z.object({
     deep: modelRef.optional(),
     embedding: modelRef.optional(),
     subagent: modelRef.optional(),
+    voiceFast: modelRef.optional(),
 });
 
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
@@ -162,6 +163,7 @@ export const JarvisConfigSchema = z.object({
     checkRef(cfg.roles.deep, ["roles", "deep"]);
     checkRef(cfg.roles.embedding, ["roles", "embedding"]);
     checkRef(cfg.roles.subagent, ["roles", "subagent"]);
+    checkRef(cfg.roles.voiceFast, ["roles", "voiceFast"]);
     if (cfg.defaultProvider && !ids.has(cfg.defaultProvider)) {
         ctx.addIssue({ code: "custom", path: ["defaultProvider"], message: `unknown provider "${cfg.defaultProvider}"` });
     }

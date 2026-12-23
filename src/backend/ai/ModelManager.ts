@@ -20,6 +20,7 @@ class ModelManager {
     private fallbackModels: string[] = [];
 
     private subagentModel: string | undefined;
+    private voiceFastModel: string | undefined;
 
     constructor() {
         this.loadFromConfig();
@@ -43,6 +44,7 @@ class ModelManager {
         this.activeModel = roles.fast ? reg.canonicalId(roles.fast) : "";
         this.deepModel = roles.deep ? reg.canonicalId(roles.deep) : this.activeModel;
         this.subagentModel = roles.subagent ? reg.canonicalId(roles.subagent) : undefined;
+        this.voiceFastModel = roles.voiceFast ? reg.canonicalId(roles.voiceFast) : undefined;
         for (const m of models) {
             const id = reg.canonicalId(m.ref);
             const existing = previous.get(id);
@@ -113,6 +115,10 @@ class ModelManager {
     resolveAlias(name: string): string {
         const hit = this.registry.config.models.find(m => m.alias && m.alias === name);
         return hit ? this.registry.canonicalId(hit.ref) : name;
+    }
+
+    getVoiceFast(): string | undefined {
+        return this.voiceFastModel;
     }
 
     getSubagent(): string {
