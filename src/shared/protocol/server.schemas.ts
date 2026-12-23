@@ -116,6 +116,7 @@ export const TtsEndMessageSchema = z.object({
     requestId: z.string(),
     cancelled: z.boolean().optional(),
     error: z.string().optional(),
+    spokenText: z.string().optional(),
 });
 
 const VoiceEngineBaseShape = {
@@ -524,6 +525,22 @@ export const ProactiveMessageSchema = z.object({
     message: ProactiveEntrySchema,
 });
 
+export const VoiceLatencyMessageSchema = z.object({
+    type: z.literal("latency"),
+    id: z.string(),
+    requestId: z.string(),
+    sttFinalMs: z.number().nonnegative().optional(),
+    chatStartMs: z.number().nonnegative().optional(),
+    firstTokenMs: z.number().nonnegative().optional(),
+    firstChunkMs: z.number().nonnegative().optional(),
+    firstAudioMs: z.number().nonnegative().optional(),
+    contentAudioMs: z.number().nonnegative().optional(),
+    totalMs: z.number().nonnegative().optional(),
+    model: z.string().optional(),
+    engine: z.string().optional(),
+    filler: z.boolean().optional(),
+});
+
 export const ServerMessageSchema = z.discriminatedUnion("type", [
     ConnectedMessageSchema,
     TokenMessageSchema,
@@ -561,4 +578,6 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     WeatherResponseMessageSchema,
     ProactivePendingMessageSchema,
     ProactiveMessageSchema,
+
+    VoiceLatencyMessageSchema,
 ]);

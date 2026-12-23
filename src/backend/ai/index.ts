@@ -7,7 +7,7 @@ import conversationManager from "./ConversationManager";
 import promptBuilder, { toolResultFailed } from "./PromptBuilder";
 import modelManager from "./ModelManager";
 import modelRouter, { UnknownModelError, type RouteResult, type RouteTier } from "./ModelRouter";
-import { composeSystemPrompt, defaultSystemPrompt, personaName, thinkingBridge } from "./persona";
+import { composeSystemPrompt, defaultSystemPrompt, personaName, spokenModeAddendum, thinkingBridge } from "./persona";
 import streamManager, { isStreamTimeout } from "../server/ws/StreamManager";
 import connectionManager from "../server/ws/ConnectionManager";
 import deviceRegistry from "../server/ws/DeviceRegistry";
@@ -17,6 +17,7 @@ import resultBroker from "../tools/ResultBroker";
 import ttsService, { extractSpeakableSentences } from "../voice/TtsService";
 import speechManager from "../voice/SpeechStreamer";
 import { beginChatSpeech } from "../voice/voiceHandlers";
+import { voiceTurns } from "../voice/VoiceTurn";
 import type { ToolResult } from "../tools/types";
 import { searchMemory } from "../agent/Memory/memoryStore";
 import { markRan, proactiveTimeoutMs, recordFailure, taskTitle, type ScheduledTask } from "../agent/Scheduler/taskStore";
@@ -243,6 +244,20 @@ class AIOrchestrator {
             conversationManager.setSystemPrompt(conversation.id, systemPrompt);
         }
 
+        const spokenTurn = message.voice === true || message.speak === true;
+        const voiceTurn = spokenTurn
+            ? voiceTurns.begin({
+                requestId,
+                clientId: client.id,
+                conversationId: conversation.id,
+                userText: typed,
+                model,
+                latency: message.latency === true,
+                session: () => speechManager.get(requestId),
+                say: text => this.sayFiller(client, requestId, text),
+            })
+            : undefined;
+
         conversationManager.addMessage(conversation.id, {
             role: "user",
             content: userContent,
@@ -255,6 +270,7 @@ class AIOrchestrator {
             if (!beginChatSpeech(client, requestId, message.speech)) {
                 Log.warn("Chat speech could not start; continuing with text only", { requestId });
             }
+            voiceTurn?.attach();
         } else if (message.voice === true && authService.hasPermission(client.apiKeyId, "voice:receive")) {
             this.voiceRequests.add(requestId);
         }
@@ -288,12 +304,9 @@ class AIOrchestrator {
         const canUseTools = authService.hasPermission(client.apiKeyId, "tools:execute");
         const toolDefs = canUseTools && modelManager.supports(model, "tools") ? toolRegistry.defsForOllama({ unrestricted: this.autonomyFor(client) === "full" }) : [];
         const voiceRequested = this.voiceRequests.has(streamId);
+        const voiceTurn = voiceTurns.get(streamId);
 
-        if (tier === "deep") {
-            if (streaming) this.sendBridgeMessage(client.id, streamId);
-            if (voiceRequested) this.queueSpeech(client, streamId, thinkingBridge().join(""), false, abortController.signal);
-            speechManager.append(streamId, `${thinkingBridge().join("")} `);
-        }
+        if (tier === "deep" && !voiceTurn && streaming) this.sendBridgeMessage(client.id, streamId);
 
         try {
             const conversation = conversationManager.get(conversationId);
@@ -330,6 +343,9 @@ class AIOrchestrator {
                         systemPrompt = `${conversation.systemPrompt}\n\n${recall}`;
                     }
                 }
+                if (voiceTurn) {
+                    systemPrompt = `${systemPrompt}\n\n${spokenModeAddendum(voiceTurn.language)}`;
+                }
 
                 const imageContext = await loadImageContext(conversation.messages, modelManager.supports(model, "vision"), providerImageLimit(this.providerTypeOf(model)));
                 const messages = promptBuilder.buildAgentMessages(conversation.messages, toolDefs, systemPrompt, imageContext);
@@ -348,6 +364,7 @@ class AIOrchestrator {
                         toolCalls: [call],
                     });
                     assistantContent = "";
+                    speechManager.get(streamId)?.beginMessage();
                     this.sendStatus(client.id, "tool_calling", streamId);
                 }, async call => {
                     await this.executeToolCalls(client, conversationId, streamId, [call], abortController.signal);
@@ -381,6 +398,7 @@ class AIOrchestrator {
                     }
 
                     if (chunk.content) {
+                        voiceTurn?.onFirstToken();
                         assistantContent += chunk.content;
                         streamManager.appendToken(streamId, chunk.content);
                         const tokenMsg: TokenMessage = {
@@ -417,6 +435,7 @@ class AIOrchestrator {
                         toolCalls,
                         ...(thinkingBlocks ? { thinkingBlocks } : {}),
                     });
+                    speechManager.get(streamId)?.beginMessage();
 
                     this.sendStatus(client.id, "tool_calling", streamId);
                     await this.executeToolCalls(client, conversationId, streamId, toolCalls, abortController.signal);
@@ -429,6 +448,7 @@ class AIOrchestrator {
 
             streamManager.complete(streamId);
             this.clearSpeech(streamId);
+            voiceTurns.end(streamId);
             this.reWarmFastAfterDeep(model);
             this.sendError(client.id, "MAX_TOOL_TURNS", `Stopped after ${turns} tool turns.`, streamId);
         } catch (err: any) {
@@ -449,6 +469,7 @@ class AIOrchestrator {
 
             streamManager.complete(streamId);
             this.clearSpeech(streamId);
+            voiceTurns.end(streamId);
             this.reWarmFastAfterDeep(model);
             this.sendError(client.id, "STREAM_ERROR", err.message, streamId);
         }
@@ -528,8 +549,16 @@ class AIOrchestrator {
                 continue;
             }
 
+            const voiceTurn = voiceTurns.get(requestId);
+
             if (spec?.runtime === "device") {
-                await this.executeDeviceTool(client, conversationId, requestId, callId, name, params, signal, level);
+                const quiet = !approvalsAuto && (spec.requiresApproval ?? true);
+                if (!quiet) voiceTurn?.onToolStart(name);
+                try {
+                    await this.executeDeviceTool(client, conversationId, requestId, callId, name, params, signal, level);
+                } finally {
+                    if (!quiet) voiceTurn?.onToolEnd();
+                }
                 continue;
             }
 
@@ -571,7 +600,12 @@ class AIOrchestrator {
                     };
                 }
             } else {
-                result = await toolRegistry.execute(name, params, this.toolContext(client.id, requestId, conversationId, level));
+                voiceTurn?.onToolStart(name);
+                try {
+                    result = await toolRegistry.execute(name, params, this.toolContext(client.id, requestId, conversationId, level));
+                } finally {
+                    voiceTurn?.onToolEnd();
+                }
             }
             audit(approval, result);
 
@@ -785,6 +819,7 @@ class AIOrchestrator {
 
         if (this.voiceRequests.delete(streamId)) this.flushSpeech(client, streamId, signal);
         speechManager.finish(streamId);
+        voiceTurns.end(streamId);
 
         Log.info("Agent turn completed", {
             clientId: client.id,
@@ -1438,6 +1473,7 @@ class AIOrchestrator {
                     final,
                 };
                 if (synth) {
+                    voiceTurns.get(requestId)?.onAudio(false);
                     payload.audio = synth.audio.toString("base64");
                     payload.format = synth.format;
                     payload.sampleRate = synth.sampleRate;
@@ -1479,13 +1515,54 @@ class AIOrchestrator {
         this.speechTail.delete(requestId);
     }
 
-    cancelStream(requestId: string): boolean {
+    cancelStream(requestId: string, playedMs?: number): boolean {
         if (this.chatQueue.cancel(requestId) === "removed") return true;
         approvalBroker.abortRequest(requestId);
         resultBroker.abortRequest(requestId);
         this.voiceRequests.delete(requestId);
+        const turn = voiceTurns.get(requestId);
+        const session = speechManager.get(requestId);
+        if (session) session.cancel(playedMs);
         this.clearSpeech(requestId);
-        return streamManager.cancel(requestId);
+        const cancelled = streamManager.cancel(requestId);
+        if (turn && session) {
+            turn.end();
+            const outcome = conversationManager.reconcileSpoken(turn.conversationId, session.spokenLastAtClose, turn.startedAt, turn.model);
+            Log.info("Interrupted voice turn", { requestId, spoken: session.spokenLastAtClose.length, history: outcome });
+        }
+        return cancelled;
+    }
+
+    bargeIn(client: AuthenticatedClient, requestId: string, playedMs?: number): boolean {
+        const turn = voiceTurns.get(requestId);
+        const stream = streamManager.get(requestId);
+        const session = speechManager.get(requestId);
+        const owner = stream?.clientId ?? turn?.clientId ?? session?.clientId;
+        if (owner !== undefined && owner !== client.id) {
+            Log.warn("Barge-in rejected: request belongs to another client", { clientId: client.id, requestId });
+            return false;
+        }
+        if (this.cancelQueued(requestId, client.id)) return true;
+        const retained = !session ? speechManager.recent(requestId) : undefined;
+        const cancelled = this.cancelStream(requestId, playedMs);
+        if (retained && turn) {
+            const spoken = retained.spokenText(playedMs, "last");
+            const outcome = conversationManager.reconcileSpoken(turn.conversationId, spoken, turn.startedAt, turn.model);
+            Log.info("Interrupted voice turn", { requestId, spoken: spoken.length, history: outcome });
+        }
+        return cancelled || !!session || !!retained;
+    }
+
+    private sayFiller(client: AuthenticatedClient, requestId: string, text: string): boolean {
+        const session = speechManager.get(requestId);
+        if (session) return session.speakFillerNow(text);
+        if (this.voiceRequests.has(requestId) && ttsService.ready) {
+            const stream = streamManager.get(requestId);
+            if (!stream) return false;
+            this.queueSpeech(client, requestId, text, false, stream.abortController.signal);
+            return true;
+        }
+        return false;
     }
 
     private sendBridgeMessage(clientId: string, streamId: string): void {
@@ -1529,6 +1606,7 @@ class AIOrchestrator {
     private endAborted(client: AuthenticatedClient, streamId: string, signal: AbortSignal): void {
         streamManager.complete(streamId);
         this.clearSpeech(streamId);
+        voiceTurns.end(streamId);
         if (isStreamTimeout(signal)) {
             this.sendError(client.id, "STREAM_TIMEOUT", "The request timed out with no progress.", streamId);
         }

@@ -2,7 +2,8 @@ import { v4 as uuid } from "uuid";
 import { encodeAudioFrame, type TtsFormat } from "../../shared/protocol";
 import Log from "../Log";
 import connectionManager from "../server/ws/ConnectionManager";
-import { cleanForSpeech, extractSpeakableSentences, splitChunks } from "./TtsService";
+import { cleanForSpeech, splitChunks } from "./TtsService";
+import { estimateSpeechMs, extractFirstChunk, extractSentences, spokenWords } from "./chunking";
 import { MAX_TTS_CHARS } from "./limits";
 import { detectLanguage, pickVoice } from "./language";
 import type { TtsEngine, TtsVoice } from "./types";
@@ -10,6 +11,9 @@ import type { TtsEngine, TtsVoice } from "./types";
 const MAX_FRAME_BYTES = 16384;
 const MAX_BUFFERED_BYTES = 1024 * 1024;
 const MAX_SESSIONS_PER_CLIENT = 3;
+const FILLER_CACHE_LIMIT = 48;
+const RETAIN_CLOSED_MS = 5 * 60 * 1000;
+const RETAIN_CLOSED_MAX = 64;
 
 export interface SpeechOptions {
     voice?: string;
@@ -20,8 +24,36 @@ export interface SpeechOptions {
 
 export type FailureMode = "frame" | "end";
 
+export interface FirstAudioInfo {
+    at: number;
+    filler: boolean;
+}
+
+interface Segment {
+    text: string;
+    filler: boolean;
+    message: number;
+    bytes: number;
+    sampleRate: number;
+    pcm: boolean;
+    finished: boolean;
+}
+
+interface CachedFiller {
+    chunks: Uint8Array[];
+    format: TtsFormat;
+    sampleRate: number;
+    voice?: string;
+}
+
+const fillerCache = new Map<string, CachedFiller>();
+
 function sleep(ms: number): Promise<void> {
     return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+export function clearFillerCache(): void {
+    fillerCache.clear();
 }
 
 export class SpeechSession {
@@ -33,7 +65,19 @@ export class SpeechSession {
     private failed = false;
     private tail: Promise<void> = Promise.resolve();
     private pending = "";
+    private firstChunkSent = false;
     private voiceList: Promise<TtsVoice[]> | null = null;
+    private segments: Segment[] = [];
+    private message = 0;
+    private queuedSpeech = 0;
+    private lastAudioAt = 0;
+    firstAudioAt = 0;
+    firstContentAudioAt = 0;
+    firstChunkAt = 0;
+    onFirstAudio: ((info: FirstAudioInfo) => void) | null = null;
+    spokenAtClose = "";
+    spokenLastAtClose = "";
+    closedAt = 0;
 
     constructor(
         readonly requestId: string,
@@ -48,26 +92,83 @@ export class SpeechSession {
         return !this.ended && !this.finishing;
     }
 
+    get open(): boolean {
+        return !this.ended;
+    }
+
+    get audioStarted(): boolean {
+        return this.started;
+    }
+
+    get hasQueuedSpeech(): boolean {
+        return this.queuedSpeech > 0 || this.pending.trim().length > 0;
+    }
+
+    get speakingFor(): number {
+        return this.lastAudioAt ? Date.now() - this.lastAudioAt : Number.POSITIVE_INFINITY;
+    }
+
+    get engineId(): string {
+        return this.engine.id;
+    }
+
+    beginMessage(): void {
+        const rest = this.pending;
+        this.pending = "";
+        if (rest.trim() && this.active) this.enqueue(rest);
+        this.message++;
+    }
+
     append(delta: string): void {
         if (!delta || !this.active) return;
-        const { complete, remainder } = extractSpeakableSentences(this.pending + delta);
-        this.pending = remainder;
-        if (complete) this.enqueue(complete);
+        let buffer = this.pending + delta;
+        if (!this.firstChunkSent) {
+            const first = extractFirstChunk(buffer);
+            if (first.complete) {
+                this.firstChunkSent = true;
+                this.enqueue(first.complete);
+            }
+            buffer = first.remainder;
+        }
+        if (this.firstChunkSent) {
+            const rest = extractSentences(buffer);
+            if (rest.complete) this.enqueue(rest.complete);
+            buffer = rest.remainder;
+        }
+        this.pending = buffer;
     }
 
     enqueueText(text: string): void {
         if (!this.active) return;
         const cleaned = cleanForSpeech(text, MAX_TTS_CHARS);
-        for (const chunk of splitChunks(cleaned)) this.enqueueClean(chunk);
+        for (const chunk of splitChunks(cleaned)) this.enqueueClean(chunk, false);
+    }
+
+    enqueueFiller(text: string): boolean {
+        if (!this.active || this.started || this.hasQueuedSpeech) return false;
+        const cleaned = cleanForSpeech(text);
+        if (!cleaned) return false;
+        this.enqueueClean(cleaned, true);
+        return true;
+    }
+
+    speakFillerNow(text: string): boolean {
+        if (!this.active) return false;
+        const cleaned = cleanForSpeech(text);
+        if (!cleaned) return false;
+        this.enqueueClean(cleaned, true);
+        return true;
     }
 
     private enqueue(text: string): void {
         const cleaned = cleanForSpeech(text);
-        if (cleaned) this.enqueueClean(cleaned);
+        if (cleaned) this.enqueueClean(cleaned, false);
     }
 
-    private enqueueClean(text: string): void {
-        this.tail = this.tail.then(() => this.speak(text)).catch((err) => this.fail(err));
+    private enqueueClean(text: string, filler: boolean): void {
+        if (!filler && !this.firstChunkAt) this.firstChunkAt = Date.now();
+        this.queuedSpeech++;
+        this.tail = this.tail.then(() => this.speak(text, filler)).catch((err) => this.fail(err)).finally(() => { this.queuedSpeech--; });
     }
 
     finish(): void {
@@ -79,27 +180,67 @@ export class SpeechSession {
         this.tail = this.tail.then(() => this.close(false));
     }
 
-    cancel(): void {
-        if (this.ended) return;
+    cancel(playedMs?: number): string {
+        if (this.ended) return this.spokenAtClose;
         this.abort.abort();
         this.pending = "";
         this.finishing = true;
+        this.spokenAtClose = this.spokenText(playedMs, "all");
+        this.spokenLastAtClose = this.spokenText(playedMs, "last");
         this.close(true);
+        return this.spokenAtClose;
     }
 
-    private async speak(text: string): Promise<void> {
+    spokenText(playedMs?: number, scope: "all" | "last" = "all"): string {
+        const real = this.segments.filter(s => !s.filler);
+        const lastMessage = real.length ? real[real.length - 1].message : 0;
+        const wanted = (s: Segment) => !s.filler && (scope === "all" || s.message === lastMessage);
+        if (playedMs === undefined) return this.segments.filter(s => wanted(s) && s.bytes > 0).map(s => s.text).join(" ");
+        const out: string[] = [];
+        let elapsed = 0;
+        for (const s of this.segments) {
+            const duration = this.durationOf(s);
+            if (elapsed >= playedMs) break;
+            if (wanted(s)) {
+                if (elapsed + duration <= playedMs) out.push(s.text);
+                else {
+                    const partial = spokenWords(s.text, (playedMs - elapsed) / Math.max(1, duration));
+                    if (partial) out.push(partial);
+                }
+            }
+            elapsed += duration;
+        }
+        return out.join(" ");
+    }
+
+    private durationOf(s: Segment): number {
+        if (s.pcm && s.sampleRate > 0 && s.bytes > 0) return Math.round((s.bytes / 2 / s.sampleRate) * 1000);
+        return s.finished || s.bytes > 0 ? estimateSpeechMs(s.text) : 0;
+    }
+
+    private async speak(text: string, filler: boolean): Promise<void> {
         const signal = this.abort.signal;
         if (signal.aborted) return;
         const language = this.options.language ?? detectLanguage(text);
         const voice = this.options.voice ?? await this.voiceFor(language);
-        const stream = await this.engine.synthesize({ text, voice, language, format: this.options.format, sampleRate: this.options.sampleRate, signal });
+        const segment: Segment = { text, filler, message: this.message, bytes: 0, sampleRate: 0, pcm: this.options.format === "pcm_s16le", finished: false };
+        this.segments.push(segment);
+        const cacheKey = filler ? `${this.engine.id}|${voice ?? ""}|${this.options.format}|${this.options.sampleRate ?? 0}|${text}` : "";
+        const cached = filler ? fillerCache.get(cacheKey) : undefined;
+        const stream = cached
+            ? { format: cached.format, sampleRate: cached.sampleRate, voice: cached.voice, chunks: (async function* () { for (const c of cached.chunks) yield c; })() }
+            : await this.engine.synthesize({ text, voice, language, format: this.options.format, sampleRate: this.options.sampleRate, signal });
         if (signal.aborted) return;
+        segment.sampleRate = stream.sampleRate;
+        segment.pcm = stream.format === "pcm_s16le";
         if (!this.started) {
             this.started = true;
             this.sendJson({ type: "tts_start", id: uuid(), requestId: this.requestId, format: stream.format, sampleRate: stream.sampleRate, engine: this.engine.id, ...(stream.voice ? { voice: stream.voice } : {}) });
         }
+        const collected: Uint8Array[] = [];
         for await (const chunk of stream.chunks) {
             if (signal.aborted) break;
+            if (filler && !cached) collected.push(chunk);
             for (let offset = 0; offset < chunk.length; offset += MAX_FRAME_BYTES) {
                 if (signal.aborted) return;
                 await this.waitForDrain();
@@ -109,7 +250,22 @@ export class SpeechSession {
                     this.abort.abort();
                     return;
                 }
+                segment.bytes += payload.length;
+                this.lastAudioAt = Date.now();
+                if (!this.firstAudioAt) {
+                    this.firstAudioAt = this.lastAudioAt;
+                    if (!filler) this.firstContentAudioAt = this.lastAudioAt;
+                    this.onFirstAudio?.({ at: this.firstAudioAt, filler });
+                } else if (!filler && !this.firstContentAudioAt) {
+                    this.firstContentAudioAt = this.lastAudioAt;
+                    this.onFirstAudio?.({ at: this.firstContentAudioAt, filler: false });
+                }
             }
+        }
+        segment.finished = true;
+        if (filler && !cached && collected.length && !signal.aborted) {
+            if (fillerCache.size >= FILLER_CACHE_LIMIT) fillerCache.delete(fillerCache.keys().next().value as string);
+            fillerCache.set(cacheKey, { chunks: collected, format: stream.format, sampleRate: stream.sampleRate, voice: stream.voice });
         }
     }
 
@@ -142,8 +298,19 @@ export class SpeechSession {
     private close(cancelled: boolean, announce = true, error?: string): void {
         if (this.ended) return;
         this.ended = true;
+        this.closedAt = Date.now();
+        if (!cancelled) {
+            this.spokenAtClose = this.spokenText(undefined, "all");
+            this.spokenLastAtClose = this.spokenText(undefined, "last");
+        }
         if (announce) {
-            this.sendJson({ type: "tts_end", id: uuid(), requestId: this.requestId, ...(cancelled ? { cancelled: true } : {}), ...(error ? { error } : {}) });
+            this.sendJson({
+                type: "tts_end",
+                id: uuid(),
+                requestId: this.requestId,
+                ...(cancelled ? { cancelled: true, spokenText: this.spokenAtClose } : {}),
+                ...(error ? { error } : {}),
+            });
         }
         this.onClosed();
     }
@@ -155,6 +322,7 @@ export class SpeechSession {
 
 class SpeechManager {
     private sessions = new Map<string, SpeechSession>();
+    private closed = new Map<string, SpeechSession>();
 
     private countFor(clientId: string): number {
         let n = 0;
@@ -166,7 +334,10 @@ class SpeechManager {
         if (this.sessions.has(requestId)) return "duplicate";
         if (this.countFor(clientId) >= MAX_SESSIONS_PER_CLIENT) return "busy";
         const session = new SpeechSession(requestId, clientId, engine, options, mode, () => {
-            if (this.sessions.get(requestId) === session) this.sessions.delete(requestId);
+            if (this.sessions.get(requestId) !== session) return;
+            this.sessions.delete(requestId);
+            this.closed.set(requestId, session);
+            if (this.closed.size > RETAIN_CLOSED_MAX) this.closed.delete(this.closed.keys().next().value as string);
         });
         this.sessions.set(requestId, session);
         return session;
@@ -174,6 +345,16 @@ class SpeechManager {
 
     get(requestId: string): SpeechSession | undefined {
         return this.sessions.get(requestId);
+    }
+
+    recent(requestId: string): SpeechSession | undefined {
+        const session = this.closed.get(requestId);
+        if (!session) return undefined;
+        if (Date.now() - session.closedAt > RETAIN_CLOSED_MS) {
+            this.closed.delete(requestId);
+            return undefined;
+        }
+        return session;
     }
 
     append(requestId: string, delta: string): void {
@@ -184,10 +365,10 @@ class SpeechManager {
         this.sessions.get(requestId)?.finish();
     }
 
-    cancel(requestId: string, clientId?: string): boolean {
+    cancel(requestId: string, clientId?: string, playedMs?: number): boolean {
         const session = this.sessions.get(requestId);
         if (!session || (clientId !== undefined && session.clientId !== clientId)) return false;
-        session.cancel();
+        session.cancel(playedMs);
         return true;
     }
 

@@ -2,7 +2,7 @@ import { v4 as uuid } from "uuid";
 import type { Conversation, ConversationMessage } from "../types/ai";
 import { estimateMessageTokens, estimateTokens } from "../utils/tokens";
 import Log from "../Log";
-import { loadConversation, persistCompaction, persistConversationCreated, persistMessage, persistModelOverride, persistSystemPrompt, snapshotSession, type SessionSnapshot } from "../db/historyPersistence";
+import { loadConversation, persistCompaction, persistConversationCreated, persistMessage, persistModelOverride, persistReplaceLastAssistant, persistSystemPrompt, snapshotSession, type SessionSnapshot } from "../db/historyPersistence";
 import { ownedBy } from "../db/conversationRepository";
 import { repos } from "../db/repositories";
 import streamManager from "../server/ws/StreamManager";
@@ -202,6 +202,30 @@ class ConversationManager {
             conv.messages = [...head, ...tail];
         }
         this.emitSessionUpdated(snapshot);
+    }
+
+    reconcileSpoken(conversationId: string, spoken: string, notBefore: number, model?: string): "replaced" | "removed" | "added" | "none" {
+        const conv = this.conversations.get(conversationId);
+        const last = conv?.messages[conv.messages.length - 1];
+        if (!conv || !last || last.timestamp < notBefore) return "none";
+        const text = spoken.trim();
+        if (last.role === "assistant" && !last.toolCalls?.length) {
+            if (!text) {
+                conv.messages.pop();
+                persistReplaceLastAssistant(conv, null);
+                return "removed";
+            }
+            if (last.content === text) return "none";
+            last.content = text;
+            delete last.thinkingBlocks;
+            persistReplaceLastAssistant(conv, text);
+            return "replaced";
+        }
+        if (last.role === "user" && text) {
+            this.addMessage(conversationId, { role: "assistant", content: text, timestamp: Date.now(), ...(model ? { model } : {}) });
+            return "added";
+        }
+        return "none";
     }
 
     getMessages(conversationId: string): ConversationMessage[] {

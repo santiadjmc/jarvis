@@ -7,6 +7,7 @@ import messageRouter from "../server/ws/MessageRouter";
 import type { AuthenticatedClient } from "../types/ws";
 import { pcmDurationMs } from "./audioUtil";
 import { normalizeLanguage } from "./language";
+import { voiceTurns } from "./VoiceTurn";
 import { voiceLimits, type VoiceLimits } from "./limits";
 import voiceRegistry from "./registry";
 import { EngineUnavailableError, type SttEngine, type SttStream } from "./types";
@@ -168,6 +169,7 @@ class SttManager {
     }
 
     async stop(client: AuthenticatedClient, message: SttStopMessage): Promise<void> {
+        const stopAt = Date.now();
         const entry = this.active.get(this.key(client.id, message.requestId));
         if (!entry || entry.closed) {
             sendError(client.id, "STT_FAILED", "No active speech request with this id.", message.requestId);
@@ -188,9 +190,13 @@ class SttManager {
         const autoSend = entry.message.autoSend === true && text.length > 0;
         const durationMs = entry.message.encoding === "pcm_s16le" ? pcmDurationMs(entry.bytes, entry.message.sampleRate) : Date.now() - entry.startedAt;
         const engineId = entry.engine.id;
+        const finalAt = Date.now();
         this.release(entry);
         sendJson(client.id, { type: "stt_final", id: uuid(), requestId: entry.requestId, text, durationMs, engine: engineId, ...(entry.message.autoSend === true ? { sent: autoSend } : {}) });
-        if (autoSend) this.submitChat(client, entry.message, text);
+        if (autoSend) {
+            voiceTurns.noteStt(entry.requestId, { stopAt, finalAt, latency: entry.message.latency === true });
+            this.submitChat(client, entry.message, text);
+        }
     }
 
     private submitChat(client: AuthenticatedClient, message: SttStartMessage, text: string): void {
@@ -201,6 +207,7 @@ class SttManager {
             ...(message.sessionId ? { sessionId: message.sessionId } : {}),
             voice: true,
             ...(message.speak ? { speak: true, ...(message.speech ? { speech: message.speech } : {}) } : {}),
+            ...(message.latency ? { latency: true } : {}),
             timestamp: Date.now(),
         });
         if (!parsed.success) {

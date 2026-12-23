@@ -73,7 +73,7 @@ export function handleTtsCancel(client: AuthenticatedClient, message: TtsCancelM
         replyError(client, "PERMISSION_DENIED", "This API key is not allowed to control speech.", message.requestId);
         return;
     }
-    speechManager.cancel(message.requestId, client.id);
+    speechManager.cancel(message.requestId, client.id, message.playedMs);
 }
 
 export async function handleVoiceCapabilities(client: AuthenticatedClient, message: VoiceCapabilitiesMessage): Promise<void> {

@@ -22,7 +22,7 @@ export interface EnvSpec {
 
 const G = {
     server: "Server", auth: "Auth", ai: "AI backend (legacy single provider)", routing: "Routing & agent", tools: "Tools & safety",
-    attachments: "Attachments & vision", ctx: "Context & memory", subagents: "Subagents", redis: "Redis", tts: "Text-to-speech", stt: "Speech-to-text", google: "Google", email: "Email", pm: "Process manager", paths: "Paths",
+    attachments: "Attachments & vision", ctx: "Context & memory", subagents: "Subagents", redis: "Redis", tts: "Text-to-speech", stt: "Speech-to-text", voice: "Voice conversation", google: "Google", email: "Email", pm: "Process manager", paths: "Paths",
 } as const;
 
 export const PLACEHOLDER_MASTER_KEY = "jvs_change_me_this_is_the_admin_key";
@@ -137,6 +137,10 @@ export const ENV_SPECS: EnvSpec[] = [
     { key: "TTS_ELEVENLABS_API_KEY", group: G.tts, type: "secret", secret: true, description: "ElevenLabs API key (cloud engine, only active when set)", optional: true },
     { key: "TTS_ELEVENLABS_VOICE_ID", group: G.tts, type: "string", description: "ElevenLabs voice id", default: "21m00Tcm4TlvDq8ikWAM" },
     { key: "TTS_ELEVENLABS_MODEL", group: G.tts, type: "string", description: "ElevenLabs model id", default: "eleven_flash_v2_5" },
+    b("JARVIS_VOICE_FILLERS", G.voice, "Speak a short in-character line (\"One moment, sir.\") when a spoken answer would otherwise start late or a tool is running; never in text-only chats", "true"),
+    i("JARVIS_VOICE_FILLER_MS", G.voice, "How long a spoken turn may stay silent before the first filler (ms)", "900", 0),
+    i("JARVIS_VOICE_TOOL_FILLER_MS", G.voice, "How long a tool may run in silence before a tool-aware filler (ms)", "700", 0),
+    i("JARVIS_VOICE_STILL_FILLER_MS", G.voice, "How long a tool may run in silence before the single \"still working\" filler (ms)", "6000", 0),
     b("STT_ENABLED", G.stt, "Enable server-side speech-to-text (clients that offload voice send audio to the server)", "false"),
     { key: "STT_ENGINE", group: G.stt, type: "enum", options: ["auto", "sherpa", "whispercpp", "openai", "deepgram"], description: "Default STT engine (auto = first available): sherpa is local and streaming, whispercpp is your own whisper.cpp server, openai covers any OpenAI-compatible /v1/audio/transcriptions, deepgram needs a key", default: "auto" },
     { key: "STT_SHERPA_MODEL", group: G.stt, type: "string", description: "Preferred sherpa-onnx recognizer: catalog name or model directory (download with `jarvis voice models download <name>`). Other installed models cover languages it does not", default: "whisper-base" },
