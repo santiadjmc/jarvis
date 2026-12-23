@@ -20,6 +20,9 @@ export const OPTIONS = {
     batch: { type: "string" }, "delay-ms": { type: "string" }, out: { type: "string" }, limit: { type: "string" }, offset: { type: "string" }, confirm: { type: "string" },
     command: { type: "string" }, args: { type: "string" }, url: { type: "string" }, cwd: { type: "string" }, "set-env": { type: "string" },
     "data-dir": { type: "string" }, host: { type: "string" }, port: { type: "string" }, origins: { type: "string" },
+    interval: { type: "string" }, urgency: { type: "string" }, "max-urgency": { type: "string" }, cooldown: { type: "string" }, expires: { type: "string" },
+    spec: { type: "string" }, rules: { type: "string" }, metric: { type: "string" }, path: { type: "string" }, warn: { type: "string" }, crit: { type: "string" },
+    senders: { type: "string" }, repos: { type: "string" }, lead: { type: "string" }, critical: { type: "boolean" }, "one-shot": { type: "boolean" }, action: { type: "string" },
 } as const;
 
 export interface ParsedArgs {
