@@ -193,6 +193,10 @@ export function createChatStore(deps: ChatDeps): ChatStore {
   const uuid = deps.uuid ?? (() => crypto.randomUUID());
   const requestSession = new Map<string, string>();
   const speakOnEnd = new Set<string>();
+  const deviceCalls = new Map<
+    string,
+    { requestId: string; tool: string; params: Record<string, unknown> }
+  >();
   const tokenBuffer = new Map<string, Array<{ kind: "assistant" | "thinking"; text: string }>>();
   let cancelFlush: (() => void) | null = null;
   let restored = false;
@@ -334,13 +338,24 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           if (!adoptProactive(frame)) return;
           updateTurn(frame.requestId, (item) => applyStreamEnd(item, frame));
           dropApprovals(frame.requestId);
+          for (const [callId, call] of deviceCalls) {
+            if (call.requestId === frame.requestId) deviceCalls.delete(callId);
+          }
           speakReply(frame.requestId);
         }),
         client.on("tool_call", (frame) => {
           flushTokens();
           const sessionId = requestSession.get(frame.requestId);
-          if (!sessionId) return;
-          updateTurn(frame.requestId, (item) => applyToolCall(item, frame));
+          if (!sessionId && frame.executor !== "device") return;
+          if (sessionId) updateTurn(frame.requestId, (item) => applyToolCall(item, frame));
+          if (frame.executor === "device") {
+            deviceCalls.set(frame.callId, {
+              requestId: frame.requestId,
+              tool: frame.tool,
+              params: frame.params,
+            });
+            if (!frame.approvalRequired) void runDeviceCall(frame.callId);
+          }
           if (frame.approvalRequired) {
             const received = now();
             set((state) => ({
@@ -352,7 +367,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
                 {
                   requestId: frame.requestId,
                   callId: frame.callId,
-                  sessionId,
+                  sessionId: sessionId ?? "",
                   tool: frame.tool,
                   params: frame.params,
                   receivedAt: received,
@@ -364,7 +379,11 @@ export function createChatStore(deps: ChatDeps): ChatStore {
         }),
         client.on("tool_result", (frame) => {
           flushTokens();
-          if (!requestSession.has(frame.requestId)) return;
+          deviceCalls.delete(frame.callId);
+          if (!requestSession.has(frame.requestId)) {
+            dropApprovals(frame.requestId, frame.callId);
+            return;
+          }
           updateTurn(frame.requestId, (item) => applyToolResult(item, frame));
           dropApprovals(frame.requestId, frame.callId);
         }),
@@ -457,19 +476,41 @@ export function createChatStore(deps: ChatDeps): ChatStore {
       }
     };
 
+    const runDeviceCall = async (callId: string) => {
+      const call = deviceCalls.get(callId);
+      if (!call) return;
+      deviceCalls.delete(callId);
+      const started = now();
+      const outcome = await bridge.pc.execute(callId, call.tool, call.params);
+      try {
+        liveClient(connection)?.send({
+          type: "tool_execute_result",
+          requestId: call.requestId,
+          callId,
+          success: outcome.success,
+          data: outcome.data,
+          error: outcome.error?.slice(0, 4000),
+          executionTimeMs: Math.max(0, now() - started),
+        });
+      } catch {
+        return;
+      }
+    };
+
     const deviceHello = async (client: JarvisClient) => {
       let deviceId = await memory.get("deviceId").catch(() => null);
       if (!deviceId) {
         deviceId = uuid();
         await memory.set("deviceId", deviceId).catch(() => undefined);
       }
+      const capabilities = await bridge.pc.capabilities().catch(() => [] as string[]);
       try {
         client.send({
           type: "device_hello",
           deviceId,
           deviceName: "Jarvis Desktop",
           deviceType: "desktop",
-          capabilities: [],
+          capabilities,
           features: ["alerts"],
         });
       } catch {
@@ -873,13 +914,27 @@ export function createChatStore(deps: ChatDeps): ChatStore {
         const approval = get().approvals.find((entry) => entry.callId === callId);
         if (!approval) return;
         const client = liveClient(connection);
+        const device = deviceCalls.get(callId);
         try {
-          client?.send({
-            type: "tool_response",
-            requestId: approval.requestId,
-            callId,
-            action,
-          });
+          if (!device) {
+            client?.send({
+              type: "tool_response",
+              requestId: approval.requestId,
+              callId,
+              action,
+            });
+          } else if (action === "approve") {
+            void runDeviceCall(callId);
+          } else {
+            deviceCalls.delete(callId);
+            client?.send({
+              type: "tool_execute_result",
+              requestId: device.requestId,
+              callId,
+              success: false,
+              error: "Denied by the user",
+            });
+          }
         } catch {
           return;
         }
