@@ -5,6 +5,7 @@ export type EngineKind = "local" | "cloud";
 export interface EngineStatus {
     available: boolean;
     reason: string;
+    warning?: string;
 }
 
 export interface EngineBase {
@@ -67,10 +68,33 @@ export interface SynthesisStream {
     chunks: AsyncIterable<Uint8Array>;
 }
 
+export interface StreamingSynthesisRequest {
+    voice?: string;
+    language?: string;
+    format: TtsFormat;
+    sampleRate?: number;
+    signal: AbortSignal;
+}
+
+export interface StreamedAudio {
+    audio: Uint8Array;
+    text?: string;
+}
+
+export interface StreamingSynthesis {
+    format: TtsFormat;
+    sampleRate: number;
+    voice?: string;
+    send(text: string): void;
+    end(): void;
+    audio: AsyncIterable<StreamedAudio>;
+}
+
 export interface TtsEngine extends EngineBase {
     readonly formats: TtsFormat[];
     voices(): Promise<TtsVoice[]>;
     synthesize(request: SynthesisRequest): Promise<SynthesisStream>;
+    openStream?(request: StreamingSynthesisRequest): Promise<StreamingSynthesis | null>;
 }
 
 export class EngineUnavailableError extends Error {

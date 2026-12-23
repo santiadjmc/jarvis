@@ -40,8 +40,14 @@ export interface HarnessToolResult {
     isError: boolean;
 }
 
+export interface HarnessVoiceContext {
+    key: string;
+    recall: string;
+}
+
 export interface HarnessOptions {
     sessionKey: string;
+    voiceContext?: HarnessVoiceContext;
     runTool(call: HarnessToolCall): Promise<HarnessToolResult>;
 }
 
@@ -55,6 +61,7 @@ export interface OllamaChatOptions {
     keepAlive?: number;
     thinking?: ThinkingRequest;
     harness?: HarnessOptions;
+    voice?: boolean;
 }
 
 export interface OllamaModelOptions {

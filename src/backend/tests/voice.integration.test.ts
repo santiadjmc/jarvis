@@ -279,6 +279,7 @@ test("voice_capabilities reflects the configured engines, local versus cloud, an
         TTS_OPENAI_BASE_URL: "https://api.example.test/v1",
         TTS_OPENAI_API_KEY: "sk-test",
         TTS_OPENAI_VOICE: "nova",
+        TTS_OPENAI_MODEL: "kokoro",
         JARVIS_DATA_DIR: process.env.JARVIS_DATA_DIR!,
     } as NodeJS.ProcessEnv);
     await voiceRegistry.refresh(true);

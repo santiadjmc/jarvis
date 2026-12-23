@@ -16,7 +16,7 @@ export const OPTIONS = {
     binary: { type: "string" }, "default-model": { type: "string" }, "extra-args": { type: "string" }, "builtin-tools": { type: "string" }, "pass-env": { type: "string" }, "idle-timeout": { type: "string" }, "fallback-model": { type: "string" },
     "api-key": { type: "string" }, "api-key-from-env": { type: "string" }, "api-key-env": { type: "string" }, timeout: { type: "string" },
     provider: { type: "string" }, alias: { type: "string" }, role: { type: "string" }, model: { type: "string" }, context: { type: "string" }, capabilities: { type: "string" },
-    fast: { type: "string" }, deep: { type: "string" }, embedding: { type: "string" }, subagent: { type: "string" },
+    fast: { type: "string" }, deep: { type: "string" }, embedding: { type: "string" }, subagent: { type: "string" }, "voice-fast": { type: "string" },
     batch: { type: "string" }, "delay-ms": { type: "string" }, out: { type: "string" }, limit: { type: "string" }, offset: { type: "string" }, confirm: { type: "string" },
     command: { type: "string" }, args: { type: "string" }, url: { type: "string" }, cwd: { type: "string" }, "set-env": { type: "string" },
     "data-dir": { type: "string" }, host: { type: "string" }, port: { type: "string" }, origins: { type: "string" },

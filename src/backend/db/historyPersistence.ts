@@ -92,6 +92,10 @@ export function persistMessage(conv: Conversation, message: ConversationMessage)
     return snapshotSession(conv.id);
 }
 
+export function persistReplaceLastAssistant(conv: Conversation, content: string | null): void {
+    guard("spoken reply", () => { repos().conversations.replaceLastAssistant(conv.id, content); });
+}
+
 export function persistCompaction(conv: Conversation, summary: string, messagesSummarized: number, keptMessages: number): void {
     guard("compaction", () => {
         const { conversations } = repos();

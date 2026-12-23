@@ -61,7 +61,7 @@ export class VoiceRegistry {
         this.sttEnabled = flag(env.STT_ENABLED);
         this.ttsEnabled = flag(env.TTS_ENABLED);
         this.sttPreferred = text(env, "STT_ENGINE", "auto").toLowerCase();
-        this.ttsPreferred = text(env, "TTS_ENGINE", "piper").toLowerCase();
+        this.ttsPreferred = text(env, "TTS_ENGINE", "auto").toLowerCase();
         const speed = num(env, "TTS_SPEED", 1);
         this.sttEngines = [
             new SherpaStt({ model: text(env, "STT_SHERPA_MODEL", DEFAULT_STT_MODEL), env }),
@@ -70,10 +70,10 @@ export class VoiceRegistry {
             new DeepgramStt({ apiKey: text(env, "STT_DEEPGRAM_API_KEY"), model: text(env, "STT_DEEPGRAM_MODEL", "nova-3") }),
         ];
         this.ttsEngines = [
-            new PiperTts(),
             new SherpaTts({ model: text(env, "TTS_SHERPA_MODEL", DEFAULT_TTS_MODEL), speaker: Math.floor(Number(env.TTS_SHERPA_SPEAKER) || 0), speed, env }),
-            new OpenAiCompatibleTts({ baseUrl: text(env, "TTS_OPENAI_BASE_URL"), apiKey: text(env, "TTS_OPENAI_API_KEY"), model: text(env, "TTS_OPENAI_MODEL", "tts-1"), voice: text(env, "TTS_OPENAI_VOICE", "alloy"), speed }),
-            new ElevenLabsTts({ apiKey: text(env, "TTS_ELEVENLABS_API_KEY"), voiceId: text(env, "TTS_ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM"), model: text(env, "TTS_ELEVENLABS_MODEL", "eleven_flash_v2_5") }),
+            new PiperTts(),
+            new OpenAiCompatibleTts({ baseUrl: text(env, "TTS_OPENAI_BASE_URL"), apiKey: text(env, "TTS_OPENAI_API_KEY"), model: text(env, "TTS_OPENAI_MODEL"), voice: text(env, "TTS_OPENAI_VOICE", "alloy"), speed }),
+            new ElevenLabsTts({ apiKey: text(env, "TTS_ELEVENLABS_API_KEY"), voiceId: text(env, "TTS_ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM"), model: text(env, "TTS_ELEVENLABS_MODEL", "eleven_flash_v2_5"), transport: text(env, "TTS_ELEVENLABS_STREAMING", "ws").toLowerCase() === "http" ? "http" : "ws" }),
         ];
     }
 
@@ -102,6 +102,7 @@ export class VoiceRegistry {
         const enabled = kind === "stt" ? this.sttEnabled : this.ttsEnabled;
         const status = this.statuses.get(`${kind}:${id}`)?.status;
         if (enabled && status?.available) Log.info(`${kind.toUpperCase()} engine ready`, { engine: id, detail: status.reason });
+        if (enabled && status?.warning) Log.warn(`${kind.toUpperCase()} engine warning`, { engine: id, warning: status.warning });
     }
 
     private enabled(kind: Kind): boolean {

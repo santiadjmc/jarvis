@@ -19,7 +19,7 @@ export function floodLimits(env: NodeJS.ProcessEnv = process.env): FloodLimits {
     return { ratePerSecond, burst, maxTurns: envInt(env, "JARVIS_WS_MAX_TURNS", 4) };
 }
 
-export const EXEMPT_TYPES: ReadonlySet<string> = new Set(["ping", "cancel", "tool_response", "tool_execute_result", "stt_stop", "stt_cancel", "tts_cancel"]);
+export const EXEMPT_TYPES: ReadonlySet<string> = new Set(["ping", "cancel", "tool_response", "tool_execute_result", "stt_stop", "stt_cancel", "tts_cancel", "barge_in"]);
 
 export function peekType(raw: string): string | undefined {
     const m = raw.slice(0, 512).match(/"type"\s*:\s*"([a-z_]{1,40})"/);

@@ -145,6 +145,21 @@ export class ConversationRepository {
         });
     }
 
+    replaceLastAssistant(conversationId: string, content: string | null): boolean {
+        return transaction(this.db, () => {
+            const row = this.db.prepare("SELECT * FROM messages WHERE conversation_id = ? ORDER BY seq DESC LIMIT 1").get(conversationId) as Row | undefined;
+            if (!row || row.role !== "assistant" || row.tool_calls) return false;
+            this.db.prepare("DELETE FROM messages WHERE id = ?").run(row.id);
+            if (content === null) {
+                this.db.prepare("UPDATE conversations SET message_count = MAX(0, message_count - 1) WHERE id = ?").run(conversationId);
+                return true;
+            }
+            this.db.prepare(`INSERT INTO messages (conversation_id, seq, role, content, created_at, model, tool_calls, tool_results, tool_name, tool_call_id, prompt_tokens, completion_tokens, image_ref)
+                VALUES (?, ?, 'assistant', ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, NULL)`).run(conversationId, row.seq, content, row.created_at, row.model ?? null, row.prompt_tokens ?? null, row.completion_tokens ?? null);
+            return true;
+        });
+    }
+
     messages(conversationId: string, opts: { limit?: number; beforeSeq?: number } = {}): MessageRecord[] {
         const rows = this.db.prepare(`SELECT * FROM (SELECT * FROM messages WHERE conversation_id = ? ${opts.beforeSeq ? "AND seq < ?" : ""} ORDER BY seq DESC LIMIT ?) ORDER BY seq ASC`)
             .all(...(opts.beforeSeq ? [conversationId, opts.beforeSeq, opts.limit ?? 1000] : [conversationId, opts.limit ?? 1000])) as Row[];

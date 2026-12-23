@@ -22,7 +22,7 @@ export interface EnvSpec {
 
 const G = {
     server: "Server", auth: "Auth", ai: "AI backend (legacy single provider)", routing: "Routing & agent", tools: "Tools & safety",
-    attachments: "Attachments & vision", ctx: "Context & memory", subagents: "Subagents", redis: "Redis", tts: "Text-to-speech", stt: "Speech-to-text", google: "Google", email: "Email", pm: "Process manager", paths: "Paths",
+    attachments: "Attachments & vision", ctx: "Context & memory", subagents: "Subagents", redis: "Redis", tts: "Text-to-speech", stt: "Speech-to-text", voice: "Voice conversation", google: "Google", email: "Email", pm: "Process manager", paths: "Paths",
 } as const;
 
 export const PLACEHOLDER_MASTER_KEY = "jvs_change_me_this_is_the_admin_key";
@@ -54,7 +54,9 @@ export const ENV_SPECS: EnvSpec[] = [
     // Routing / agent
     { key: "JARVIS_ROUTING", group: G.routing, type: "enum", options: ["heuristic", "classifier", "fast", "deep", "auto", "always_fast", "always_deep"], description: "Fast/deep routing: heuristic (no extra model call), classifier (fast model decides, cached), fast or deep (always); auto = heuristic", default: "heuristic" },
     { key: "JARVIS_PERSONA_NAME", group: G.routing, type: "string", description: "Name the assistant uses for itself in its system prompt", default: "Jarvis" },
-    { key: "JARVIS_USER_TITLE", group: G.routing, type: "string", description: "Honorific used in spoken filler lines such as \"Let me think about it, sir.\" (blank = none)", default: "sir", optional: true },
+    { key: "JARVIS_USER_TITLE", group: G.routing, type: "string", description: "Honorific used when Jarvis replies in English, in the persona and in spoken fillers (blank = none for every language)", default: "sir", optional: true },
+    { key: "JARVIS_USER_TITLE_ES", group: G.routing, type: "string", description: "Honorific used when Jarvis replies in Spanish", default: "señor", optional: true },
+    { key: "JARVIS_USER_NAME", group: G.routing, type: "string", description: "Your name, used now and then for a personal touch (blank = never)", optional: true },
     { key: "JARVIS_TOOLS", group: G.routing, type: "csv", description: "'*' (all), names to allow, -name to exclude, or 'none'", default: "*" },
     { key: "JARVIS_DEVICE_TOOLS", group: G.routing, type: "csv", description: "Device tools: '*', names, or 'none'", default: "*" },
     i("JARVIS_MAX_TOOL_TURNS", G.routing, "Max LLM<->tool round-trips per response (blank/0 = unlimited)", undefined, 0, undefined, true),
@@ -117,7 +119,7 @@ export const ENV_SPECS: EnvSpec[] = [
     i("REDIS_PORT", G.redis, "Redis port", "6379", 1, 65535),
     // TTS
     { key: "TTS_ENABLED", group: G.tts, type: "bool", description: "Enable server-side text-to-speech", default: "false" },
-    { key: "TTS_ENGINE", group: G.tts, type: "enum", options: ["auto", "piper", "sherpa", "openai", "elevenlabs"], description: "Default TTS engine (auto = first available): piper and sherpa are local, openai covers any OpenAI-compatible /v1/audio/speech, elevenlabs needs a key", default: "piper" },
+    { key: "TTS_ENGINE", group: G.tts, type: "enum", options: ["auto", "piper", "sherpa", "openai", "elevenlabs"], description: "Default TTS engine (auto = first available): piper and sherpa are local, openai covers any OpenAI-compatible /v1/audio/speech, elevenlabs needs a key", default: "auto" },
     { key: "TTS_VOICE", group: G.tts, type: "string", description: "Piper voice name", default: "en_US-ryan-high" },
     { key: "TTS_SPEED", group: G.tts, type: "float", min: 0.25, max: 4, description: "Speech speed", default: "1.0" },
     { key: "TTS_PIPER_BIN", group: G.tts, type: "path", description: "Path to the piper binary when not on PATH", optional: true },
@@ -130,11 +132,17 @@ export const ENV_SPECS: EnvSpec[] = [
     { key: "TTS_VOICE_ES", group: G.tts, type: "string", description: "Voice id used for Spanish text (blank = first installed Spanish voice)", optional: true },
     { key: "TTS_OPENAI_BASE_URL", group: G.tts, type: "url", description: "OpenAI-compatible /v1 root for speech (OpenAI, speaches, kokoro-fastapi...)", optional: true },
     { key: "TTS_OPENAI_API_KEY", group: G.tts, type: "secret", secret: true, description: "Bearer token for TTS_OPENAI_BASE_URL (blank for local servers)", optional: true },
-    { key: "TTS_OPENAI_MODEL", group: G.tts, type: "string", description: "Model sent to the speech endpoint", default: "tts-1" },
+    { key: "TTS_OPENAI_MODEL", group: G.tts, type: "string", description: "Model sent to the speech endpoint (required; OpenAI tts-1, tts-1-hd and gpt-4o-mini-tts shut down 2027-01-06)", optional: true },
     { key: "TTS_OPENAI_VOICE", group: G.tts, type: "string", description: "Default voice sent to the speech endpoint", default: "alloy" },
     { key: "TTS_ELEVENLABS_API_KEY", group: G.tts, type: "secret", secret: true, description: "ElevenLabs API key (cloud engine, only active when set)", optional: true },
     { key: "TTS_ELEVENLABS_VOICE_ID", group: G.tts, type: "string", description: "ElevenLabs voice id", default: "21m00Tcm4TlvDq8ikWAM" },
     { key: "TTS_ELEVENLABS_MODEL", group: G.tts, type: "string", description: "ElevenLabs model id", default: "eleven_flash_v2_5" },
+    { key: "TTS_ELEVENLABS_STREAMING", group: G.tts, type: "enum", options: ["ws", "http"], description: "ElevenLabs transport for spoken replies: ws keeps one websocket open per reply and sends each clause as it is written (lowest latency), http makes one request per sentence", default: "ws" },
+    b("JARVIS_VOICE_FILLERS", G.voice, "Speak a short in-character line (\"One moment, sir.\") when a spoken answer would otherwise start late or a tool is running; never in text-only chats", "true"),
+    i("JARVIS_VOICE_FILLER_MS", G.voice, "How long a spoken turn may stay silent before the first filler (ms)", "900", 0),
+    i("JARVIS_VOICE_TOOL_FILLER_MS", G.voice, "How long a tool may run in silence before a tool-aware filler (ms)", "700", 0),
+    i("JARVIS_VOICE_STILL_FILLER_MS", G.voice, "How long a tool may run in silence before the single \"still working\" filler (ms)", "6000", 0),
+    b("JARVIS_VOICE_CONFIRM", G.voice, "Ask a spoken yes/no before irreversible actions requested by voice (delete, send, destructive commands), even in full autonomy", "true"),
     b("STT_ENABLED", G.stt, "Enable server-side speech-to-text (clients that offload voice send audio to the server)", "false"),
     { key: "STT_ENGINE", group: G.stt, type: "enum", options: ["auto", "sherpa", "whispercpp", "openai", "deepgram"], description: "Default STT engine (auto = first available): sherpa is local and streaming, whispercpp is your own whisper.cpp server, openai covers any OpenAI-compatible /v1/audio/transcriptions, deepgram needs a key", default: "auto" },
     { key: "STT_SHERPA_MODEL", group: G.stt, type: "string", description: "Preferred sherpa-onnx recognizer: catalog name or model directory (download with `jarvis voice models download <name>`). Other installed models cover languages it does not", default: "whisper-base" },

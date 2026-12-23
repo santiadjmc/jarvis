@@ -37,7 +37,7 @@ class TtsService {
             return;
         }
         if (!this.ready) {
-            const engine = voiceRegistry.listTts().find(e => e.id === (process.env.TTS_ENGINE || "piper").toLowerCase());
+            const engine = voiceRegistry.listTts().find(e => e.id === (process.env.TTS_ENGINE || "auto").toLowerCase());
             const status = engine ? await voiceRegistry.statusOf("tts", engine) : null;
             Log.warn("TTS disabled: the configured engine is not usable", { engine: engine?.id ?? process.env.TTS_ENGINE, reason: status?.reason ?? "unknown engine" });
         }

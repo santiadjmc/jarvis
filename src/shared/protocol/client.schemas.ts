@@ -39,6 +39,7 @@ export const ChatMessageSchema = z.object({
     voice: z.boolean().optional().default(false),
     speak: z.boolean().optional(),
     speech: SpeechOptionsSchema.optional(),
+    latency: z.boolean().optional(),
     timestamp: z.number(),
 }).refine(m => m.content.length > 0 || (m.attachments?.length ?? 0) > 0, { message: "content is required unless the message has attachments", path: ["content"] });
 
@@ -54,6 +55,7 @@ export const SttStartMessageSchema = z.object({
     sessionId: z.string().min(1).max(200).optional(),
     speak: z.boolean().optional(),
     speech: SpeechOptionsSchema.optional(),
+    latency: z.boolean().optional(),
 });
 
 export const SttStopMessageSchema = z.object({
@@ -84,6 +86,7 @@ export const TtsCancelMessageSchema = z.object({
     type: z.literal("tts_cancel"),
     id: z.string().uuid(),
     requestId: z.string().uuid(),
+    playedMs: z.number().int().min(0).max(3_600_000).optional(),
 });
 
 export const VoiceCapabilitiesMessageSchema = z.object({
@@ -259,6 +262,13 @@ export const WeatherGetMessageSchema = z.object({
     location: z.string().trim().max(100).optional(),
 });
 
+export const BargeInMessageSchema = z.object({
+    type: z.literal("barge_in"),
+    id: z.string().uuid(),
+    requestId: z.string().min(1).max(100),
+    playedMs: z.number().int().min(0).max(3_600_000).optional(),
+});
+
 export const ClientMessageSchema = z.discriminatedUnion("type", [
     ChatMessageSchema,
     SttStartMessageSchema,
@@ -291,4 +301,6 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     MemoryDeleteMessageSchema,
     AgendaGetMessageSchema,
     WeatherGetMessageSchema,
+
+    BargeInMessageSchema,
 ]);

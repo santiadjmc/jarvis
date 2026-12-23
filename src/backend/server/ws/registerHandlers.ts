@@ -124,6 +124,10 @@ export function registerMessageHandlers(): void {
         }
     });
 
+    messageRouter.register("barge_in", (client, message) => {
+        if (message.type === "barge_in") aiOrchestrator.bargeIn(client, message.requestId, message.playedMs);
+    });
+
     messageRouter.register("subagent_cancel", (client, message) => {
         if (message.type !== "subagent_cancel") return;
         if (!authService.hasPermission(client.apiKeyId, "tools:execute")) {

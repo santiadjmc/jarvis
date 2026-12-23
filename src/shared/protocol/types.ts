@@ -40,6 +40,7 @@ export type MemoryDeleteMessage = z.input<typeof C.MemoryDeleteMessageSchema>;
 export type AgendaGetMessage = z.input<typeof C.AgendaGetMessageSchema>;
 export type WeatherGetMessage = z.input<typeof C.WeatherGetMessageSchema>;
 export type ProactiveAckMessage = z.input<typeof C.ProactiveAckMessageSchema>;
+export type BargeInMessage = z.input<typeof C.BargeInMessageSchema>;
 
 export type Attachment = z.input<typeof C.AttachmentSchema>;
 export type ModelRole = z.infer<typeof C.ModelRoleSchema>;
@@ -106,3 +107,4 @@ export type RoleAssignments = z.infer<typeof S.RoleAssignmentsSchema>;
 export type ProactiveEntry = z.infer<typeof S.ProactiveEntrySchema>;
 export type ProactivePendingMessage = z.infer<typeof S.ProactivePendingMessageSchema>;
 export type ProactiveMessage = z.infer<typeof S.ProactiveMessageSchema>;
+export type VoiceLatencyMessage = z.infer<typeof S.VoiceLatencyMessageSchema>;
