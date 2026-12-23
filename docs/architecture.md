@@ -30,6 +30,10 @@ Jarvis is a TypeScript server plus two clients: a Flutter app for mobile and a T
 
 Each provider type has an adapter in `src/backend/ai/providers`, resolved from `<provider>/<model>` refs. The HTTP adapters (`anthropic`, `openai`, `openai-compatible`) return tool calls and the agent loop runs them. The `claude-cli` adapter is a harness: it starts `claude -p` with stream-json in and out, keeps one CLI session per conversation, and exposes Jarvis's tools to it through a loopback MCP server. Claude runs its own tool loop and calls back into the agent loop for every tool call, so approvals, autonomy rules, device tools and the saved history behave as with any other provider. Cancelling kills the CLI's process group. Claude Code's own tools stay off; everything it can do arrives through that bridge.
 
+## Spoken turns
+
+A voice request goes through STT, then the normal chat path with a voice flag set. The router can send it to the `voiceFast` role, falling back to the regular model if that one fails early. Reply text is split into clauses as it streams and handed to the TTS engine, so audio starts before the sentence is finished. ElevenLabs can take the text over one websocket per reply. The server tracks the text that was actually spoken, so barge-in cuts both the audio and the saved history at that point. Short fillers cover silent gaps, and irreversible tool calls made from a voice turn wait for a spoken yes or no. With `voiceWarm` on a `claude-cli` provider, one process stays alive between spoken turns instead of starting a new one each time. Settings are in [configuration](configuration.md#voice-conversation).
+
 Local MCP servers (`jarvis mcp`) are connected by Jarvis itself and their tools join the same registry as dynamic entries (`<server>__<tool>`), so they take the same path as built-in tools for every provider.
 
 ## Where things live

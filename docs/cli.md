@@ -6,7 +6,7 @@
 | --- | --- |
 | `setup` | First-run wizard: data directory, server settings, master key, provider, models, roles and optional features. |
 | `providers [list\|add\|edit\|remove\|test]` | Manage model providers (`anthropic`, `openai`, `openai-compatible`, `claude-cli`). Secrets come from a masked prompt, `--api-key-stdin` or `--api-key-from-env NAME`; `claude-cli` takes none. `test` runs a real round trip and prints the CLI version and login state for `claude-cli`. |
-| `models [list\|discover\|add\|alias\|remove\|roles]` | Register models and assign the `fast`, `deep`, `embedding` and `subagent` roles. |
+| `models [list\|discover\|add\|alias\|remove\|roles]` | Register models and assign the `fast`, `deep`, `embedding`, `subagent` and `voiceFast` roles. |
 | `config [list\|get\|set\|unset\|edit\|path]` | Read and change any `.env` setting, validated, secrets masked, with an automatic backup. |
 | `data [stats\|memories\|conversations\|reembed\|export\|clear]` | Inspect, search, export and clear what Jarvis stored. `clear` always writes a backup first. |
 | `doctor` | Validate config, env, database, providers and embeddings (`--offline` skips network checks). |

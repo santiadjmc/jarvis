@@ -43,6 +43,8 @@ npm run jarvis -- models discover --provider claude
 npm run jarvis -- models roles --fast claude/sonnet --deep claude/opus --subagent claude/haiku
 ```
 
+An optional fifth role, `voiceFast` (`--voice-fast <provider/model>`), answers spoken turns with a smaller, quicker model. It is only used for voice requests, and only when it can call tools if the model it replaces can. If it fails before producing output, the turn falls back to the regular model.
+
 Model refs are `<provider>/<model>` where the model is anything `claude --model` accepts: the aliases `opus`, `sonnet` and `haiku`, or a full model id. Fields in `jarvis.config.json` (all optional):
 
 | Field | Default | Purpose |
@@ -55,6 +57,8 @@ Model refs are `<provider>/<model>` where the model is anything `claude --model`
 | `maxConcurrent` | `2` | Maximum simultaneous `claude` processes; further runs wait. |
 | `timeoutMs` | `600000` | Per-process timeout, approval waits included. The process group is killed when it expires. |
 | `fallbackModel` | *(off)* | `<provider>/<model>` to answer instead when the usage or rate limit is hit before any output. |
+| `voiceWarm` | `false` | Keep one `claude` process alive between spoken turns so each reply skips the process start. It serves one voice conversation at a time, counts against `maxConcurrent` while it exists, and is not used when extended thinking is on. |
+| `voiceWarmIdleMs` | `300000` | Close the warm process after this long without a spoken turn. |
 
 How it behaves:
 
@@ -186,7 +190,7 @@ The server can do speech-to-text and text-to-speech for clients that offload voi
 | `STT_MAX_SECONDS`, `STT_MAX_BYTES_PER_SEC`, `STT_IDLE_TIMEOUT_MS` | `60`, `192000`, `10000` | Longest utterance, upload bytes per second per connection, and how long a request may sit without audio. |
 | `JARVIS_WS_AUDIO_FRAMES_PER_SEC`, `JARVIS_WS_AUDIO_FRAME_BURST` | `200`, `400` | Audio frames have their own budget, separate from `JARVIS_WS_RATE_PER_SEC`. |
 | `TTS_ENABLED` | off | `1`/`true`/`yes` enables text-to-speech. |
-| `TTS_ENGINE` | `piper` | `piper`, `sherpa` (Kokoro and VITS voices), `openai` (any OpenAI-compatible `/v1/audio/speech`), `elevenlabs` (needs a key) or `auto`. |
+| `TTS_ENGINE` | `auto` | `piper`, `sherpa` (Kokoro and VITS voices), `openai` (any OpenAI-compatible `/v1/audio/speech`), `elevenlabs` (needs a key) or `auto`. |
 | `TTS_VOICE` | `en_US-ryan-high` | Piper voice name (`<voice>.onnx`). |
 | `TTS_SPEED` | `1.0` | Piper length scale and sherpa/OpenAI speed. |
 | `TTS_PIPER_BIN` | first found of `~/.local/share/piper-venv/bin/piper`, `/usr/local/bin/piper`, `/usr/bin/piper`, else `piper` on `PATH` | Path to the Piper binary. |
@@ -195,7 +199,22 @@ The server can do speech-to-text and text-to-speech for clients that offload voi
 | `TTS_VOICE_EN`, `TTS_VOICE_ES` (any `TTS_VOICE_<lang>`) | unset | Voice id to use for that language instead of the first matching one. |
 | `TTS_OPENAI_BASE_URL`, `TTS_OPENAI_API_KEY`, `TTS_OPENAI_MODEL`, `TTS_OPENAI_VOICE` | unset, unset, unset, `alloy` | OpenAI-compatible speech endpoint. `TTS_OPENAI_MODEL` has no default and the engine stays unavailable (with a startup warning) until it is set. OpenAI's hosted `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts` shut down on 2027-01-06 and their replacement (`gpt-realtime-2.1-mini`) is a Realtime API model, not a `/v1/audio/speech` model, so use this engine with a speech server you host (speaches, kokoro-fastapi) and name the model it serves. Pointing it at `api.openai.com` with one of the retiring models still works until the shutdown date and logs a warning; after it the engine reports itself unavailable. |
 | `TTS_ELEVENLABS_API_KEY`, `TTS_ELEVENLABS_VOICE_ID`, `TTS_ELEVENLABS_MODEL` | unset, `21m00Tcm4TlvDq8ikWAM`, `eleven_flash_v2_5` | ElevenLabs streaming. |
+| `TTS_ELEVENLABS_STREAMING` | `ws` | `ws` keeps one websocket open per reply and sends each clause as it is written, falling back to HTTP if it cannot connect; `http` makes one request per sentence. |
 | `TTS_CACHE_MAX_AGE_DAYS`, `TTS_CACHE_MAX_MB` | `30`, `200` | The speech cache in `<data dir>/tts` drops files older than this and the oldest files beyond this size. `0` disables a limit. |
+
+### Voice conversation
+
+Spoken turns are tuned for latency. The first audio chunk is cut at a clause boundary instead of waiting for a full sentence, the server remembers how much of a reply was actually spoken, and a client can cancel a reply mid-sentence with `barge_in`. Clients that ask for `latency` get per-stage timings (STT final, chat start, first token, first chunk, first audio) after each turn. With `TTS_ENGINE=auto` the local Kokoro voice is `bm_george` with British phonemes. Replies use a JARVIS persona with honorifics in English and Spanish and a short spoken-mode addendum (no markdown, no lists).
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `JARVIS_USER_TITLE`, `JARVIS_USER_TITLE_ES` | `sir`, `señor` | Honorific for English and Spanish replies. A blank `JARVIS_USER_TITLE` turns honorifics off for every language. |
+| `JARVIS_USER_NAME` | unset | Your name, used now and then. |
+| `JARVIS_VOICE_FILLERS` | `true` | Speak a short in-character line ("One moment, sir.") when a spoken answer would start late or a tool is running. Never used in text chats. |
+| `JARVIS_VOICE_FILLER_MS` | `900` | Silence before the first filler. |
+| `JARVIS_VOICE_TOOL_FILLER_MS` | `700` | Silence while a tool runs before a tool-aware filler. |
+| `JARVIS_VOICE_STILL_FILLER_MS` | `6000` | Silence while a tool runs before the single "still working" filler. |
+| `JARVIS_VOICE_CONFIRM` | `true` | Ask a spoken yes or no before irreversible actions requested by voice (delete, send, destructive commands). It applies even in `full` autonomy. Anything other than a clear yes cancels the action. |
 
 ## Integrations
 
