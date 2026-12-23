@@ -3,6 +3,7 @@ import { createMemory, type Memory } from "@/lib/memory";
 import { createNotifier, type Notifier } from "@/lib/notify";
 import type { NativeBridge } from "@/lib/bridge";
 import { createAgendaStore } from "./agendaStore";
+import { createAlertsStore, type AlertRole } from "./alertsStore";
 import { createBriefingStore } from "./briefingStore";
 import { createCatalogStore } from "./catalogStore";
 import { createChatStore, type ChatDeps } from "./chatStore";
@@ -26,6 +27,7 @@ export function createStores(
   memory: Memory = createMemory(),
   overrides: Pick<ChatDeps, "schedule" | "now" | "uuid"> = {},
   notifier: Notifier = createNotifier(),
+  role: AlertRole = "main",
 ): Stores & {
   startAll(): () => void;
   startOverlay(): () => void;
@@ -66,6 +68,20 @@ export function createStores(
     },
     windowFocused: () => document.visibilityState === "visible" && document.hasFocus(),
   });
+  const alerts = createAlertsStore({
+    connection,
+    ui,
+    role,
+    notify: (title, body) => void notifier.send(title, body),
+    windowFocused: () => document.visibilityState === "visible" && document.hasFocus(),
+    notificationsPaused: () => desktop.getState().settings.notificationsPaused,
+    speak: (text) => voice.getState().speak(text),
+    stopSpeaking: () => voice.getState().stopSpeaking(),
+    showOverlay: () => void bridge.desktop.showOverlay().catch(() => undefined),
+    hideOverlay: () => void bridge.desktop.hideOverlay().catch(() => undefined),
+    openMain: () => void bridge.desktop.showMain("presence").catch(() => undefined),
+    setTrayCount: (count) => void bridge.desktop.setTrayAlerts(count).catch(() => undefined),
+  });
   const subagents = createSubagentsStore(connection);
   const data = createDataStore({ connection, bridge });
   const agenda = createAgendaStore(connection);
@@ -97,6 +113,7 @@ export function createStores(
       sessions.getState().start(),
       chat.getState().start(),
       proactive.getState().start(),
+      alerts.getState().start(),
       server.getState().start(),
       subagents.getState().start(),
       data.getState().start(),
@@ -125,6 +142,7 @@ export function createStores(
       server.getState().start(),
       voice.getState().start(),
       briefing.getState().start(),
+      alerts.getState().start(),
     ];
     return () => stops.forEach((stop) => stop());
   };
@@ -152,6 +170,7 @@ export function createStores(
     sessions,
     chat,
     proactive,
+    alerts,
     server,
     subagents,
     data,

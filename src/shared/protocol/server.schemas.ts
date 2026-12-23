@@ -541,6 +541,59 @@ export const VoiceLatencyMessageSchema = z.object({
     filler: z.boolean().optional(),
 });
 
+export const AlertStateSchema = z.enum(["pending", "delivered", "acked", "snoozed", "expired", "suppressed", "resolved"]);
+
+export const AlertActionSchema = z.enum(["ack", "snooze", "open"]);
+
+export const AlertRouteSchema = z.object({
+    speak: z.boolean(),
+    overlay: z.boolean(),
+    fullScreen: z.boolean(),
+});
+
+export const AlertPayloadSchema = z.object({
+    id: z.string(),
+    alertKey: z.string(),
+    urgency: z.number().int().min(0).max(3),
+    title: z.string(),
+    body: z.string(),
+    spoken: z.string().optional(),
+    watcherId: z.string().optional(),
+    eventCount: z.number().int().min(1),
+    createdAt: z.number(),
+    updatedAt: z.number().optional(),
+    expiresAt: z.number().optional(),
+    state: AlertStateSchema,
+    critical: z.boolean().optional(),
+    requireAck: z.boolean(),
+    actions: z.array(AlertActionSchema),
+    route: AlertRouteSchema,
+});
+
+export const AlertMessageSchema = AlertPayloadSchema.extend({
+    type: z.literal("alert"),
+    step: z.number().int().min(0).optional(),
+});
+
+export const AlertUpdateMessageSchema = z.object({
+    type: z.literal("alert_update"),
+    id: z.string(),
+    state: AlertStateSchema,
+    action: z.enum(["ack", "snooze", "dismiss", "open", "resolved", "expired", "escalated", "updated"]).optional(),
+    deviceId: z.string().optional(),
+    urgency: z.number().int().min(0).max(3).optional(),
+    title: z.string().optional(),
+    body: z.string().optional(),
+    eventCount: z.number().int().min(1).optional(),
+    snoozedUntil: z.number().optional(),
+});
+
+export const AlertPendingMessageSchema = z.object({
+    type: z.literal("alert_pending"),
+    id: z.string(),
+    alerts: z.array(AlertPayloadSchema),
+});
+
 export const ServerMessageSchema = z.discriminatedUnion("type", [
     ConnectedMessageSchema,
     TokenMessageSchema,
@@ -578,6 +631,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     WeatherResponseMessageSchema,
     ProactivePendingMessageSchema,
     ProactiveMessageSchema,
-
     VoiceLatencyMessageSchema,
+    AlertMessageSchema,
+    AlertUpdateMessageSchema,
+    AlertPendingMessageSchema,
 ]);

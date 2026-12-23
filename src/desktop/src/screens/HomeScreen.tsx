@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { AlertList } from "@/components/alerts/AlertList";
 import { BriefingCard } from "@/components/briefing/BriefingCard";
 import { WidgetStrip } from "@/components/widgets/WidgetStrip";
 import { Button, Empty, Icon, Note, Panel, StatusPill } from "@/components/ui";
@@ -287,6 +288,9 @@ export function HomeScreen() {
           <StatusPill tone="success">Connected</StatusPill>
         </div>
       </header>
+      <div className="home__alerts">
+        <AlertList now={now} />
+      </div>
       <div className="home__briefing">
         <BriefingCard />
       </div>

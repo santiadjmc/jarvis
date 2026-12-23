@@ -173,6 +173,17 @@ Turn them on under Briefings and set the times. Each one arrives as a system not
 
 The schedule, tasks and unread results come from the server's `agenda_get` and proactive messages; the weather comes from `weather_get`. Nothing is sent anywhere else.
 
+## Alerts
+
+Watchers on the server (see [awareness](architecture.md#awareness-and-alerts)) push alerts to the desktop app:
+
+- **Notify** alerts show a toast, plus a system notification when the window is not focused.
+- **Interrupt** alerts open the overlay with an Acknowledge, Snooze 15 min, Dismiss and Open card, read the alert aloud through the voice you chose under Voice, and stay until you act. They are spoken once on the best device and again on every device if you have not responded after a minute. Pausing notifications keeps them silent.
+- The tray icon gets a badge and the tooltip and menu show how many notify or interrupt alerts are pending. **Alerts** in the tray menu opens Presence, and the alert list is also on Home and Presence.
+- Acknowledging, snoozing or dismissing on any device (for example the phone) clears the toast, the overlay and the spoken line here within a moment.
+
+The app reports its state to the server so alerts reach the right device: whether the window is focused and the operating system's idle time (from the Mutter idle monitor on GNOME, the last-input time on Windows and macOS; where it cannot be read the app counts as active), plus "do not disturb" when notifications are paused. Only those three values are sent, on change and once a minute while connected.
+
 ## Shortcuts
 
 | Shortcut | Action |

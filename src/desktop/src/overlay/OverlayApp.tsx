@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { HoloCore } from "@/components/core/HoloCore";
 import { useCoreIntensity } from "@/components/core/useCoreIntensity";
 import { useSystemReducedMotion } from "@/components/core/useReducedMotion";
+import { AlertList } from "@/components/alerts/AlertList";
 import { BriefingCard } from "@/components/briefing/BriefingCard";
 import { ApprovalCard } from "@/components/presence/ApprovalCard";
 import { QuickInput } from "@/components/presence/QuickInput";
@@ -277,6 +278,7 @@ export function OverlayView() {
       </header>
 
       <div className="overlay__body">
+        <AlertList interruptsOnly compact />
         <BriefingCard compact />
         {needsSetup ? (
           <p className="overlay__note">
@@ -387,7 +389,10 @@ function OverlayRoot() {
 }
 
 export function OverlayApp({ connection, ui, bridge }: OverlayAppProps) {
-  const stores = useMemo(() => createStores(connection, ui, bridge), [connection, ui, bridge]);
+  const stores = useMemo(
+    () => createStores(connection, ui, bridge, undefined, {}, undefined, "overlay"),
+    [connection, ui, bridge],
+  );
   useEffect(() => stores.startOverlay(), [stores]);
   return (
     <StoresProvider stores={stores}>

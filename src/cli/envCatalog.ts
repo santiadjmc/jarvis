@@ -22,7 +22,7 @@ export interface EnvSpec {
 
 const G = {
     server: "Server", auth: "Auth", ai: "AI backend (legacy single provider)", routing: "Routing & agent", tools: "Tools & safety",
-    attachments: "Attachments & vision", ctx: "Context & memory", subagents: "Subagents", redis: "Redis", tts: "Text-to-speech", stt: "Speech-to-text", voice: "Voice conversation", google: "Google", email: "Email", pm: "Process manager", paths: "Paths",
+    attachments: "Attachments & vision", ctx: "Context & memory", subagents: "Subagents", redis: "Redis", tts: "Text-to-speech", stt: "Speech-to-text", voice: "Voice conversation", google: "Google", awareness: "Awareness & alerts", email: "Email", pm: "Process manager", paths: "Paths",
 } as const;
 
 export const PLACEHOLDER_MASTER_KEY = "jvs_change_me_this_is_the_admin_key";
@@ -161,6 +161,10 @@ export const ENV_SPECS: EnvSpec[] = [
     { key: "VOICE_MODEL_DIR", group: G.paths, type: "path", description: "Where sherpa-onnx models are stored (default <data dir>/voice/models)", optional: true },
     // Google
     i("GOOGLE_REFRESH_TOKEN_DAYS", G.google, "Refresh-token lifetime hint (7 for 'Testing' apps)", undefined, 1, undefined, true),
+    b("JARVIS_AWARENESS", G.awareness, "Run the watcher engine and deliver alerts (0 turns it off)", "1"),
+    { key: "JARVIS_LANGUAGE", group: G.awareness, type: "enum", options: ["en", "es"], description: "Language of spoken and written alert text; also picks the honorific (sir / señor)", default: "en" },
+    { key: "JARVIS_QUIET_HOURS", group: G.awareness, type: "string", description: "Local quiet hours as HH:MM-HH:MM, or off. Notifications are held; only a critical watcher may break through", default: "23:00-07:30" },
+    { key: "JARVIS_GITHUB_TOKEN", group: G.awareness, type: "secret", secret: true, description: "Classic personal access token for the GitHub CI watcher (repo scope)", optional: true },
     { key: "GOOGLE_CLIENT_ID", group: G.google, type: "string", description: "OAuth client id", optional: true },
     { key: "GOOGLE_CLIENT_SECRET", group: G.google, type: "secret", secret: true, description: "OAuth client secret", optional: true },
     { key: "GOOGLE_REDIRECT_URI", group: G.google, type: "url", description: "OAuth redirect URI (must match the console)", default: "http://localhost:3000/oauth/google/callback" },

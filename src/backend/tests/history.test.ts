@@ -205,7 +205,7 @@ test("migration v6 adds the session model override and keeps existing conversati
     const db = new DatabaseSync(":memory:");
     runMigrations(db, MIGRATIONS.filter(m => m.version <= 5));
     db.prepare("INSERT INTO conversations (id, session_id, client_id, model, created_at, updated_at, message_count) VALUES ('c1', 's1', 'key-1', 'fast', 1, 1, 0)").run();
-    assert.deepEqual(runMigrations(db), [6, 7, 8, 9, 10]);
+    assert.deepEqual(runMigrations(db), [6, 7, 8, 9, 10, 11]);
     const row = db.prepare("SELECT model, model_override FROM conversations WHERE id = 'c1'").get() as any;
     assert.equal(row.model, "fast");
     assert.equal(row.model_override, null);

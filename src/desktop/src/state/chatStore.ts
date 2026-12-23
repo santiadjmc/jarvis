@@ -470,6 +470,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           deviceName: "Jarvis Desktop",
           deviceType: "desktop",
           capabilities: [],
+          features: ["alerts"],
         });
       } catch {
         return;

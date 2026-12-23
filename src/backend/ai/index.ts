@@ -535,7 +535,7 @@ class AIOrchestrator {
             const spec = toolRegistry.get(name);
             const approvalRequired = spec?.requiresApproval ?? toolRegistry.requiresApproval(name);
             const level = this.autonomyFor(client);
-            const approvalsAuto = level !== "ask";
+            const approvalsAuto = level !== "ask" && !spec?.alwaysAsk;
             const audit = (approval: AuditApproval, outcome: ToolResult) => recordToolAudit({
                 level, tool: name, args: params, approval, success: outcome.success,
                 summary: summarize(outcome.success ? outcome.data : outcome.error),
@@ -616,7 +616,7 @@ class AIOrchestrator {
                 }
                 if (decision === "approve") {
                     approval = "user";
-                    result = await toolRegistry.execute(name, params, this.toolContext(client.id, requestId, conversationId, level));
+                    result = await toolRegistry.execute(name, params, { ...this.toolContext(client.id, requestId, conversationId, level), approved: true });
                 } else {
                     approval = decision === "deny" ? "denied" : "timeout";
                     result = {
@@ -1348,7 +1348,14 @@ class AIOrchestrator {
             const level = getAutonomy();
             const full = level === "full";
             const egressBlock = full ? null : this.checkEgress(conversationId, name, params, false);
-            if (!full && !toolRegistry.isSafeForAutonomousRun(name)) {
+            if (toolRegistry.get(name)?.alwaysAsk) {
+                result = {
+                    success: false,
+                    data: null,
+                    error: `${name} needs the owner's explicit approval and cannot run in an autonomous/proactive task, even in full autonomy.`,
+                    executionTimeMs: 0,
+                };
+            } else if (!full && !toolRegistry.isSafeForAutonomousRun(name)) {
                 result = {
                     success: false,
                     data: null,
@@ -1460,7 +1467,7 @@ class AIOrchestrator {
 
     private autonomousToolDefs(allowed: Set<string> | undefined) {
         const full = getAutonomy() === "full";
-        const defs = toolRegistry.defsForOllama({ safeOnly: !full, unrestricted: full, serverOnly: full });
+        const defs = toolRegistry.defsForOllama({ safeOnly: !full, unrestricted: full, serverOnly: full, withoutAlwaysAsk: true });
         return allowed ? defs.filter(d => allowed.has(d.function.name)) : defs;
     }
 

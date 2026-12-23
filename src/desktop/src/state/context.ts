@@ -3,6 +3,7 @@ import { useStore } from "zustand";
 import type { ImageLoader } from "@/lib/attachmentImages";
 import type { NativeBridge } from "@/lib/bridge";
 import type { AgendaState, AgendaStore } from "./agendaStore";
+import type { AlertsState, AlertsStore } from "./alertsStore";
 import type { BriefingState, BriefingStore } from "./briefingStore";
 import type { CatalogState, CatalogStore } from "./catalogStore";
 import type { ChatState, ChatStore } from "./chatStore";
@@ -27,6 +28,7 @@ export interface Stores {
   sessions: SessionsStore;
   chat: ChatStore;
   proactive: ProactiveStore;
+  alerts: AlertsStore;
   server: ServerStore;
   subagents: SubagentsStore;
   data: DataStore;
@@ -124,6 +126,14 @@ export function useAgendaStore(): AgendaStore {
 
 export function useProactive<T>(selector: (state: ProactiveState) => T): T {
   return useStore(useStores().proactive, selector);
+}
+
+export function useAlerts<T>(selector: (state: AlertsState) => T): T {
+  return useStore(useStores().alerts, selector);
+}
+
+export function useAlertsStore(): AlertsStore {
+  return useStores().alerts;
 }
 
 export function useProactiveStore(): ProactiveStore {

@@ -298,7 +298,7 @@ test("handshake: a valid key receives a schema-valid connected message", async (
     assert.equal(s.connected.type, "connected");
     assert.match(s.connected.clientId, /^[0-9a-f-]{36}$/);
     assert.equal(s.connected.deviceId, null);
-    assert.deepEqual(s.connected.features, ["history", "models", "subagents", "proactive"]);
+    assert.deepEqual(s.connected.features, ["history", "models", "subagents", "proactive", "alerts"]);
     assert.ok(Math.abs(s.connected.serverTime - Date.now()) < 60000);
     assert.equal(s.client.state, "open");
     s.close();

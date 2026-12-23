@@ -5,6 +5,7 @@
 ├── src/backend/            TypeScript server
 │   ├── ai/                 orchestrator, model routing, conversation compaction
 │   ├── agent/              memory, scheduler, calendar, Google, subagents, browser
+│   ├── awareness/          watchers, source adapters, rule engine, alert manager and router
 │   ├── auth/               the admin API key
 │   ├── config/             config file, schema and .env helpers
 │   ├── db/                 SQLite schema, migrations and repositories
