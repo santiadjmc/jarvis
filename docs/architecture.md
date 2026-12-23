@@ -46,6 +46,17 @@ Local MCP servers (`jarvis mcp`) are connected by Jarvis itself and their tools 
 
 The full tree is in [project layout](project-layout.md).
 
+## Awareness and alerts
+
+`src/backend/awareness` is a second, mostly deterministic loop next to the scheduler. It never calls a model.
+
+- **Watchers** (table `watchers`) describe what to check: HTTP, TCP port, ping, the server's own health, disk, memory or load, Gmail history, Google Calendar and GitHub workflow runs. A source runner picks due watchers every couple of seconds, runs the adapter with its stored cursor, and backs off exponentially on errors. After three failures in a row it raises a digest-level "watcher is failing" alert once, and clears it when checks work again.
+- **Events** are normalized records (`events`, unique per watcher and dedupe key, so replays are harmless). Events that carry text from outside (mail, calendar invites, CI branch names) are stored with `untrusted` and their taint sources. A rule set (match predicates plus a urgency per event kind) decides whether an event becomes an alert; health checks need consecutive failures to go down and consecutive successes to recover, and metrics use hysteresis.
+- **Urgency**: `log` (stored only), `digest`, `notify` (one toast on the best device) and `interrupt` (overlay, spoken text, sticky until acknowledged). Critical is an interrupt that may break quiet hours; only the owner can set it.
+- **Alerts** (`alerts`, `alert_deliveries`, `alert_acks`) merge repeats of the same thing into one open alert, apply per-watcher cooldowns and hourly caps (extra interrupts become notifies, extra notifies become digest entries), and hold notify and interrupt alerts during quiet hours (23:00 to 07:30 by default). Recoveries always pass and resolve the alert everywhere.
+- **Routing** uses the `device_presence` message each client sends on change and every minute: focused and active desktop first, then a phone with its screen on, then anything else. Devices in do-not-disturb are skipped for notifies. An interrupt goes to the best device immediately, to every device with voice after 60 seconds, then (reserved for the Echo channel) after 3 minutes, and folds into the digest after 10 minutes. Acknowledge, snooze, dismiss or open from any device cancels the ladder and sends `alert_update` to every device. Alerts with nowhere to go wait in the database and arrive as `alert_pending` when a device connects. Clients that did not announce the `alerts` feature in `device_hello` get a `proactive_message` copy instead.
+- **Untrusted content** only ever becomes plain, length-capped text in an alert. Event text never reaches a model and never triggers anything. A watcher can run owner-written actions with fixed parameters; those parameters are stored with the watcher, never taken from an event, and the tools used are audited. Creating, editing or removing a watcher from chat (`watcher_create`, `watcher_update`, `watcher_remove`) always asks the owner, in every autonomy level including `full`, and only the admin key can do it.
+
 ## The toolbox
 
 

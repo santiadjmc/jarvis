@@ -47,6 +47,7 @@ Jarvis is a local-first assistant and assumes a trusted network.
 - Set `HOST=127.0.0.1` when you do not need LAN access from a phone.
 - Behind a reverse proxy, set `TRUST_PROXY=1`.
 - Use a long, random value for `JARVIS_MASTER_KEY`.
+- Watchers (`jarvis watch`) read mail, calendar and GitHub on a schedule. Their text is untrusted: it is shown as plain, length-capped alert text and is never given to a model or used as an action parameter. Creating or changing a watcher from chat always needs your approval, even in `full` autonomy. Watcher actions are written by you, with fixed parameters, through the CLI. Keep `JARVIS_GITHUB_TOKEN` minimal (a classic token with `repo` scope is required by GitHub for this API).
 - Never commit `.env`. If a secret was committed, rotate it immediately and remove it from git history.
 - `fetch_url` blocks private and loopback addresses by default. Only set `JARVIS_FETCH_ALLOW_PRIVATE=1` if you accept the SSRF risk.
 - The desktop app keeps your API key in the system keychain on the Rust side. If you find any path that exposes it to the web view, logs or disk, report it.
@@ -56,6 +57,7 @@ Jarvis is a local-first assistant and assumes a trusted network.
 
 - The model endpoint is trusted. A malicious or compromised model server can return hostile tool calls and content.
 - In `full` autonomy a successful prompt injection can act with everything Jarvis can do, including reading local files and calling the network. The injection flagging (tainted conversations, quoted memories, restricted background tasks) stays on, but it no longer blocks the calls themselves. Use `full` only on machines and accounts you are willing to expose to that.
+- The watcher engine is part of the Jarvis process: if the host is down or cut off, nothing alerts you. A "server is down" alert cannot fire for the machine it runs on; point an external uptime check at it if that matters.
 - MCP servers you add (`jarvis mcp add`) run with your user's rights; their tools need approval by default but a server marked `autoApprove` does not.
 - Tool output is untrusted input. Prompt injection through web pages, email, or files is possible; approvals reduce but do not eliminate the risk.
 - The local data (the SQLite database with memories, chat history, tasks and calendar) is not encrypted at rest. Protect the host account and `JARVIS_DATA_DIR`.

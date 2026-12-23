@@ -230,6 +230,21 @@ Spoken turns are tuned for latency. The first audio chunk is cut at a clause bou
 | `REDIS_HOST`, `REDIS_PORT` | `127.0.0.1`, `6379` | Used when `REDIS_URL` is unset. |
 
 
+## Awareness and alerts
+
+Jarvis runs a small background engine that checks things on a schedule, without any model call, and raises alerts. See [awareness](architecture.md#awareness-and-alerts) for how it works and `jarvis watch` in the [CLI](cli.md) for managing watchers.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `JARVIS_AWARENESS` | `1` | `0` stops the watcher engine and alert delivery. |
+| `JARVIS_LANGUAGE` | `en` | Language of alert text. `es` switches the honorific from "sir" to "señor". A custom `JARVIS_USER_TITLE` wins over both. |
+| `JARVIS_QUIET_HOURS` | `23:00-07:30` | Local quiet hours as `HH:MM-HH:MM`, or `off`. Notifications and interrupts are held until they end. Only a watcher marked critical (the built-in server-health watcher by default) breaks through. |
+| `JARVIS_GITHUB_TOKEN` | *(none)* | Classic personal access token (`repo` scope) for the GitHub CI watcher. |
+
+Defaults that are not environment variables (rate caps of 3 interrupts and 10 notifies per hour, the 60 s and 3 min escalation steps, the 50 watcher limit) live in the `awareness.settings` key of the database and can be overridden there.
+
+Built-in watchers are created on first start: the server's own health (a TCP check of its port, plus a memory limit if you set one) and disk usage (notify at 85 %, interrupt at 95 %). Three disabled templates ship alongside them: VIP email (Gmail), leave-now (Google Calendar) and GitHub CI failures. Fill in the specifics with `jarvis watch edit` and then enable them. Gmail and Calendar use the same Google connection as the Gmail and Calendar tools.
+
 ## Process manager and end-to-end scripts
 
 `PM_*` settings are covered in [the process manager guide](process-manager.md). The `JARVIS_API_KEY`, `JARVIS_WS_SCHEME` and `JARVIS_WS_INSECURE_TLS` variables used by the `tool/e2e_*.js` scripts are in [testing](testing.md#end-to-end-scripts).

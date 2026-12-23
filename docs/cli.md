@@ -15,6 +15,7 @@
 | `agents [list\|show\|create\|edit\|duplicate\|delete\|validate\|runs\|settings]` | Manage subagent presets (`subagents` is an alias). |
 | `mcp [list\|add\|edit\|remove\|test]` | Register local MCP servers (a stdio command or a `127.0.0.1` URL) whose tools Jarvis re-exposes. `test` starts the server and lists its tools. |
 | `autonomy [status\|ask\|on\|full\|off]` | Show or change how freely Jarvis acts. `full` needs `--yes`. `off` means `ask`. |
+| `watch [list\|add\|edit\|remove\|enable\|disable\|test\|events]` | Manage background watchers that raise alerts (see below). A running server picks changes up within a few seconds. |
 | `audit [--limit N] [--tool NAME] [--auto]` | Recent tool calls from the audit log: what ran, with which arguments, whether it was approved or auto-executed, and the outcome. |
 
 The CLI edits files on disk, so a running server picks up most changes only after a restart (changing a model role from the app reloads providers without one). The prompt library is only loaded for interactive use, so scripted calls need nothing extra.
@@ -36,5 +37,21 @@ npm run jarvis -- mcp test files
 ```
 
 `mcp add|edit` take `--command`, `--args "<A B>"`, `--cwd`, `--set-env K=V,K2=V2`, `--pass-env A,B`, `--url`, `--auto-approve`, `--timeout MS` and `--enabled|--disabled`. See [local MCP servers](configuration.md#local-mcp-servers).
+
+### Watchers
+
+```bash
+npm run jarvis -- watch list
+npm run jarvis -- watch add port --name NAS --host 10.0.0.9 --port 445 --urgency interrupt
+npm run jarvis -- watch add http --url https://example.com/health --critical
+npm run jarvis -- watch add metric --metric disk --path / --warn 80 --crit 92
+npm run jarvis -- watch edit builtin-gmail-vip --senders boss@corp.com,@bank.example
+npm run jarvis -- watch enable builtin-gmail-vip
+npm run jarvis -- watch test NAS
+```
+
+Kinds: `http`, `port`, `ping`, `metric`, `gmail`, `calendar`, `github`. Common options: `--name`, `--interval SECONDS`, `--urgency log|digest|notify|interrupt`, `--max-urgency`, `--cooldown MINUTES`, `--expires ISO`, `--one-shot`, `--spec JSON` (merged into the kind's settings) and `--rules JSON` (match predicates and per-event urgency). `--critical` makes an interrupt that may break quiet hours; only the CLI can set it. `--action 'tool:{"param":"fixed"}[@recovered]'` attaches an owner-written action with fixed parameters (separate several with `;;`).
+
+`watch test <id>` runs the check once with single-strike evaluation and prints what would alert, how it would be delivered and the text that would be spoken. Nothing is delivered, stored or written to the watcher's state. `watch events [<id>] [--limit N]` shows recent events and the decision taken for each. Built-in watchers can be edited and disabled but not removed; a template cannot be enabled until its required fields (senders, repositories) are filled in.
 
 Every setting you can change with `config` is documented in [configuration](configuration.md).
