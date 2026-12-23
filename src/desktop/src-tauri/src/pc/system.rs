@@ -1,0 +1,364 @@
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use zbus::blocking::{connection, fdo::DBusProxy, Connection};
+use zbus::names::BusName;
+use zbus::zvariant::{OwnedValue, Value};
+
+use super::env::{Bus, CmdOutput, Notification, PlayerState, Runner};
+
+const MPRIS_PREFIX: &str = "org.mpris.MediaPlayer2.";
+const MPRIS_PATH: &str = "/org/mpris/MediaPlayer2";
+const MPRIS_PLAYER: &str = "org.mpris.MediaPlayer2.Player";
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
+const KWIN_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub struct SystemRunner;
+
+fn path_has(program: &str) -> bool {
+    let Some(paths) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&paths).any(|dir| {
+        let candidate: PathBuf = dir.join(program);
+        candidate.is_file()
+    })
+}
+
+fn drain<R: Read + Send + 'static>(stream: Option<R>) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(mut stream) = stream {
+            let mut bytes = Vec::new();
+            let _ = stream.read_to_end(&mut bytes);
+            text = String::from_utf8_lossy(&bytes).to_string();
+        }
+        text
+    })
+}
+
+impl Runner for SystemRunner {
+    fn run(&self, program: &str, args: &[&str]) -> Result<CmdOutput, String> {
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("could not start {program}: {error}"))?;
+        let stdout = drain(child.stdout.take());
+        let stderr = drain(child.stderr.take());
+        let deadline = Instant::now() + COMMAND_TIMEOUT;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Ok(None) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("{program} did not finish in time"));
+                }
+                Err(error) => return Err(format!("{program} failed: {error}")),
+            }
+        };
+        Ok(CmdOutput {
+            code: status.code().unwrap_or(-1),
+            stdout: stdout.join().unwrap_or_default(),
+            stderr: stderr.join().unwrap_or_default(),
+        })
+    }
+
+    fn spawn(&self, program: &str, args: &[&str]) -> Result<(), String> {
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("could not start {program}: {error}"))?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+
+    fn exists(&self, program: &str) -> bool {
+        path_has(program)
+    }
+}
+
+pub struct SystemBus;
+
+fn session() -> Result<Connection, String> {
+    Connection::session()
+        .map_err(|error| format!("the desktop session bus is not reachable: {error}"))
+}
+
+fn text_of(value: &OwnedValue) -> Option<String> {
+    value.downcast_ref::<&str>().ok().map(str::to_string)
+}
+
+fn int_of(value: &OwnedValue) -> Option<i64> {
+    match &**value {
+        Value::I64(n) => Some(*n),
+        Value::U64(n) => i64::try_from(*n).ok(),
+        Value::I32(n) => Some(i64::from(*n)),
+        Value::U32(n) => Some(i64::from(*n)),
+        _ => None,
+    }
+}
+
+fn strings_of(value: &OwnedValue) -> Vec<String> {
+    match &**value {
+        Value::Array(array) => array
+            .iter()
+            .filter_map(|item| match item {
+                Value::Str(s) => Some(s.to_string()),
+                _ => None,
+            })
+            .collect(),
+        Value::Str(s) => vec![s.to_string()],
+        _ => Vec::new(),
+    }
+}
+
+fn get_all(
+    connection: &Connection,
+    bus_name: &str,
+    interface: &str,
+) -> Result<HashMap<String, OwnedValue>, String> {
+    let reply = connection
+        .call_method(
+            Some(bus_name),
+            MPRIS_PATH,
+            Some("org.freedesktop.DBus.Properties"),
+            "GetAll",
+            &(interface,),
+        )
+        .map_err(|error| error.to_string())?;
+    reply
+        .body()
+        .deserialize::<HashMap<String, OwnedValue>>()
+        .map_err(|error| error.to_string())
+}
+
+impl Bus for SystemBus {
+    fn mpris_players(&self) -> Result<Vec<String>, String> {
+        let connection = session()?;
+        let proxy = DBusProxy::new(&connection).map_err(|error| error.to_string())?;
+        let names = proxy.list_names().map_err(|error| error.to_string())?;
+        let mut players: Vec<String> = names
+            .iter()
+            .map(|name| name.to_string())
+            .filter(|name| name.starts_with(MPRIS_PREFIX))
+            .collect();
+        players.sort();
+        Ok(players)
+    }
+
+    fn mpris_state(&self, bus_name: &str) -> Result<PlayerState, String> {
+        let connection = session()?;
+        let player = get_all(&connection, bus_name, MPRIS_PLAYER)?;
+        let root = get_all(&connection, bus_name, "org.mpris.MediaPlayer2").unwrap_or_default();
+        let metadata: HashMap<String, OwnedValue> = player
+            .get("Metadata")
+            .and_then(|value| value.try_clone().ok())
+            .and_then(|value| HashMap::<String, OwnedValue>::try_from(value).ok())
+            .unwrap_or_default();
+        Ok(PlayerState {
+            bus_name: bus_name.to_string(),
+            identity: root
+                .get("Identity")
+                .and_then(text_of)
+                .unwrap_or_else(|| bus_name.trim_start_matches(MPRIS_PREFIX).to_string()),
+            status: player
+                .get("PlaybackStatus")
+                .and_then(text_of)
+                .unwrap_or_else(|| "Stopped".to_string()),
+            title: metadata.get("xesam:title").and_then(text_of),
+            artists: metadata
+                .get("xesam:artist")
+                .map(strings_of)
+                .unwrap_or_default(),
+            album: metadata.get("xesam:album").and_then(text_of),
+            position_us: player.get("Position").and_then(int_of),
+            length_us: metadata.get("mpris:length").and_then(int_of),
+            can_seek: player
+                .get("CanSeek")
+                .and_then(|value| value.downcast_ref::<bool>().ok())
+                .unwrap_or(false),
+        })
+    }
+
+    fn mpris_control(&self, bus_name: &str, method: &str) -> Result<(), String> {
+        let connection = session()?;
+        connection
+            .call_method(Some(bus_name), MPRIS_PATH, Some(MPRIS_PLAYER), method, &())
+            .map(|_| ())
+            .map_err(|error| format!("{method} failed: {error}"))
+    }
+
+    fn mpris_seek(&self, bus_name: &str, offset_us: i64) -> Result<(), String> {
+        let connection = session()?;
+        connection
+            .call_method(
+                Some(bus_name),
+                MPRIS_PATH,
+                Some(MPRIS_PLAYER),
+                "Seek",
+                &(offset_us,),
+            )
+            .map(|_| ())
+            .map_err(|error| format!("Seek failed: {error}"))
+    }
+
+    fn lock_screen(&self) -> Result<(), String> {
+        let connection = session()?;
+        let mut last = String::new();
+        for path in ["/ScreenSaver", "/org/freedesktop/ScreenSaver"] {
+            match connection.call_method(
+                Some("org.freedesktop.ScreenSaver"),
+                path,
+                Some("org.freedesktop.ScreenSaver"),
+                "Lock",
+                &(),
+            ) {
+                Ok(_) => return Ok(()),
+                Err(error) => last = error.to_string(),
+            }
+        }
+        Err(last)
+    }
+
+    fn notify(&self, notification: &Notification) -> Result<u32, String> {
+        let connection = session()?;
+        let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
+        hints.insert("urgency", Value::U8(notification.urgency));
+        let actions: Vec<&str> = Vec::new();
+        let reply = connection
+            .call_method(
+                Some("org.freedesktop.Notifications"),
+                "/org/freedesktop/Notifications",
+                Some("org.freedesktop.Notifications"),
+                "Notify",
+                &(
+                    "Jarvis",
+                    0u32,
+                    "",
+                    notification.summary.as_str(),
+                    notification.body.as_str(),
+                    actions,
+                    hints,
+                    notification.timeout_ms,
+                ),
+            )
+            .map_err(|error| error.to_string())?;
+        reply
+            .body()
+            .deserialize::<u32>()
+            .map_err(|error| error.to_string())
+    }
+
+    fn kwin_present(&self) -> bool {
+        let Ok(connection) = session() else {
+            return false;
+        };
+        let Ok(proxy) = DBusProxy::new(&connection) else {
+            return false;
+        };
+        BusName::try_from("org.kde.KWin")
+            .ok()
+            .is_some_and(|name| proxy.name_has_owner(name).unwrap_or(false))
+    }
+
+    fn kwin_run(&self, body: &str) -> Result<String, String> {
+        run_kwin_script(body)
+    }
+}
+
+struct Sink(Mutex<Sender<String>>);
+
+#[zbus::interface(name = "org.jarvis.PcWindows")]
+impl Sink {
+    fn report(&self, payload: String) {
+        if let Ok(sender) = self.0.lock() {
+            let _ = sender.send(payload);
+        }
+    }
+}
+
+fn unique() -> String {
+    format!("{}_{}", std::process::id(), fastrand::u32(..))
+}
+
+fn run_kwin_script(body: &str) -> Result<String, String> {
+    let (sender, receiver) = channel();
+    let tag = unique();
+    let service = format!("org.jarvis.desktop.pc{tag}");
+    let connection = connection::Builder::session()
+        .and_then(|builder| builder.name(service.as_str()))
+        .and_then(|builder| builder.serve_at("/pc", Sink(Mutex::new(sender))))
+        .and_then(|builder| builder.build())
+        .map_err(|error| format!("could not open a reply channel: {error}"))?;
+    let source = format!(
+        "function report(payload) {{ callDBus({service:?}, \"/pc\", \"org.jarvis.PcWindows\", \"Report\", payload); }}\n{body}"
+    );
+    let file = std::env::temp_dir().join(format!("jarvis-kwin-{tag}.js"));
+    std::fs::write(&file, source)
+        .map_err(|error| format!("could not write the script: {error}"))?;
+    let plugin = format!("jarvis-pc-{tag}");
+    let result = load_and_run(&connection, &file.to_string_lossy(), &plugin).and_then(|_| {
+        receiver
+            .recv_timeout(KWIN_TIMEOUT)
+            .map_err(|_| "KWin did not answer in time".to_string())
+    });
+    let _ = connection.call_method(
+        Some("org.kde.KWin"),
+        "/Scripting",
+        Some("org.kde.kwin.Scripting"),
+        "unloadScript",
+        &(plugin.as_str(),),
+    );
+    let _ = std::fs::remove_file(&file);
+    result
+}
+
+fn load_and_run(connection: &Connection, file: &str, plugin: &str) -> Result<(), String> {
+    let reply = connection
+        .call_method(
+            Some("org.kde.KWin"),
+            "/Scripting",
+            Some("org.kde.kwin.Scripting"),
+            "loadScript",
+            &(file, plugin),
+        )
+        .map_err(|error| format!("KWin refused the script: {error}"))?;
+    let id: i32 = reply
+        .body()
+        .deserialize()
+        .map_err(|error| error.to_string())?;
+    if id < 0 {
+        return Err("KWin could not load the script".to_string());
+    }
+    let mut last = String::new();
+    for path in [format!("/Scripting/Script{id}"), format!("/{id}")] {
+        match connection.call_method(
+            Some("org.kde.KWin"),
+            path.as_str(),
+            Some("org.kde.kwin.Script"),
+            "run",
+            &(),
+        ) {
+            Ok(_) => return Ok(()),
+            Err(error) => last = error.to_string(),
+        }
+    }
+    Err(format!("KWin could not run the script: {last}"))
+}
