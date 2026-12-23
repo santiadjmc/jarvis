@@ -27,6 +27,7 @@ import { watchAutonomy } from "./agent/autonomy";
 import { broadcastAutonomy } from "./server/ws/registerHandlers";
 import { loadConfig } from "./config/jarvisConfig";
 import { awareness } from "./awareness/engine";
+import { telegram } from "./telegram/service";
 
 const PORT = parseInt(process.env.PORT || "3000", 10);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -73,6 +74,7 @@ async function boot(): Promise<void> {
     watchAutonomy(level => broadcastAutonomy(level));
     startProactiveScheduler();
     awareness().start();
+    void telegram().start().catch(err => Log.warn("Telegram channel did not start", { error: err?.message ?? String(err) }));
     startAttachmentRetention();
     startHousekeeping();
     startGoogleAuthWatchdog();
@@ -121,6 +123,7 @@ async function boot(): Promise<void> {
         Log.info("Shutting down Jarvis...");
         conversationManager.stop();
         awareness().stop();
+        await telegram().stop();
         await closeBrowser();
         await localMcp.close();
         await cacheManager.shutdown();
@@ -132,6 +135,7 @@ async function boot(): Promise<void> {
         Log.info("Shutting down Jarvis...");
         conversationManager.stop();
         awareness().stop();
+        await telegram().stop();
         await closeBrowser();
         await localMcp.close();
         await cacheManager.shutdown();

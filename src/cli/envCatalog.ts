@@ -22,7 +22,7 @@ export interface EnvSpec {
 
 const G = {
     server: "Server", auth: "Auth", ai: "AI backend (legacy single provider)", routing: "Routing & agent", tools: "Tools & safety",
-    attachments: "Attachments & vision", ctx: "Context & memory", subagents: "Subagents", redis: "Redis", tts: "Text-to-speech", stt: "Speech-to-text", voice: "Voice conversation", google: "Google", awareness: "Awareness & alerts", email: "Email", pm: "Process manager", paths: "Paths",
+    attachments: "Attachments & vision", ctx: "Context & memory", subagents: "Subagents", redis: "Redis", tts: "Text-to-speech", stt: "Speech-to-text", voice: "Voice conversation", google: "Google", awareness: "Awareness & alerts", email: "Email", telegram: "Telegram", pm: "Process manager", paths: "Paths",
 } as const;
 
 export const PLACEHOLDER_MASTER_KEY = "jvs_change_me_this_is_the_admin_key";
@@ -175,6 +175,11 @@ export const ENV_SPECS: EnvSpec[] = [
     { key: "SMTP_USER", group: G.email, type: "string", description: "SMTP username", optional: true },
     { key: "SMTP_PASS", group: G.email, type: "secret", secret: true, description: "SMTP password", optional: true },
     { key: "SMTP_FROM", group: G.email, type: "string", description: "From address", optional: true },
+    { key: "TELEGRAM_BOT_TOKEN", group: G.telegram, type: "secret", secret: true, description: "Bot token from @BotFather; the Telegram channel stays off while this is empty", optional: true },
+    { key: "TELEGRAM_OWNER_CHAT_ID", group: G.telegram, type: "string", description: "Your numeric Telegram chat id; leave blank to pair with /start <code>", optional: true },
+    b("TELEGRAM_VOICE_REPLIES", G.telegram, "Answer voice notes with a voice note (needs TTS and ffmpeg)", "0"),
+    b("TELEGRAM_ENABLED", G.telegram, "0 turns the Telegram channel off without removing the token", "1"),
+    { key: "FFMPEG_PATH", group: G.telegram, type: "path", description: "ffmpeg binary used to convert Telegram voice notes", default: "ffmpeg" },
     // Process manager
     i("PM_MAX_RESTARTS", G.pm, "Max automatic restarts", "5", 0),
     i("PM_RESTART_DELAY", G.pm, "Delay between restarts (ms)", "3000", 0),

@@ -22,6 +22,7 @@ import { ModelsApi } from "./modelsApi";
 import { registerSessionHandlers } from "./sessionsApi";
 import { registerDataHandlers } from "./dataApi";
 import { awareness } from "../../awareness/engine";
+import { telegram, type TelegramPatch } from "../../telegram/service";
 import type { AuthenticatedClient } from "../../types/ws";
 import Log from "../../Log";
 
@@ -321,6 +322,26 @@ export function broadcastAutonomy(level: ReturnType<typeof getAutonomy>, id: str
     for (const f of frames) connectionManager.broadcast(JSON.stringify({ type: "config_response", id, key: f.key, value: f.value }));
 }
 
+function parseTelegramPatch(value: unknown): TelegramPatch | null {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const raw = value as Record<string, unknown>;
+    const patch: TelegramPatch = {};
+    for (const key of ["enabled", "voiceReplies", "alerts"] as const) {
+        if (raw[key] === undefined) continue;
+        if (typeof raw[key] !== "boolean") return null;
+        patch[key] = raw[key] as boolean;
+    }
+    if (raw.action !== undefined) {
+        if (raw.action !== "pair" && raw.action !== "unpair") return null;
+        patch.action = raw.action;
+    }
+    if (raw.ownerChatId !== undefined) {
+        if (typeof raw.ownerChatId !== "string" && typeof raw.ownerChatId !== "number") return null;
+        patch.ownerChatId = String(raw.ownerChatId);
+    }
+    return patch;
+}
+
 function sendConfigError(client: AuthenticatedClient, messageId: string, code: string, text: string): void {
     connectionManager.send(client.id, JSON.stringify({
         type: "error",
@@ -354,6 +375,13 @@ async function handleConfigMessage(client: AuthenticatedClient, message: { id: s
                 break;
             case "autonomy":
                 value = getAutonomy();
+                break;
+            case "telegram":
+                if (!authService.hasPermission(client.apiKeyId, "admin:*")) {
+                    sendConfigError(client, message.id, "PERMISSION_DENIED", "Telegram settings require an admin API key.");
+                    return;
+                }
+                value = telegram().status();
                 break;
             case "googleConnectUrl":
                 if (!authService.hasPermission(client.apiKeyId, "config:write")) {
@@ -405,6 +433,25 @@ async function handleConfigMessage(client: AuthenticatedClient, message: { id: s
             }
             const level = setAutoApprove(message.value, `client ${client.id}`);
             broadcastAutonomy(level, message.id, "autoApprove");
+            return;
+        }
+        if (message.key === "telegram") {
+            if (!authService.hasPermission(client.apiKeyId, "admin:*")) {
+                Log.warn("Telegram change rejected: admin only", { clientId: client.id });
+                sendConfigError(client, message.id, "PERMISSION_DENIED", "Changing Telegram settings requires an admin API key.");
+                return;
+            }
+            const patch = parseTelegramPatch(message.value);
+            if (!patch) {
+                sendConfigError(client, message.id, "INVALID_VALUE", "telegram expects an object with enabled, voiceReplies, alerts (booleans) and optionally action: pair or unpair.");
+                return;
+            }
+            try {
+                const status = await telegram().update(patch);
+                connectionManager.send(client.id, JSON.stringify({ type: "config_response", id: message.id, key: "telegram", value: status }));
+            } catch (err: any) {
+                sendConfigError(client, message.id, "INVALID_VALUE", err?.message ?? "Could not change the Telegram settings.");
+            }
             return;
         }
         if (message.key === "model" && typeof message.value === "string") {
