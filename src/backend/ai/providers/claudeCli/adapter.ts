@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { OllamaChatOptions } from "../../../types/ai";
+import type { HarnessOptions, OllamaChatOptions } from "../../../types/ai";
 import type { ProviderConfig } from "../../../config/schema";
 import { getDb, dataDir } from "../../../db/connection";
 import Log from "../../../Log";
@@ -18,7 +18,7 @@ import { buildChildEnv } from "./env";
 import { transcriptExists } from "./transcript";
 import { MIN_CLAUDE_VERSION, versionAtLeast } from "./version";
 import { binaryMissing, classifyFailure } from "./errors";
-import { DEFAULT_IDLE_TIMEOUT_MS, spawnProcess } from "./process";
+import { DEFAULT_IDLE_TIMEOUT_MS, spawnProcess, type RunningProcess } from "./process";
 import { anchorOf, lastAssistantAnchor, preparePrompt, renderLatest, renderReplay, userEnvelope, type PreparedPrompt } from "./prompt";
 import { SessionStore } from "./sessions";
 import { normalizeStop, StreamMapper } from "./stream";
@@ -98,6 +98,33 @@ interface RunState {
     started: boolean;
 }
 
+interface WarmTurn {
+    harness?: HarnessOptions;
+    state: RunState;
+    resetSegment: () => void;
+}
+
+interface WarmSession {
+    key: string;
+    model: string;
+    toolsHash: string;
+    promptKey: string;
+    recall: string;
+    anchor: string;
+    sessionId: string;
+    turns: number;
+    proc: RunningProcess;
+    registration?: Awaited<ReturnType<McpBridge["register"]>>;
+    tmp: string;
+    current: WarmTurn | null;
+    releaseHold: (() => void) | null;
+    idleTimer?: NodeJS.Timeout;
+    abort: AbortController;
+}
+
+const WARM_LIFETIME_MS = 60 * 60 * 1000;
+const WARM_IDLE_MS = 5 * 60 * 1000;
+
 export class ClaudeCliAdapter implements ProviderAdapter {
     readonly id: string;
     readonly type = "claude-cli" as const;
@@ -111,6 +138,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     private workDir: string;
     private probeCache?: { at: number; value: ConnectionTestResult };
     private versionOk = false;
+    private warm?: WarmSession;
 
     constructor(private cfg: ProviderConfig, private deps: ClaudeCliDeps = {}) {
         this.id = cfg.id;
@@ -173,6 +201,19 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         const release = await this.slots.acquire(options.signal);
         try {
             await this.ensureVersion();
+            if (this.warmEligible(options, key)) {
+                const warmState: RunState = { started: false };
+                try {
+                    yield* this.runWarm(options, prepared, toolsHash, key!, warmState);
+                    return;
+                } catch (err) {
+                    this.disposeWarm();
+                    if (options.signal?.aborted) return;
+                    const final = warmState.started || (err instanceof ProviderError && (err.limitReached || err.kind === "not_logged_in" || err.kind === "binary_missing"));
+                    if (final) throw err;
+                    Log.warn("Warm Claude CLI session failed before answering, using a fresh process", { provider: this.id, error: (err as Error)?.message });
+                }
+            }
             let forceFresh = false;
             for (let attempt = 0; ; attempt++) {
                 const plan = { ...this.plan(key, prepared, forceFresh, toolsHash), toolsHash };
@@ -193,6 +234,187 @@ export class ClaudeCliAdapter implements ProviderAdapter {
             }
         } finally {
             release();
+        }
+    }
+
+    private warmEligible(options: OllamaChatOptions, key: string | undefined): boolean {
+        if (!options.voice || !this.cfg.voiceWarm || !key || options.thinking) return false;
+        return !(this.warm?.current && this.warm.key !== key);
+    }
+
+    private disposeWarm(entry: WarmSession | undefined = this.warm): void {
+        if (!entry) return;
+        if (this.warm === entry) this.warm = undefined;
+        if (entry.idleTimer) clearTimeout(entry.idleTimer);
+        entry.releaseHold?.();
+        entry.releaseHold = null;
+        entry.abort.abort();
+        entry.proc.kill();
+        entry.registration?.dispose();
+        rmSync(entry.tmp, { recursive: true, force: true });
+    }
+
+    private async spawnWarm(
+        options: OllamaChatOptions,
+        prepared: PreparedPrompt,
+        toolsHash: string,
+        key: string,
+        promptKey: string,
+        model: string,
+        turn: WarmTurn,
+    ): Promise<WarmSession> {
+        const plan = this.plan(key, prepared, false, toolsHash);
+        if (plan.session.mode === "ephemeral") throw new ProviderError("A warm Claude CLI session needs a conversation", "failed");
+        mkdirSync(this.workDir, { recursive: true, mode: 0o700 });
+        const tmp = mkdtempSync(join(tmpdir(), "jarvis-claude-"));
+        chmodSync(tmp, 0o700);
+        const promptFile = join(tmp, "system.txt");
+        writeFileSync(promptFile, prepared.system || "You are Jarvis, a helpful assistant.", { mode: 0o600 });
+        const abort = new AbortController();
+        const tools = this.exposedTools(options);
+        const toolSearch = tools.length >= TOOL_SEARCH_MIN_TOOLS;
+        const slot: { entry?: WarmSession } = {};
+        let registration: WarmSession["registration"];
+        try {
+            if (options.harness && tools.length) {
+                registration = await this.bridge.register({
+                    tools,
+                    signal: abort.signal,
+                    runTool: async call => {
+                        const entry = slot.entry;
+                        const current = entry?.current;
+                        if (!entry || !current?.harness) return { text: "No turn is waiting for this tool.", isError: true };
+                        await entry.proc.idle();
+                        const release = entry.proc.hold();
+                        current.state.started = true;
+                        current.resetSegment();
+                        try {
+                            return await current.harness.runTool(call);
+                        } finally {
+                            release();
+                        }
+                    },
+                });
+            }
+            const args = buildArgs({
+                model,
+                systemPromptFile: promptFile,
+                mcpConfig: registration?.config ?? EMPTY_MCP_CONFIG,
+                exposeBridge: !!registration,
+                toolSearch: !!registration && toolSearch,
+                session: plan.session,
+                extraArgs: this.cfg.extraArgs ?? [],
+            });
+            const latest = renderLatest(prepared.latest);
+            const text = plan.replay ? `${renderReplay(prepared.history)}\n\n${latest}` : latest;
+            const extraEnv: NodeJS.ProcessEnv = {
+                MAX_THINKING_TOKENS: "0",
+                CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(MODELS.find(m => m.id === model)?.contextWindow ?? DEFAULT_CONTEXT_WINDOW),
+                ENABLE_TOOL_SEARCH: registration && toolSearch ? "true" : "false",
+            };
+            const proc = spawnProcess({
+                binary: this.binary,
+                args,
+                input: userEnvelope(text, prepared.images),
+                keepStdin: true,
+                cwd: this.workDir,
+                env: this.childEnv(extraEnv),
+                timeoutMs: WARM_LIFETIME_MS,
+                idleTimeoutMs: this.deps.idleTimeoutMs ?? this.cfg.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS,
+                maxLineBytes: this.deps.maxLineBytes,
+                maxOutputBytes: this.deps.maxOutputBytes,
+            });
+            const entry: WarmSession = {
+                key, model, toolsHash, promptKey, recall: options.harness?.voiceContext?.recall ?? "", anchor: "",
+                sessionId: plan.session.sessionId, turns: plan.previousTurns, proc, registration, tmp, current: turn, releaseHold: null, abort,
+            };
+            slot.entry = entry;
+            this.warm = entry;
+            return entry;
+        } catch (err) {
+            registration?.dispose();
+            rmSync(tmp, { recursive: true, force: true });
+            throw err;
+        }
+    }
+
+    private async *runWarm(
+        options: OllamaChatOptions,
+        prepared: PreparedPrompt,
+        toolsHash: string,
+        key: string,
+        state: RunState,
+    ): AsyncGenerator<ChatStreamChunk> {
+        const model = options.model || this.cfg.defaultModel || "";
+        const context = options.harness?.voiceContext;
+        const promptKey = context?.key ?? anchorOf(prepared.system);
+        let segment = "";
+        const turn: WarmTurn = { harness: options.harness, state, resetSegment: () => { segment = ""; } };
+        let entry = this.warm;
+        const reusable = !!entry && entry.key === key && entry.model === model && entry.toolsHash === toolsHash && entry.promptKey === promptKey
+            && entry.proc.alive() && !entry.current && prepared.history.length > 0 && lastAssistantAnchor(prepared.history) === entry.anchor;
+        if (entry && !reusable) {
+            this.disposeWarm(entry);
+            entry = undefined;
+        }
+        if (!entry) {
+            entry = await this.spawnWarm(options, prepared, toolsHash, key, promptKey, model, turn);
+        } else {
+            if (entry.idleTimer) clearTimeout(entry.idleTimer);
+            entry.releaseHold?.();
+            entry.releaseHold = null;
+            entry.current = turn;
+            const recall = context?.recall ?? "";
+            const latest = renderLatest(prepared.latest);
+            const text = recall && recall !== entry.recall ? `[Context for this reply]\n${recall}\n\n${latest}` : latest;
+            entry.recall = recall;
+            entry.proc.write(userEnvelope(text, prepared.images));
+        }
+        const active = entry;
+        const mapper = new StreamMapper();
+        let timedOut = false;
+        let completed = false;
+        const kill = () => this.disposeWarm(active);
+        const timer = setTimeout(() => { timedOut = true; kill(); }, this.timeoutMs);
+        options.signal?.addEventListener("abort", kill, { once: true });
+        try {
+            for await (const ev of active.proc.turn()) {
+                for (const chunk of mapper.handle(ev)) {
+                    if (chunk.content) {
+                        segment += chunk.content;
+                        state.started = true;
+                    }
+                    yield chunk;
+                }
+            }
+            if (options.signal?.aborted) return;
+            if (timedOut) throw new ProviderError(`The Claude CLI run timed out after ${Math.round(this.timeoutMs / 1000)}s.`, "timeout");
+            const summary = mapper.summary;
+            if (!summary.sawResult) {
+                const exit = active.proc.alive() ? undefined : await active.proc.done;
+                if (exit?.spawnError) throw exit.spawnError;
+                const detail = [summary.errorText, exit?.stray, exit?.stderr].filter(Boolean).join("\n");
+                throw classifyFailure(detail, summary.limit) ?? new ProviderError(`The warm Claude CLI session ended before answering${exit?.code ? ` (exit ${exit.code})` : ""}: ${detail.trim().slice(0, 300) || "no output"}`, "failed");
+            }
+            if (summary.isError) {
+                const detail = [summary.errorText].filter(Boolean).join("\n");
+                throw classifyFailure(detail, summary.limit) ?? new ProviderError(`Claude CLI failed: ${detail.trim().slice(0, 300) || "no output"}`, "failed");
+            }
+            active.turns += 1;
+            active.anchor = anchorOf(segment);
+            active.sessionId = summary.sessionId ?? active.sessionId;
+            this.store.put(key, { sessionId: active.sessionId, anchor: active.anchor, turns: active.turns, toolsHash });
+            active.current = null;
+            active.releaseHold = active.proc.hold();
+            const idleMs = this.cfg.voiceWarmIdleMs ?? WARM_IDLE_MS;
+            active.idleTimer = setTimeout(() => this.disposeWarm(active), idleMs);
+            active.idleTimer.unref();
+            completed = true;
+            yield { content: "", thinking: "", done: true, usage: mapper.finalUsage(), stopReason: normalizeStop(summary.stopReason) };
+        } finally {
+            clearTimeout(timer);
+            options.signal?.removeEventListener("abort", kill);
+            if (!completed) this.disposeWarm(active);
         }
     }
 
@@ -393,6 +615,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     }
 
     async close(): Promise<void> {
+        this.disposeWarm();
         await this.bridge.close();
     }
 }

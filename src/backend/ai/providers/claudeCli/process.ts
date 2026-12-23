@@ -11,6 +11,7 @@ export interface SpawnOptions {
     env: NodeJS.ProcessEnv;
     timeoutMs: number;
     idleTimeoutMs?: number;
+    keepStdin?: boolean;
     maxLineBytes?: number;
     maxOutputBytes?: number;
     signal?: AbortSignal;
@@ -30,6 +31,9 @@ export interface ExitInfo {
 
 export interface RunningProcess {
     events: AsyncGenerator<unknown>;
+    turn(): AsyncGenerator<unknown>;
+    write(input: string): void;
+    alive(): boolean;
     done: Promise<ExitInfo>;
     kill(): void;
     idle(): Promise<void>;
@@ -167,7 +171,8 @@ export function spawnProcess(opts: SpawnOptions): RunningProcess {
     });
 
     child.stdin!.on("error", () => undefined);
-    child.stdin!.end(opts.input ?? "");
+    if (opts.keepStdin) child.stdin!.write(opts.input ?? "");
+    else child.stdin!.end(opts.input ?? "");
 
     const done = new Promise<ExitInfo>(resolve => {
         let finished = false;
@@ -206,10 +211,28 @@ export function spawnProcess(opts: SpawnOptions): RunningProcess {
         }
     }
 
+    async function* turn(): AsyncGenerator<unknown> {
+        for (;;) {
+            if (queue.length) {
+                const ev = queue.shift();
+                yield ev;
+                if ((ev as { type?: unknown } | undefined)?.type === "result") return;
+                continue;
+            }
+            if (ended) return;
+            const parked = new Promise<void>(resolve => { waiter = resolve; });
+            releaseIdle();
+            await parked;
+        }
+    }
+
+    const write = (input: string) => { child.stdin!.write(input); };
+    const alive = () => !ended && !stopped;
+
     const idle = () => new Promise<void>(resolve => {
         if (ended || (waiter !== undefined && queue.length === 0)) resolve();
         else idleWaiters.push(resolve);
     });
 
-    return { events: events(), done, kill, idle, hold };
+    return { events: events(), turn, write, alive, done, kill, idle, hold };
 }

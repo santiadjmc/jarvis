@@ -6,6 +6,7 @@ import modelManager from "../ai/ModelManager";
 import modelRouter from "../ai/ModelRouter";
 import { ProviderRegistry } from "../ai/providers/registry";
 import { validateConfig } from "../config/schema";
+import { parseCli } from "../../cli/args";
 
 function useConfig(models: Array<{ ref: string; capabilities?: string[] }>, roles: Record<string, string>): void {
     const config = validateConfig({
@@ -66,4 +67,10 @@ test("a voiceFast model that cannot use tools never replaces a fast model that c
 
 test("the voiceFast role is validated like the others", () => {
     assert.throws(() => validateConfig({ version: 1, providers: [{ id: "fake", type: "openai-compatible", baseUrl: "http://fake.test/v1", authMode: "none" }], models: [], roles: { fast: "fake/a", deep: "fake/b", voiceFast: "nope/x" } }), /unknown provider "nope"/);
+});
+
+test("the CLI accepts --voice-fast next to the other role flags", () => {
+    const parsed = parseCli(["models", "roles", "--fast", "claude/sonnet", "--voice-fast", "claude/haiku"]);
+    assert.equal(parsed.flags["voice-fast"], "claude/haiku");
+    assert.equal(parsed.flags.fast, "claude/sonnet");
 });

@@ -58,6 +58,8 @@ const ProviderObject = z.object({
     idleTimeoutMs: z.number().int().nonnegative().optional(),
     maxConcurrent: z.number().int().positive().max(16).optional(),
     fallbackModel: modelRefField().optional(),
+    voiceWarm: z.boolean().optional(),
+    voiceWarmIdleMs: z.number().int().positive().max(3_600_000).optional(),
 });
 
 export const ProviderSchema = z.preprocess(defaultKeylessAuth, ProviderObject.superRefine((p, ctx) => {
@@ -76,8 +78,8 @@ export const ProviderSchema = z.preprocess(defaultKeylessAuth, ProviderObject.su
             const problem = passEnvProblem(name);
             if (problem) ctx.addIssue({ code: "custom", path: ["passEnv"], message: problem });
         }
-    } else if (p.binaryPath || p.defaultModel || p.extraArgs || p.passEnv || p.idleTimeoutMs !== undefined || p.maxConcurrent || p.fallbackModel) {
-        ctx.addIssue({ code: "custom", path: ["type"], message: "binaryPath, defaultModel, extraArgs, passEnv, idleTimeoutMs, maxConcurrent and fallbackModel only apply to claude-cli providers" });
+    } else if (p.binaryPath || p.defaultModel || p.extraArgs || p.passEnv || p.idleTimeoutMs !== undefined || p.maxConcurrent || p.fallbackModel || p.voiceWarm !== undefined || p.voiceWarmIdleMs !== undefined) {
+        ctx.addIssue({ code: "custom", path: ["type"], message: "binaryPath, defaultModel, extraArgs, passEnv, idleTimeoutMs, maxConcurrent, fallbackModel, voiceWarm and voiceWarmIdleMs only apply to claude-cli providers" });
     }
     if (p.type === "anthropic" && p.authMode === "none") {
         ctx.addIssue({ code: "custom", path: ["authMode"], message: "anthropic providers require authMode \"api-key\"" });

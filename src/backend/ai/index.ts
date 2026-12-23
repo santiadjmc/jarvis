@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { v4 as uuid } from "uuid";
 import type { AuthenticatedClient } from "../types/ws";
 import type { TokenMessage, StreamEndMessage, StatusMessage, SubagentEventMessage } from "../../shared/protocol";
@@ -339,16 +340,17 @@ class AIOrchestrator {
                 );
 
                 let systemPrompt = conversation.systemPrompt;
+                let recallText = "";
                 if (turn === 0) {
                     const latest = conversationManager.getLatestUserMessage(conversationId);
                     const recall = latest ? await this.recallMemories(latest, conversationId) : "";
+                    recallText = recall;
                     if (recall) {
                         systemPrompt = `${conversation.systemPrompt}\n\n${recall}`;
                     }
                 }
-                if (voiceTurn) {
-                    systemPrompt = `${systemPrompt}\n\n${spokenModeAddendum(voiceTurn.language, process.env, { confirmIrreversible: voiceTurn.config.confirm })}`;
-                }
+                const spokenPrompt = voiceTurn ? spokenModeAddendum(voiceTurn.language, process.env, { confirmIrreversible: voiceTurn.config.confirm }) : "";
+                if (voiceTurn) systemPrompt = `${systemPrompt}\n\n${spokenPrompt}`;
 
                 const imageContext = await loadImageContext(conversation.messages, modelManager.supports(model, "vision"), providerImageLimit(this.providerTypeOf(model)));
                 const messages = promptBuilder.buildAgentMessages(conversation.messages, toolDefs, systemPrompt, imageContext);
@@ -373,6 +375,10 @@ class AIOrchestrator {
                     await this.executeToolCalls(client, conversationId, streamId, [call], abortController.signal);
                     if (!abortController.signal.aborted) this.sendStatus(client.id, "generating", streamId);
                 }) : undefined;
+
+                if (harness && voiceTurn) {
+                    harness.voiceContext = { key: createHash("sha1").update(`${conversation.systemPrompt}\u0000${spokenPrompt}`).digest("hex").slice(0, 16), recall: recallText };
+                }
 
                 const tokenStream = llmClient.chatStream({
                     model,

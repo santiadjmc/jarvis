@@ -60,8 +60,8 @@ export async function assignRolesInteractive(ctx: Ctx): Promise<void> {
     const refs = cfg.models.map(m => m.ref);
     if (!refs.length) { ctx.ui?.warn("No models yet. Add some with `jarvis models discover`."); return; }
     const hints: Record<RoleName, string> = { fast: "routine chat (always loaded)", deep: "reasoning-heavy tasks", embedding: "memory recall (not Anthropic)", subagent: "delegated subagents (optional)", voiceFast: "spoken replies when a faster model is available (optional)" };
-    for (const role of ROLE_NAMES) {
-        const optional = role === "embedding" || role === "subagent" || role === "voiceFast";
+    for (const role of ROLE_NAMES.filter(r => r !== "voiceFast")) {
+        const optional = role === "embedding" || role === "subagent";
         const canEmbed = (ref: string) => { const p = cfg.providers.find(x => x.id === ref.split("/")[0]); return !p || providerSupportsEmbeddings(p.type); };
         const pool = role === "embedding" ? cfg.models.filter(m => (m.capabilities?.includes("embedding") || !m.capabilities?.length) && canEmbed(m.ref)).map(m => m.ref) : refs;
         ctx.ui!.info(`${role}: ${hints[role]}`);
@@ -131,7 +131,7 @@ export async function modelsCommand(ctx: Ctx): Promise<number> {
         case "roles": {
             const changes: Array<[RoleName, string | undefined]> = [];
             for (const r of ROLE_NAMES) {
-                const v = flagStr(a, r) ?? flagStr(a, r.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`));
+                const v = flagStr(a, r === "voiceFast" ? "voice-fast" : r);
                 if (v !== undefined) changes.push([r, v === "none" || v === "" ? undefined : normaliseRef(ctx, v)]);
             }
             if (!changes.length && ctx.ui) { await assignRolesInteractive(ctx); }

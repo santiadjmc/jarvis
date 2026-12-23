@@ -40,8 +40,14 @@ export interface HarnessToolResult {
     isError: boolean;
 }
 
+export interface HarnessVoiceContext {
+    key: string;
+    recall: string;
+}
+
 export interface HarnessOptions {
     sessionKey: string;
+    voiceContext?: HarnessVoiceContext;
     runTool(call: HarnessToolCall): Promise<HarnessToolResult>;
 }
 
