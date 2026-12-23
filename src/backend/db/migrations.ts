@@ -291,6 +291,111 @@ CREATE TABLE tool_audit (
 CREATE INDEX idx_tool_audit_ts ON tool_audit(ts);
 `,
     },
+    {
+        version: 11,
+        name: "awareness watchers, events and alerts",
+        sql: `
+CREATE TABLE watchers (
+    id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL DEFAULT 'owner',
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    spec_json TEXT NOT NULL,
+    rules_json TEXT NOT NULL DEFAULT '{}',
+    origin TEXT NOT NULL DEFAULT 'user' CHECK (origin IN ('user','external','builtin')),
+    origin_sources TEXT NOT NULL DEFAULT '[]',
+    default_urgency INTEGER NOT NULL DEFAULT 2,
+    max_urgency INTEGER NOT NULL DEFAULT 2,
+    break_quiet INTEGER NOT NULL DEFAULT 0,
+    interval_ms INTEGER NOT NULL,
+    next_run_at INTEGER NOT NULL,
+    cursor_json TEXT,
+    cooldown_ms INTEGER NOT NULL DEFAULT 900000,
+    one_shot INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER,
+    actions_json TEXT NOT NULL DEFAULT '[]',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'ok',
+    last_run_at INTEGER,
+    last_error TEXT,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_watchers_due ON watchers(enabled, next_run_at);
+
+CREATE TABLE events (
+    id TEXT PRIMARY KEY,
+    watcher_id TEXT NOT NULL REFERENCES watchers(id) ON DELETE CASCADE,
+    source TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    dedupe_key TEXT NOT NULL,
+    occurred_at INTEGER NOT NULL,
+    ingested_at INTEGER NOT NULL,
+    subject TEXT NOT NULL,
+    facts_json TEXT NOT NULL,
+    excerpt TEXT,
+    untrusted INTEGER NOT NULL DEFAULT 0,
+    taint_sources TEXT NOT NULL DEFAULT '[]',
+    severity_hint INTEGER,
+    status TEXT NOT NULL DEFAULT 'new',
+    decision TEXT,
+    alert_id TEXT
+);
+CREATE UNIQUE INDEX idx_events_dedupe ON events(watcher_id, dedupe_key);
+CREATE INDEX idx_events_ingested ON events(ingested_at);
+
+CREATE TABLE alerts (
+    id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL DEFAULT 'owner',
+    watcher_id TEXT,
+    alert_key TEXT NOT NULL,
+    urgency INTEGER NOT NULL,
+    break_quiet INTEGER NOT NULL DEFAULT 0,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    spoken TEXT,
+    event_ids TEXT NOT NULL DEFAULT '[]',
+    event_count INTEGER NOT NULL DEFAULT 1,
+    state TEXT NOT NULL CHECK (state IN ('pending','delivered','acked','snoozed','expired','suppressed','resolved')),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deliver_after INTEGER,
+    held INTEGER NOT NULL DEFAULT 0,
+    escalation_step INTEGER NOT NULL DEFAULT 0,
+    next_escalation_at INTEGER,
+    expires_at INTEGER,
+    cooldown_until INTEGER
+);
+CREATE INDEX idx_alerts_open ON alerts(owner, state, next_escalation_at);
+CREATE INDEX idx_alerts_created ON alerts(created_at);
+CREATE UNIQUE INDEX idx_alerts_open_key ON alerts(owner, alert_key) WHERE state IN ('pending','delivered','snoozed');
+
+CREATE TABLE alert_deliveries (
+    id TEXT PRIMARY KEY,
+    alert_id TEXT NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
+    channel TEXT NOT NULL,
+    device_id TEXT,
+    step INTEGER NOT NULL DEFAULT 0,
+    sent_at INTEGER NOT NULL,
+    shown_at INTEGER,
+    result TEXT,
+    error TEXT
+);
+CREATE INDEX idx_alert_deliveries_alert ON alert_deliveries(alert_id);
+
+CREATE TABLE alert_acks (
+    id TEXT PRIMARY KEY,
+    alert_id TEXT NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
+    device_id TEXT,
+    via TEXT NOT NULL,
+    action TEXT NOT NULL,
+    snooze_until INTEGER,
+    at INTEGER NOT NULL
+);
+CREATE INDEX idx_alert_acks_alert ON alert_acks(alert_id);
+`,
+    },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
