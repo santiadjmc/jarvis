@@ -161,7 +161,6 @@ export const ENV_SPECS: EnvSpec[] = [
     { key: "VOICE_MODEL_DIR", group: G.paths, type: "path", description: "Where sherpa-onnx models are stored (default <data dir>/voice/models)", optional: true },
     // Google
     i("GOOGLE_REFRESH_TOKEN_DAYS", G.google, "Refresh-token lifetime hint (7 for 'Testing' apps)", undefined, 1, undefined, true),
-    // Awareness
     b("JARVIS_AWARENESS", G.awareness, "Run the watcher engine and deliver alerts (0 turns it off)", "1"),
     { key: "JARVIS_LANGUAGE", group: G.awareness, type: "enum", options: ["en", "es"], description: "Language of spoken and written alert text; also picks the honorific (sir / señor)", default: "en" },
     { key: "JARVIS_QUIET_HOURS", group: G.awareness, type: "string", description: "Local quiet hours as HH:MM-HH:MM, or off. Notifications are held; only a critical watcher may break through", default: "23:00-07:30" },
