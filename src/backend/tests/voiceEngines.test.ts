@@ -579,7 +579,7 @@ test("sherpa TTS offers every installed voice with its language and routes Spani
     await drain(british.chunks);
     assert.deepEqual(log.ttsJobs.at(-1), { text: "Good evening, sir.", sid: 26 });
     const lastConfig = log.ttsConfigs.at(-1).model.kokoro;
-    assert.equal(lastConfig.lang, "en-gb");
+    assert.equal(lastConfig.lang, "en-gb-x-rp");
     assert.ok(lastConfig.lexicon.includes("lexicon-gb-en.txt"));
     assert.equal(lastConfig.lexicon.includes("lexicon-us-en.txt"), false);
     await assert.rejects(tts.synthesize({ text: "x", voice: "../../etc", format: "pcm_s16le", signal }), /unknown voice/);
