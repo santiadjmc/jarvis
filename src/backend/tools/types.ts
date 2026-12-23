@@ -31,6 +31,7 @@ export interface ToolContext {
     /** Set when the caller is a subagent run (nested delegation). */
     subagentRunId?: string;
     autonomy?: AutonomyLevel;
+    approved?: boolean;
 }
 
 export interface ToolSpec {
@@ -38,6 +39,7 @@ export interface ToolSpec {
     description: string;
     category: ToolCategory;
     requiresApproval: boolean;
+    alwaysAsk?: boolean;
     timeoutMs: number;
     parameters: ToolParamJsonSchema;
     runtime?: "server" | "device";

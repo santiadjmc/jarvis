@@ -24,6 +24,7 @@ import googleCalendarTools from "./implementations/googleCalendar";
 import driveTools from "./implementations/drive";
 import youtubeTools from "./implementations/youtube";
 import googleAccountTools from "./implementations/googleAccount";
+import watcherTools from "./implementations/watchers";
 import deviceTools from "./deviceTools";
 import type { ToolContext, ToolResult, ToolResultMessagePayload, ToolSpec } from "./types";
 
@@ -38,7 +39,7 @@ class ToolRegistry {
     private init(): void {
         if (this.initialized) return;
         this.initialized = true;
-        for (const spec of [...systemTools, ...fileTools, ...shellTools, ...webTools, ...memoryTools, ...scheduleTools, ...subagentTools, ...codeTools, ...emailTools, ...networkTools, ...utilityTools, ...gitTools, ...calendarTools, ...browserTools, ...gmailTools, ...googleCalendarTools, ...driveTools, ...youtubeTools, ...googleAccountTools, ...deviceTools]) {
+        for (const spec of [...systemTools, ...fileTools, ...shellTools, ...webTools, ...memoryTools, ...scheduleTools, ...subagentTools, ...codeTools, ...emailTools, ...networkTools, ...utilityTools, ...gitTools, ...calendarTools, ...browserTools, ...gmailTools, ...googleCalendarTools, ...driveTools, ...youtubeTools, ...googleAccountTools, ...watcherTools, ...deviceTools]) {
             this.specs.set(spec.name, spec);
         }
         Log.info("Tool registry initialized", { tools: this.specs.size });
@@ -121,7 +122,7 @@ class ToolRegistry {
 
     isSafeForAutonomousRun(name: string): boolean {
         const spec = this.get(name);
-        return !!spec && !spec.requiresApproval && spec.runtime !== "device";
+        return !!spec && !spec.requiresApproval && !spec.alwaysAsk && spec.runtime !== "device";
     }
 
     categories(): Record<ToolCategory, string[]> {
@@ -134,12 +135,13 @@ class ToolRegistry {
         return out;
     }
 
-    defsForOllama(opts: { safeOnly?: boolean; unrestricted?: boolean; serverOnly?: boolean } = {}): OllamaTool[] {
+    defsForOllama(opts: { safeOnly?: boolean; unrestricted?: boolean; serverOnly?: boolean; withoutAlwaysAsk?: boolean } = {}): OllamaTool[] {
         this.init();
         return this.list(opts.unrestricted)
             .map(name => this.get(name))
             .filter((spec): spec is ToolSpec => !!spec)
             .filter(spec => !opts.safeOnly || (!spec.requiresApproval && spec.runtime !== "device"))
+            .filter(spec => !opts.withoutAlwaysAsk || !spec.alwaysAsk)
             .filter(spec => !opts.serverOnly || spec.runtime !== "device")
             .map(spec => ({
                 type: "function" as const,
@@ -157,6 +159,10 @@ class ToolRegistry {
         if (!this.enabled(name, ctx.autonomy === "full")) return { success: false, data: null, error: `Tool disabled: ${name}`, executionTimeMs: 0 };
         if (spec.runtime === "device") {
             return { success: false, data: null, error: `${name} runs on a client device, not the server`, executionTimeMs: 0 };
+        }
+
+        if (spec.alwaysAsk && ctx.approved !== true) {
+            return { success: false, data: null, error: `${name} needs the owner's explicit approval every time, in every autonomy level, and cannot run without it.`, executionTimeMs: 0 };
         }
 
         const startedAt = Date.now();
