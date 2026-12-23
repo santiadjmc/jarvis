@@ -3,6 +3,7 @@ import { HoloCore } from "@/components/core/HoloCore";
 import { useCoreIntensity } from "@/components/core/useCoreIntensity";
 import { AutonomyBadge } from "@/components/shell/AutonomyBadge";
 import { ConnectionIndicator } from "@/components/shell/ConnectionIndicator";
+import { AlertList } from "@/components/alerts/AlertList";
 import { BriefingCard } from "@/components/briefing/BriefingCard";
 import { WidgetStrip } from "@/components/widgets/WidgetStrip";
 import { ApprovalCard } from "@/components/presence/ApprovalCard";
@@ -180,6 +181,7 @@ export function PresenceScreen() {
               waiting={presence.approvalsWaiting}
             />
           ) : null}
+          <AlertList compact />
           <BriefingCard />
           <Proactive presence={presence} />
         </div>

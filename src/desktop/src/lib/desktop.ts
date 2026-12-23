@@ -76,6 +76,7 @@ export interface DesktopApi {
   showMain(view?: MainView): Promise<void>;
   setTrayState(state: TrayState): Promise<void>;
   setTrayAutonomy(level: TrayAutonomy | null): Promise<void>;
+  setTrayAlerts(count: number): Promise<void>;
   onHotkey(handler: (event: HotkeyEvent) => void): Promise<Unlisten>;
   onSettings(handler: (settings: DesktopSettings) => void): Promise<Unlisten>;
   onNavigate(handler: (view: string) => void): Promise<Unlisten>;
@@ -121,6 +122,7 @@ export function createTauriDesktop(): DesktopApi {
     showMain: (view) => call("window_show_main", { view: view ?? null }),
     setTrayState: (state) => call("tray_set_state", { state }),
     setTrayAutonomy: (level) => call("tray_set_autonomy", { level }),
+    setTrayAlerts: (count) => call("tray_set_alerts", { count }),
     onHotkey: (handler) => subscribe("jarvis://hotkey", handler),
     onSettings: (handler) => subscribe("jarvis://settings-changed", handler),
     onNavigate: (handler) => subscribe("jarvis://navigate", handler),
@@ -169,6 +171,7 @@ export function createBrowserDesktop(): DesktopApi {
     showMain: async () => undefined,
     setTrayState: async () => undefined,
     setTrayAutonomy: async () => undefined,
+    setTrayAlerts: async () => undefined,
     onHotkey: none,
     onSettings: none,
     onNavigate: none,

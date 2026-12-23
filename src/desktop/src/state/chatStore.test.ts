@@ -382,6 +382,7 @@ describe("offline behaviour", () => {
     );
     const hello = h.fake.sentFrames().find((frame) => frame.type === "device_hello")!;
     expect(hello.deviceType).toBe("desktop");
+    expect(hello.features).toContain("alerts");
     expect(await h.memory.get("deviceId")).toBe(hello.deviceId);
   });
 });
