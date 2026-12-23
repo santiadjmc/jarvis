@@ -14,6 +14,7 @@ export interface ScreenFixtures {
   forbidden?: boolean;
   deleted?: boolean;
   googlePath?: string;
+  telegram?: Record<string, unknown>;
 }
 
 export const PROVIDERS = [
@@ -97,6 +98,16 @@ export function screenReplies(fixtures: ScreenFixtures = {}) {
               key: "autonomy",
               value: fixtures.autonomy ?? "ask",
             },
+          ];
+        }
+        if (frame.key === "telegram") {
+          const current = fixtures.telegram ?? { tokenSet: true, enabled: true };
+          const patch = frame.action === "set" ? (frame.value as Record<string, unknown>) : {};
+          const fields = { ...patch };
+          delete fields.action;
+          fixtures.telegram = { ...current, ...fields };
+          return [
+            { type: "config_response", id: requestId, key: "telegram", value: fixtures.telegram },
           ];
         }
         if (frame.key === "googleConnectUrl") {
