@@ -130,7 +130,7 @@ export const ENV_SPECS: EnvSpec[] = [
     { key: "TTS_VOICE_ES", group: G.tts, type: "string", description: "Voice id used for Spanish text (blank = first installed Spanish voice)", optional: true },
     { key: "TTS_OPENAI_BASE_URL", group: G.tts, type: "url", description: "OpenAI-compatible /v1 root for speech (OpenAI, speaches, kokoro-fastapi...)", optional: true },
     { key: "TTS_OPENAI_API_KEY", group: G.tts, type: "secret", secret: true, description: "Bearer token for TTS_OPENAI_BASE_URL (blank for local servers)", optional: true },
-    { key: "TTS_OPENAI_MODEL", group: G.tts, type: "string", description: "Model sent to the speech endpoint", default: "tts-1" },
+    { key: "TTS_OPENAI_MODEL", group: G.tts, type: "string", description: "Model sent to the speech endpoint (required; OpenAI tts-1, tts-1-hd and gpt-4o-mini-tts shut down 2027-01-06)", optional: true },
     { key: "TTS_OPENAI_VOICE", group: G.tts, type: "string", description: "Default voice sent to the speech endpoint", default: "alloy" },
     { key: "TTS_ELEVENLABS_API_KEY", group: G.tts, type: "secret", secret: true, description: "ElevenLabs API key (cloud engine, only active when set)", optional: true },
     { key: "TTS_ELEVENLABS_VOICE_ID", group: G.tts, type: "string", description: "ElevenLabs voice id", default: "21m00Tcm4TlvDq8ikWAM" },

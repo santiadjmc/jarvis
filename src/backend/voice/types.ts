@@ -5,6 +5,7 @@ export type EngineKind = "local" | "cloud";
 export interface EngineStatus {
     available: boolean;
     reason: string;
+    warning?: string;
 }
 
 export interface EngineBase {
