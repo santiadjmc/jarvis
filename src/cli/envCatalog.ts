@@ -54,7 +54,9 @@ export const ENV_SPECS: EnvSpec[] = [
     // Routing / agent
     { key: "JARVIS_ROUTING", group: G.routing, type: "enum", options: ["heuristic", "classifier", "fast", "deep", "auto", "always_fast", "always_deep"], description: "Fast/deep routing: heuristic (no extra model call), classifier (fast model decides, cached), fast or deep (always); auto = heuristic", default: "heuristic" },
     { key: "JARVIS_PERSONA_NAME", group: G.routing, type: "string", description: "Name the assistant uses for itself in its system prompt", default: "Jarvis" },
-    { key: "JARVIS_USER_TITLE", group: G.routing, type: "string", description: "Honorific used in spoken filler lines such as \"Let me think about it, sir.\" (blank = none)", default: "sir", optional: true },
+    { key: "JARVIS_USER_TITLE", group: G.routing, type: "string", description: "Honorific used when Jarvis replies in English, in the persona and in spoken fillers (blank = none for every language)", default: "sir", optional: true },
+    { key: "JARVIS_USER_TITLE_ES", group: G.routing, type: "string", description: "Honorific used when Jarvis replies in Spanish", default: "señor", optional: true },
+    { key: "JARVIS_USER_NAME", group: G.routing, type: "string", description: "Your name, used now and then for a personal touch (blank = never)", optional: true },
     { key: "JARVIS_TOOLS", group: G.routing, type: "csv", description: "'*' (all), names to allow, -name to exclude, or 'none'", default: "*" },
     { key: "JARVIS_DEVICE_TOOLS", group: G.routing, type: "csv", description: "Device tools: '*', names, or 'none'", default: "*" },
     i("JARVIS_MAX_TOOL_TURNS", G.routing, "Max LLM<->tool round-trips per response (blank/0 = unlimited)", undefined, 0, undefined, true),
