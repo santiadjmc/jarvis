@@ -12,6 +12,7 @@ export interface VoiceFlowConfig {
     lateMs: number;
     toolMs: number;
     stillMs: number;
+    confirm: boolean;
 }
 
 function flag(value: string | undefined, fallback: boolean): boolean {
@@ -30,6 +31,7 @@ export function voiceFlowConfig(env: Env = process.env): VoiceFlowConfig {
         lateMs: ms(env.JARVIS_VOICE_FILLER_MS, 900),
         toolMs: ms(env.JARVIS_VOICE_TOOL_FILLER_MS, 700),
         stillMs: ms(env.JARVIS_VOICE_STILL_FILLER_MS, 6000),
+        confirm: flag(env.JARVIS_VOICE_CONFIRM, true),
     };
 }
 

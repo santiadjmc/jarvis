@@ -209,7 +209,7 @@ function stubSession(overrides: Record<string, unknown> = {}) {
 }
 
 function turn(userText: string, session: ReturnType<typeof stubSession> | undefined, config: Partial<VoiceFlowConfig>, said: string[], clock?: () => number, extra: Record<string, unknown> = {}, marks?: { stopAt: number; finalAt: number }): VoiceTurn {
-    const full: VoiceFlowConfig = { fillers: true, lateMs: 30, toolMs: 30, stillMs: 90, ...config };
+    const full: VoiceFlowConfig = { fillers: true, lateMs: 30, toolMs: 30, stillMs: 90, confirm: true, ...config };
     return new VoiceTurn({
         requestId: "req-1",
         clientId: "client-1",
@@ -304,9 +304,9 @@ test("tool fillers name the job and speak Spanish to a Spanish owner", () => {
     assert.equal(fillerPhrase("tool", "en", { JARVIS_USER_TITLE: "" }, "web_search"), "Searching for that.");
 });
 
-test("the flow settings come from the environment with fillers on by default", () => {
-    assert.deepEqual(voiceFlowConfig({}), { fillers: true, lateMs: 900, toolMs: 700, stillMs: 6000 });
-    assert.deepEqual(voiceFlowConfig({ JARVIS_VOICE_FILLERS: "false", JARVIS_VOICE_FILLER_MS: "250", JARVIS_VOICE_TOOL_FILLER_MS: "100", JARVIS_VOICE_STILL_FILLER_MS: "2000" }), { fillers: false, lateMs: 250, toolMs: 100, stillMs: 2000 });
+test("the flow settings come from the environment with fillers and confirmation on by default", () => {
+    assert.deepEqual(voiceFlowConfig({}), { fillers: true, lateMs: 900, toolMs: 700, stillMs: 6000, confirm: true });
+    assert.deepEqual(voiceFlowConfig({ JARVIS_VOICE_FILLERS: "false", JARVIS_VOICE_FILLER_MS: "250", JARVIS_VOICE_TOOL_FILLER_MS: "100", JARVIS_VOICE_STILL_FILLER_MS: "2000", JARVIS_VOICE_CONFIRM: "0" }), { fillers: false, lateMs: 250, toolMs: 100, stillMs: 2000, confirm: false });
 });
 
 test("latency is measured from the end of speech through STT, first token, first chunk and first audio", () => {

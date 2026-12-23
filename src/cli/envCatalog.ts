@@ -141,6 +141,7 @@ export const ENV_SPECS: EnvSpec[] = [
     i("JARVIS_VOICE_FILLER_MS", G.voice, "How long a spoken turn may stay silent before the first filler (ms)", "900", 0),
     i("JARVIS_VOICE_TOOL_FILLER_MS", G.voice, "How long a tool may run in silence before a tool-aware filler (ms)", "700", 0),
     i("JARVIS_VOICE_STILL_FILLER_MS", G.voice, "How long a tool may run in silence before the single \"still working\" filler (ms)", "6000", 0),
+    b("JARVIS_VOICE_CONFIRM", G.voice, "Ask a spoken yes/no before irreversible actions requested by voice (delete, send, destructive commands), even in full autonomy", "true"),
     b("STT_ENABLED", G.stt, "Enable server-side speech-to-text (clients that offload voice send audio to the server)", "false"),
     { key: "STT_ENGINE", group: G.stt, type: "enum", options: ["auto", "sherpa", "whispercpp", "openai", "deepgram"], description: "Default STT engine (auto = first available): sherpa is local and streaming, whispercpp is your own whisper.cpp server, openai covers any OpenAI-compatible /v1/audio/transcriptions, deepgram needs a key", default: "auto" },
     { key: "STT_SHERPA_MODEL", group: G.stt, type: "string", description: "Preferred sherpa-onnx recognizer: catalog name or model directory (download with `jarvis voice models download <name>`). Other installed models cover languages it does not", default: "whisper-base" },

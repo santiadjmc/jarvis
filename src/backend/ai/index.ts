@@ -18,6 +18,7 @@ import ttsService, { extractSpeakableSentences } from "../voice/TtsService";
 import speechManager from "../voice/SpeechStreamer";
 import { beginChatSpeech } from "../voice/voiceHandlers";
 import { voiceTurns } from "../voice/VoiceTurn";
+import { spokenConfirmations } from "../voice/confirmation";
 import type { ToolResult } from "../tools/types";
 import { searchMemory } from "../agent/Memory/memoryStore";
 import { markRan, proactiveTimeoutMs, recordFailure, taskTitle, type ScheduledTask } from "../agent/Scheduler/taskStore";
@@ -257,6 +258,7 @@ class AIOrchestrator {
                 say: text => this.sayFiller(client, requestId, text),
             })
             : undefined;
+        if (voiceTurn?.config.confirm) spokenConfirmations.onUtterance(conversation.id, typed);
 
         conversationManager.addMessage(conversation.id, {
             role: "user",
@@ -344,7 +346,7 @@ class AIOrchestrator {
                     }
                 }
                 if (voiceTurn) {
-                    systemPrompt = `${systemPrompt}\n\n${spokenModeAddendum(voiceTurn.language)}`;
+                    systemPrompt = `${systemPrompt}\n\n${spokenModeAddendum(voiceTurn.language, process.env, { confirmIrreversible: voiceTurn.config.confirm })}`;
                 }
 
                 const imageContext = await loadImageContext(conversation.messages, modelManager.supports(model, "vision"), providerImageLimit(this.providerTypeOf(model)));
@@ -550,6 +552,22 @@ class AIOrchestrator {
             }
 
             const voiceTurn = voiceTurns.get(requestId);
+            if (voiceTurn?.config.confirm) {
+                const verdict = spokenConfirmations.check(conversationId, name, params);
+                if (verdict.blocked) {
+                    const held: ToolResult = { success: false, data: null, error: verdict.error, executionTimeMs: 0 };
+                    audit("blocked", held);
+                    connectionManager.send(client.id, JSON.stringify(toolRegistry.sendable(name, held, { requestId, callId })));
+                    conversationManager.addMessage(conversationId, {
+                        role: "tool",
+                        content: toolRegistry.serializeForModel(name, held),
+                        timestamp: Date.now(),
+                        tool_name: name,
+                        tool_call_id: callId,
+                    });
+                    continue;
+                }
+            }
 
             if (spec?.runtime === "device") {
                 const quiet = !approvalsAuto && (spec.requiresApproval ?? true);

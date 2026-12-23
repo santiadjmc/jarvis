@@ -214,6 +214,7 @@ test("a spoken turn gets the spoken-mode persona and a text turn does not", asyn
     const spokenSystem = systems.at(-1)!;
     assert.match(spokenSystem, /hear your reply aloud, not read it/);
     assert.match(spokenSystem, /"Checking your calendar, sir\."/);
+    assert.match(spokenSystem, /ask one short yes-or-no question out loud/);
     s.close();
 });
 
