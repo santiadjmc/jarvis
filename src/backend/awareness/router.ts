@@ -14,6 +14,12 @@ export interface AlertTransport {
     send(connectionId: string, frame: Record<string, unknown>): boolean;
 }
 
+export interface AlertChannel {
+    name: string;
+    ready(): boolean;
+    send(alert: AlertRow): void;
+}
+
 export interface Presence {
     state: "active" | "idle" | "locked" | "background";
     focused: boolean;
@@ -94,6 +100,8 @@ export function alertPayload(alert: AlertRow, route: { speak: boolean; overlay: 
 }
 
 export class AlertRouter {
+    private readonly channels = new Map<string, AlertChannel>();
+
     constructor(
         private readonly transport: AlertTransport,
         readonly presence: PresenceTable,
@@ -103,6 +111,24 @@ export class AlertRouter {
 
     devices(): DeviceInfo[] {
         return this.transport.devices();
+    }
+
+    addChannel(channel: AlertChannel): void {
+        this.channels.set(channel.name, channel);
+    }
+
+    removeChannel(name: string): void {
+        this.channels.delete(name);
+    }
+
+    deliverChannels(alert: AlertRow): string[] {
+        const reached: string[] = [];
+        for (const channel of this.channels.values()) {
+            if (!channel.ready()) continue;
+            channel.send(alert);
+            reached.push(channel.name);
+        }
+        return reached;
     }
 
     presenceOf(device: DeviceInfo): Presence | undefined {

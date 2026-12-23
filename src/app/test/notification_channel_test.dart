@@ -41,7 +41,8 @@ void main() {
 
   test('scheduling a briefing reaches the plugin with the exact alarm mode and full payload', () async {
     final platform = LocalNotificationsPlatform(supported: true);
-    final at = DateTime.utc(2026, 12, 23, 7, 30).millisecondsSinceEpoch;
+    final when = DateTime.utc(DateTime.now().year + 1, 1, 15, 7, 30);
+    final at = when.millisecondsSinceEpoch;
     await platform.armAlarms(
       [AlarmSpec(id: 41001, atMs: at, title: 'Good morning', body: 'Three things today', payload: 'briefing:morning')],
       const [41002],
@@ -54,7 +55,7 @@ void main() {
     expect(scheduled['title'], 'Good morning');
     expect(scheduled['body'], 'Three things today');
     expect(scheduled['payload'], 'briefing:morning');
-    expect(scheduled['scheduledDateTimeISO8601'], '2026-12-23T07:30:00.000Z');
+    expect(scheduled['scheduledDateTimeISO8601'], when.toIso8601String());
     final details = scheduled['platformSpecifics'] as Map<Object?, Object?>;
     expect(details['scheduleMode'], 'exactAllowWhileIdle');
     expect(details['channelId'], briefingChannelId);
@@ -65,7 +66,7 @@ void main() {
   test('inexact scheduling and permission checks use the same channel', () async {
     final platform = LocalNotificationsPlatform(supported: true);
     await platform.armAlarms(
-      [AlarmSpec(id: 41002, atMs: DateTime.utc(2026, 12, 23, 18, 30).millisecondsSinceEpoch, title: 'Evening', body: 'Wrap-up', payload: 'briefing:evening')],
+      [AlarmSpec(id: 41002, atMs: DateTime.utc(DateTime.now().year + 1, 1, 15, 18, 30).millisecondsSinceEpoch, title: 'Evening', body: 'Wrap-up', payload: 'briefing:evening')],
       const [],
       exact: false,
     );

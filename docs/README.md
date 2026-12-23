@@ -4,6 +4,7 @@
 | --- | --- |
 | [Setup](setup.md) | Requirements and detailed server setup. |
 | [Configuration](configuration.md) | Every environment variable: server and auth, model backend, agent and tools, logs, guardrails, voice, integrations. |
+| [Telegram](telegram.md) | Talk to Jarvis from your own Telegram chat: bot setup, pairing, voice notes, approvals and alerts. |
 | [CLI](cli.md) | The `jarvis` command line tool. |
 | [Authentication](authentication.md) | The admin key, WebSocket auth, origins and rate limits. |
 | [Architecture](architecture.md) | How the clients, server and model fit together, and the toolbox. |

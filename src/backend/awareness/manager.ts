@@ -265,12 +265,17 @@ export class AlertManager {
         for (const device of sent) {
             this.store.insertDelivery({ alertId: alert.id, channel: device.type === "desktop" ? "desktop" : "mobile", deviceId: device.deviceId, step, sentAt: now });
         }
+        let channelCount = 0;
         if (step === 0) {
+            for (const name of this.router.deliverChannels(alert)) {
+                channelCount++;
+                this.store.insertDelivery({ alertId: alert.id, channel: name, deviceId: null, step, sentAt: now });
+            }
             for (const device of this.router.legacyCopies(alert, randomUUID())) {
                 this.store.insertDelivery({ alertId: alert.id, channel: "legacy", deviceId: device.deviceId, step, sentAt: now });
             }
         }
-        if (sent.length > 0 && alert.state === "pending") this.store.updateAlert(alert.id, { state: "delivered" }, now);
+        if (sent.length + channelCount > 0 && alert.state === "pending") this.store.updateAlert(alert.id, { state: "delivered" }, now);
         return sent;
     }
 

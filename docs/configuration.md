@@ -245,6 +245,18 @@ Defaults that are not environment variables (rate caps of 3 interrupts and 10 no
 
 Built-in watchers are created on first start: the server's own health (a TCP check of its port, plus a memory limit if you set one) and disk usage (notify at 85 %, interrupt at 95 %). Three disabled templates ship alongside them: VIP email (Gmail), leave-now (Google Calendar) and GitHub CI failures. Fill in the specifics with `jarvis watch edit` and then enable them. Gmail and Calendar use the same Google connection as the Gmail and Calendar tools.
 
+## Telegram
+
+Talk to Jarvis from your own Telegram chat. Setup and pairing are in the [Telegram guide](telegram.md).
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `TELEGRAM_BOT_TOKEN` | *(none)* | Token from @BotFather. The channel is off while this is empty. |
+| `TELEGRAM_OWNER_CHAT_ID` | *(none)* | Your numeric chat id. Skips pairing and wins over a paired chat. |
+| `TELEGRAM_VOICE_REPLIES` | `0` | `1` answers voice notes with a voice note. Can also be changed in Settings. |
+| `TELEGRAM_ENABLED` | `1` | `0` turns the channel off without removing the token. |
+| `FFMPEG_PATH` | `ffmpeg` | ffmpeg binary used to convert voice notes. |
+
 ## Process manager and end-to-end scripts
 
 `PM_*` settings are covered in [the process manager guide](process-manager.md). The `JARVIS_API_KEY`, `JARVIS_WS_SCHEME` and `JARVIS_WS_INSECURE_TLS` variables used by the `tool/e2e_*.js` scripts are in [testing](testing.md#end-to-end-scripts).
