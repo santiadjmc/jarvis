@@ -123,6 +123,21 @@ The `.deb` and `.rpm` packages put the same rule at `/usr/share/doc/jarvis/70-ja
 
 The tray needs a status notifier on Linux. GNOME needs the AppIndicator extension. Without a tray the close-to-tray and start-minimized options stay off so the window can never get lost.
 
+## Computer control
+
+On Linux the desktop app lets Jarvis handle a few everyday things on your computer. The app tells the server which of these it can do when it connects, and the server only offers them to the assistant while the app is online. Approvals follow your autonomy level like any other action on a device.
+
+| Tool | What it does | Asks first |
+| --- | --- | --- |
+| `pc_media` | List players, show what is playing, play, pause, next, previous, stop, seek (any MPRIS player) | No |
+| `pc_volume` | Get, set or change the speaker volume, mute and unmute (`wpctl` or `pactl`) | No |
+| `pc_lock_screen` | Lock the screen | Yes |
+| `pc_windows` | List windows, focus, minimize, maximize, restore, close (KDE Plasma only) | Yes |
+| `pc_launch` | Open an app by name, a web or mail link, or a file or folder | Yes |
+| `pc_notify` | Show a desktop notification | Yes |
+
+Reading your existing notifications is not possible, so there is no tool for it. On Windows and macOS these tools are not offered yet. If you have several windows of the same app, `pc_windows` asks for the window id instead of guessing. You can switch individual tools off with `JARVIS_DEVICE_TOOLS` on the server.
+
 ## Voice
 
 Settings has a Voice section. Wake word and push to talk are independent switches, so you can use either, both or neither.

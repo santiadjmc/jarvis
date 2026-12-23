@@ -13,6 +13,7 @@ mod hotkey;
 mod input;
 mod keychain;
 mod overlay;
+mod pc;
 mod plugins;
 mod presence;
 mod service;
@@ -184,6 +185,8 @@ pub fn run() {
             desktop_commands::tray_set_state,
             desktop_commands::tray_set_autonomy,
             desktop_commands::tray_set_alerts,
+            pc::commands::pc_capabilities,
+            pc::commands::pc_execute,
             updater::updater_status,
             updater::updater_check,
             updater::updater_install,
