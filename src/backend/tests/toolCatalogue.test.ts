@@ -12,6 +12,7 @@ import emailTools from "../tools/implementations/email";
 import gmailTools from "../tools/implementations/gmail";
 import googleCalendarTools from "../tools/implementations/googleCalendar";
 import deviceTools from "../tools/deviceTools";
+import pcTools, { pcToolCapabilities } from "../tools/pcTools";
 import { subagentManager } from "../agent/Subagent/subagentRunner";
 
 
@@ -36,7 +37,7 @@ test("subagent tools have their own category instead of posing as schedule tools
 });
 
 test("no tool can hold a conversation turn for more than about five minutes", () => {
-    const specs = [...subagentTools, ...deviceTools, ...calendarTools, ...emailTools];
+    const specs = [...subagentTools, ...deviceTools, ...pcTools, ...calendarTools, ...emailTools];
     for (const spec of specs) assert.ok(spec.timeoutMs <= 310_000, `${spec.name}: ${spec.timeoutMs}`);
 });
 
@@ -45,6 +46,26 @@ test("device tools that open apps or play media need approval", () => {
     assert.equal(byName.get("device_launch_app")!.requiresApproval, true);
     assert.equal(byName.get("device_play_music")!.requiresApproval, true);
     assert.equal(byName.get("device_get_time")!.requiresApproval, false);
+});
+
+test("pc tools run on the device, each with its own capability", () => {
+    assert.deepEqual(pcTools.map(t => t.capability).sort(), [...pcToolCapabilities].sort());
+    for (const spec of pcTools) {
+        assert.equal(spec.runtime, "device", spec.name);
+        assert.match(spec.name, /^pc_/);
+        assert.ok(spec.parameters.properties.device, spec.name);
+        assert.ok(toolRegistry.has(spec.name), spec.name);
+    }
+});
+
+test("pc tools that act on the desktop need approval, playback and volume do not", () => {
+    const byName = new Map(pcTools.map(t => [t.name, t]));
+    for (const name of ["pc_lock_screen", "pc_windows", "pc_launch", "pc_notify"]) {
+        assert.equal(byName.get(name)!.requiresApproval, true, name);
+    }
+    for (const name of ["pc_media", "pc_volume"]) {
+        assert.equal(byName.get(name)!.requiresApproval, false, name);
+    }
 });
 
 test("descriptions tell overlapping tools apart", () => {

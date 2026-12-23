@@ -40,6 +40,7 @@ const URL_PARAM_TOOLS: Record<string, string> = {
     http_request: "url",
     browser_open: "url",
     device_open_url: "url",
+    pc_launch: "url",
 };
 
 const SHINGLE = 20;
