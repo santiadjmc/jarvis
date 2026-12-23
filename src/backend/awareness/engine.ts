@@ -32,7 +32,7 @@ export function connectionDevice(client: AuthenticatedClient): DeviceInfo {
 export class WsTransport implements AlertTransport {
     devices(): DeviceInfo[] {
         return connectionManager.getAll()
-            .filter(c => c.ws.readyState === 1 && authService.hasPermission(c.apiKeyId, "admin:*"))
+            .filter(c => c.ws.readyState === 1 && c.metadata.channel !== "telegram" && authService.hasPermission(c.apiKeyId, "admin:*"))
             .map(connectionDevice);
     }
 

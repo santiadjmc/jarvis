@@ -13,6 +13,7 @@ import { AutonomyControl } from "@/components/shell/AutonomyControl";
 import { AboutSection } from "@/screens/AboutSection";
 import { BriefingsSection } from "@/screens/BriefingsSection";
 import { DesktopSection } from "@/screens/DesktopSection";
+import { TelegramSection } from "@/screens/TelegramSection";
 import { VoiceSection } from "@/screens/VoiceSection";
 import { WidgetsSection } from "@/screens/WidgetsSection";
 import { checkServerAddress } from "@/lib/address";
@@ -319,6 +320,7 @@ export function SettingsScreen() {
         <BriefingsSection />
         <SafetySection />
         <IntegrationsSection />
+        <TelegramSection />
         <VoiceSection />
         <AboutSection />
       </div>
