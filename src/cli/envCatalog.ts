@@ -119,7 +119,7 @@ export const ENV_SPECS: EnvSpec[] = [
     i("REDIS_PORT", G.redis, "Redis port", "6379", 1, 65535),
     // TTS
     { key: "TTS_ENABLED", group: G.tts, type: "bool", description: "Enable server-side text-to-speech", default: "false" },
-    { key: "TTS_ENGINE", group: G.tts, type: "enum", options: ["auto", "piper", "sherpa", "openai", "elevenlabs"], description: "Default TTS engine (auto = first available): piper and sherpa are local, openai covers any OpenAI-compatible /v1/audio/speech, elevenlabs needs a key", default: "piper" },
+    { key: "TTS_ENGINE", group: G.tts, type: "enum", options: ["auto", "piper", "sherpa", "openai", "elevenlabs"], description: "Default TTS engine (auto = first available): piper and sherpa are local, openai covers any OpenAI-compatible /v1/audio/speech, elevenlabs needs a key", default: "auto" },
     { key: "TTS_VOICE", group: G.tts, type: "string", description: "Piper voice name", default: "en_US-ryan-high" },
     { key: "TTS_SPEED", group: G.tts, type: "float", min: 0.25, max: 4, description: "Speech speed", default: "1.0" },
     { key: "TTS_PIPER_BIN", group: G.tts, type: "path", description: "Path to the piper binary when not on PATH", optional: true },
