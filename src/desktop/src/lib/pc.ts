@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { emit, listen } from "@tauri-apps/api/event";
 
 export interface PcOutcome {
   success: boolean;
@@ -6,10 +7,19 @@ export interface PcOutcome {
   error?: string;
 }
 
+export interface PcApprovalRelay {
+  callId: string;
+  action: "approve" | "deny";
+}
+
 export interface PcApi {
   capabilities(): Promise<string[]>;
   execute(callId: string, tool: string, params: Record<string, unknown>): Promise<PcOutcome>;
+  relayApproval(relay: PcApprovalRelay): Promise<void>;
+  onApprovalRelay(handler: (relay: PcApprovalRelay) => void): Promise<() => void>;
 }
+
+const APPROVAL_RELAY_EVENT = "jarvis://pc-approval";
 
 export function createTauriPc(): PcApi {
   return {
@@ -27,6 +37,12 @@ export function createTauriPc(): PcApi {
         return { success: false, error: errorText(error) };
       }
     },
+    async relayApproval(relay) {
+      await emit(APPROVAL_RELAY_EVENT, relay);
+    },
+    onApprovalRelay(handler) {
+      return listen<PcApprovalRelay>(APPROVAL_RELAY_EVENT, (message) => handler(message.payload));
+    },
   };
 }
 
@@ -37,6 +53,8 @@ export function createBrowserPc(): PcApi {
       success: false,
       error: `${tool} only works in the desktop app.`,
     }),
+    relayApproval: async () => undefined,
+    onApprovalRelay: async () => () => undefined,
   };
 }
 
