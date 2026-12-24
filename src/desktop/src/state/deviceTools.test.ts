@@ -121,7 +121,11 @@ describe("computer control calls", () => {
     vi.useFakeTimers();
     try {
       const { h, run } = await setup();
-      const requestId = call(h, { tool: "pc_launch", params: { app: "calculator" }, approvalRequired: true });
+      const requestId = call(h, {
+        tool: "pc_launch",
+        params: { app: "calculator" },
+        approvalRequired: true,
+      });
       const approval = h.chat().approvals[0];
       vi.setSystemTime(approval.receivedAt + 30_000);
       h.chat().respondApproval("c1", "approve");
