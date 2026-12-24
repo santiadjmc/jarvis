@@ -68,12 +68,16 @@ export interface VoiceState {
   removeModel(id: string): Promise<void>;
   meter(on: boolean): Promise<void>;
   testListen(): Promise<void>;
+  listen(): void;
+  finish(): void;
+  tapMic(): void;
+  setPresence(active: boolean): void;
   playSample(): Promise<void>;
   wakeSupports(phrase: string): Promise<boolean | null>;
   speak(text: string): void;
   stopSpeaking(): void;
   cancel(): void;
-  plan(spoken: boolean): VoicePlan;
+  plan(spoken: boolean, speak?: boolean): VoicePlan;
   dismissNotice(): void;
 }
 
@@ -86,8 +90,13 @@ export interface VoiceDeps {
   now?: () => number;
 }
 
-export function wantsSpeech(settings: VoiceSettings, spoken: boolean): boolean {
-  return settings.speakMode === "always" || (settings.speakMode === "voice" && spoken);
+export function wantsSpeech(
+  settings: VoiceSettings,
+  spoken: boolean,
+  speak: boolean = false,
+): boolean {
+  if (settings.speakMode === "never") return false;
+  return settings.speakMode === "always" || spoken || speak;
 }
 
 export function createVoiceStore(deps: VoiceDeps): VoiceStore {
@@ -284,6 +293,22 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
           fail(error);
         }
       },
+      listen() {
+        api.listen().catch((error) => fail(error));
+      },
+      finish() {
+        api.finish().catch((error) => fail(error));
+      },
+      tapMic() {
+        const phase = get().info?.phase ?? "off";
+        if (phase === "listening") get().finish();
+        else if (phase === "transcribing") get().cancel();
+        else if (phase === "speaking") get().stopSpeaking();
+        else get().listen();
+      },
+      setPresence(active) {
+        api.presence(active).catch(() => undefined);
+      },
       async playSample() {
         try {
           await api.speak(SAMPLE_TEXT);
@@ -307,9 +332,9 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
       cancel() {
         api.cancel().catch(() => undefined);
       },
-      plan(spoken) {
+      plan(spoken, speak = false) {
         const { settings } = get();
-        if (!wantsSpeech(settings, spoken)) return NO_SPEECH;
+        if (!wantsSpeech(settings, spoken, speak)) return NO_SPEECH;
         if (settings.location === "server") {
           if (!deps.serverCanSpeak()) return NO_SPEECH;
           return {

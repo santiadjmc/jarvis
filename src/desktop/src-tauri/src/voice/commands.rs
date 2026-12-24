@@ -218,6 +218,21 @@ pub fn voice_test_listen(service: Service<'_>) {
 }
 
 #[tauri::command]
+pub fn voice_listen(service: Service<'_>) {
+    service.send(Msg::Listen);
+}
+
+#[tauri::command]
+pub fn voice_finish(service: Service<'_>) {
+    service.send(Msg::Finish);
+}
+
+#[tauri::command]
+pub fn voice_presence(service: Service<'_>, active: bool) {
+    service.set_presence(active);
+}
+
+#[tauri::command]
 pub fn voice_speak(service: Service<'_>, text: String) {
     service.send(Msg::Speak { text });
 }

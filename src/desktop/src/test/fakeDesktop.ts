@@ -89,6 +89,7 @@ export function createFakeDesktop(options: FakeDesktopOptions = {}) {
     resetHotkey: vi.fn(() => rebind("Ctrl+Alt+Space")),
     showOverlay: vi.fn(async () => undefined),
     hideOverlay: vi.fn(async () => undefined),
+    overlayVisible: vi.fn(async () => true),
     showMain: vi.fn(async () => undefined),
     setTrayState: vi.fn(async (state: TrayState) => {
       trayStates.push(state);

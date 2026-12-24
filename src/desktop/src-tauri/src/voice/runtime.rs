@@ -284,6 +284,19 @@ fn transport_source(app: &AppHandle) -> TransportSource {
 struct TauriOut {
     app: AppHandle,
     last: Arc<Mutex<Option<StateInfo>>>,
+    presence: Arc<AtomicBool>,
+}
+
+impl TauriOut {
+    fn presence_visible(&self) -> bool {
+        self.presence.load(Ordering::SeqCst)
+            && self
+                .app
+                .get_webview_window(crate::shell::MAIN)
+                .is_some_and(|window| {
+                    window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false)
+                })
+    }
 }
 
 impl Out for TauriOut {
@@ -296,6 +309,9 @@ impl Out for TauriOut {
     }
 
     fn show_overlay(&self) {
+        if self.presence_visible() {
+            return;
+        }
         overlay::show(&self.app);
     }
 
@@ -379,6 +395,7 @@ pub struct VoiceService {
     summon: Mutex<SummonRouter>,
     talk: Mutex<TalkRouter>,
     talk_started: AtomicBool,
+    presence: Arc<AtomicBool>,
 }
 
 pub fn models_dir(app: &AppHandle) -> PathBuf {
@@ -402,10 +419,12 @@ impl VoiceService {
         let engines = Arc::new(RealEngines::new(store.clone()));
         let (tx, rx) = channel::<Msg>();
         let last = Arc::new(Mutex::new(None));
+        let presence = Arc::new(AtomicBool::new(false));
         let deps = Deps {
             out: Arc::new(TauriOut {
                 app: app.clone(),
                 last: last.clone(),
+                presence: presence.clone(),
             }),
             hw: Arc::new(RealHardware),
             engines: engines.clone(),
@@ -438,6 +457,7 @@ impl VoiceService {
             last,
             talk: Mutex::new(TalkRouter::default()),
             talk_started: AtomicBool::new(false),
+            presence,
         });
         app.state::<AppState>().fanout.set_tap(Arc::new(VoiceTap {
             tx,
@@ -459,6 +479,10 @@ impl VoiceService {
 
     pub fn state(&self) -> Option<StateInfo> {
         self.last.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_presence(&self, active: bool) {
+        self.presence.store(active, Ordering::SeqCst);
     }
 
     pub fn talk_started(&self) -> bool {

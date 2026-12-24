@@ -105,7 +105,7 @@ export interface ChatState {
   setThinking(value: boolean): void;
   selectModel(ref: string | null): Promise<boolean>;
   sendBlock(): AttachmentIssue | null;
-  send(): boolean;
+  send(options?: { speak?: boolean }): boolean;
   sendSpoken(text: string): boolean;
   cancel(requestId: string): void;
   stopActive(): boolean;
@@ -120,7 +120,7 @@ export type ChatStore = StoreApi<ChatState>;
 import type { ServerSpeech } from "./voiceStore";
 
 export interface VoiceHooks {
-  plan(spoken: boolean): { serverSpeech: ServerSpeech | null; local: boolean };
+  plan(spoken: boolean, speak?: boolean): { serverSpeech: ServerSpeech | null; local: boolean };
   speak(text: string): void;
   interrupt(): void;
 }
@@ -570,9 +570,10 @@ export function createChatStore(deps: ChatDeps): ChatStore {
       sessionId: string,
       snapshot: RequestSnapshot,
       spoken: boolean = false,
+      speak: boolean = false,
     ): boolean => {
       const client = liveClient(connection);
-      const plan = deps.voice?.plan(spoken) ?? null;
+      const plan = deps.voice?.plan(spoken, speak) ?? null;
       deps.voice?.interrupt();
       const requestId = uuid();
       const created = now();
@@ -849,7 +850,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
         return null;
       },
 
-      send() {
+      send(options) {
         const state = get();
         if (!state.online) return false;
         const sessionId = state.activeId;
@@ -878,7 +879,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           tier: state.tier,
           thinking: state.thinking && thinkingSupported(),
         };
-        const ok = dispatch(sessionId, snapshot);
+        const ok = dispatch(sessionId, snapshot, false, options?.speak ?? false);
         if (ok) {
           set((current) => ({
             drafts: { ...current.drafts, [sessionId]: { text: "", attachments: [], notice: null } },
