@@ -79,4 +79,19 @@ describe("presence voice", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(h.lastChat()).toBeUndefined();
   });
+
+  it("speaks the reply to text typed on presence", async () => {
+    const { h, voice } = await mount();
+    fireEvent.change(screen.getByLabelText("Message Jarvis"), { target: { value: "hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(h.lastChat()).toBeDefined());
+    const requestId = h.lastChat().id as string;
+    act(() => h.emit({ type: "token", requestId, content: "Good morning.", kind: "assistant" }));
+    act(() => h.emit({ type: "stream_end", requestId, fullResponse: "Good morning.", model: "m" }));
+    expect(voice.spoken).toEqual(["Good morning."]);
+    act(() => voice.emitState({ phase: "speaking", micLive: true }));
+    expect(mic()).toHaveAttribute("data-state", "speaking");
+    fireEvent.click(mic());
+    expect(voice.api.stopSpeaking).toHaveBeenCalled();
+  });
 });

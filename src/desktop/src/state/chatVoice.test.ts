@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act } from "@testing-library/react";
 import { createFakeVoice, type FakeVoiceOptions } from "@/test/fakeVoice";
 import { createHarness, type Harness } from "@/test/harness";
@@ -132,5 +132,89 @@ describe("chat turns started by voice", () => {
     h.chat().sendSpoken("hello");
     expect(h.lastChat().speak).toBeUndefined();
     expect(h.lastChat().voice).toBe(true);
+  });
+});
+
+describe("replies to messages sent from presence", () => {
+  it("speaks the reply to a typed presence message", async () => {
+    const { h, voice } = await mount();
+    h.chat().setDraftText("what is on today");
+    h.chat().send({ speak: true });
+    expect(h.lastChat().voice).toBeUndefined();
+    finish(h, h.lastChat().id, "Two meetings.");
+    expect(voice.spoken).toEqual(["Two meetings."]);
+  });
+
+  it("keeps a chat tab message silent", async () => {
+    const { h, voice } = await mount();
+    h.chat().setDraftText("what is on today");
+    h.chat().send();
+    finish(h, h.lastChat().id, "Two meetings.");
+    expect(voice.spoken).toEqual([]);
+  });
+
+  it("speaks a reply only once", async () => {
+    const { h, voice } = await mount();
+    h.chat().setDraftText("hello");
+    h.chat().send({ speak: true });
+    const requestId = h.lastChat().id;
+    finish(h, requestId, "Hi.");
+    act(() => h.emit({ type: "stream_end", requestId, fullResponse: "Hi.", model: "m" }));
+    expect(voice.spoken).toEqual(["Hi."]);
+    h.chat().sendSpoken("again");
+    finish(h, h.lastChat().id, "Again.");
+    expect(voice.spoken).toEqual(["Hi.", "Again."]);
+  });
+
+  it("interrupts the old reply when a new message is sent", async () => {
+    const { h, voice } = await mount();
+    h.chat().setDraftText("one");
+    h.chat().send({ speak: true });
+    finish(h, h.lastChat().id, "First.");
+    const before = vi.mocked(voice.api.stopSpeaking).mock.calls.length;
+    h.chat().setDraftText("two");
+    h.chat().send({ speak: true });
+    expect(vi.mocked(voice.api.stopSpeaking).mock.calls.length).toBe(before + 1);
+    h.chat().sendSpoken("three");
+    expect(vi.mocked(voice.api.stopSpeaking).mock.calls.length).toBe(before + 2);
+  });
+
+  it("still honours the never setting", async () => {
+    const { h, voice } = await mount({ settings: { speakMode: "never" } });
+    h.chat().setDraftText("hello");
+    h.chat().send({ speak: true });
+    finish(h, h.lastChat().id, "Hi.");
+    expect(voice.spoken).toEqual([]);
+  });
+
+  it("asks the server to speak when processing is on the server", async () => {
+    const { h } = await mount({ settings: { location: "server" } });
+    h.stores.server.setState({
+      voice: {
+        stt: undefined,
+        tts: {
+          enabled: true,
+          default: "piper",
+          engines: [
+            {
+              id: "piper",
+              label: "Piper",
+              kind: "local",
+              streaming: true,
+              available: true,
+              reason: "",
+              default: true,
+              languages: ["en"],
+              formats: ["pcm_s16le"],
+              voices: [],
+            },
+          ],
+        },
+        limits: {} as never,
+      },
+    });
+    h.chat().setDraftText("hello");
+    h.chat().send({ speak: true });
+    expect(h.lastChat().speak).toBe(true);
   });
 });

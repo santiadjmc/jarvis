@@ -77,7 +77,7 @@ export interface VoiceState {
   speak(text: string): void;
   stopSpeaking(): void;
   cancel(): void;
-  plan(spoken: boolean): VoicePlan;
+  plan(spoken: boolean, speak?: boolean): VoicePlan;
   dismissNotice(): void;
 }
 
@@ -90,8 +90,13 @@ export interface VoiceDeps {
   now?: () => number;
 }
 
-export function wantsSpeech(settings: VoiceSettings, spoken: boolean): boolean {
-  return settings.speakMode === "always" || (settings.speakMode === "voice" && spoken);
+export function wantsSpeech(
+  settings: VoiceSettings,
+  spoken: boolean,
+  speak: boolean = false,
+): boolean {
+  if (settings.speakMode === "never") return false;
+  return settings.speakMode === "always" || spoken || speak;
 }
 
 export function createVoiceStore(deps: VoiceDeps): VoiceStore {
@@ -327,9 +332,9 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
       cancel() {
         api.cancel().catch(() => undefined);
       },
-      plan(spoken) {
+      plan(spoken, speak = false) {
         const { settings } = get();
-        if (!wantsSpeech(settings, spoken)) return NO_SPEECH;
+        if (!wantsSpeech(settings, spoken, speak)) return NO_SPEECH;
         if (settings.location === "server") {
           if (!deps.serverCanSpeak()) return NO_SPEECH;
           return {

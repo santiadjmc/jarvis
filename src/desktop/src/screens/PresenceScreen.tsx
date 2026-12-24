@@ -209,7 +209,7 @@ export function PresenceScreen() {
       <WidgetStrip className="presence__strip" />
       <footer className="presence__bottom">
         <PresenceMic />
-        <QuickInput />
+        <QuickInput speakReplies />
         {sendFailed ? (
           <span className="presence-input__error" role="alert">
             Could not send what you said.

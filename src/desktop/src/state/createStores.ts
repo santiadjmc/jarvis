@@ -49,7 +49,7 @@ export function createStores(
     bridge,
     memory,
     voice: {
-      plan: (spoken) => voice.getState().plan(spoken),
+      plan: (spoken, speak) => voice.getState().plan(spoken, speak),
       speak: (text) => voice.getState().speak(text),
       interrupt: () => voice.getState().stopSpeaking(),
     },
