@@ -963,6 +963,21 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           approvals: state.approvals.filter((approval) => approval.expiresAt > at),
         }));
         for (const approval of expired) {
+          const device = deviceCalls.get(approval.callId);
+          if (device) {
+            deviceCalls.delete(approval.callId);
+            try {
+              liveClient(connection)?.send({
+                type: "tool_execute_result",
+                requestId: device.requestId,
+                callId: approval.callId,
+                success: false,
+                error: "Approval expired: nobody approved this request in time",
+              });
+            } catch {
+              continue;
+            }
+          }
           updateTurn(approval.requestId, (item) => {
             const tool = item.tools[approval.callId];
             if (!tool || tool.status !== "awaiting-approval") return item;

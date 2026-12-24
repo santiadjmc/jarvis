@@ -96,6 +96,26 @@ describe("computer control calls", () => {
     });
   });
 
+  it("tells the server when an approval expires and never runs the tool", async () => {
+    const { h, run } = await setup();
+    const requestId = call(h, { tool: "pc_windows", approvalRequired: true });
+    const approval = h.chat().approvals[0];
+    h.chat().expireApprovals(approval.expiresAt - 1);
+    expect(resultFrames(h)).toHaveLength(0);
+    h.chat().expireApprovals(approval.expiresAt);
+    expect(run).not.toHaveBeenCalled();
+    expect(resultFrames(h)).toHaveLength(1);
+    expect(resultFrames(h)[0]).toMatchObject({
+      requestId,
+      callId: "c1",
+      success: false,
+      error: "Approval expired: nobody approved this request in time",
+    });
+    h.chat().respondApproval("c1", "approve");
+    expect(run).not.toHaveBeenCalled();
+    expect(resultFrames(h)).toHaveLength(1);
+  });
+
   it("sends the error when the action fails", async () => {
     const { h } = await setup(async () => ({
       success: false,
