@@ -414,6 +414,67 @@ fn hold_to_talk_records_from_the_press_and_sends_on_release() {
 }
 
 #[test]
+fn a_mic_button_turn_ends_on_its_own_after_the_user_stops_talking() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Listen);
+    assert_eq!(rig.controller.phase(), Phase::Listening);
+    assert_eq!(rig.out.last_state().source, Some(Source::Mic));
+    rig.frames(&loud(), 30);
+    assert_eq!(rig.controller.phase(), Phase::Listening);
+    rig.frames(&quiet(), 50);
+    assert_eq!(rig.controller.phase(), Phase::Transcribing);
+    rig.pump();
+    assert_eq!(rig.out.finals()[0].1, Source::Mic);
+    assert_eq!(rig.controller.phase(), Phase::Off);
+    assert_eq!(rig.mic_live(), 0);
+}
+
+#[test]
+fn a_mic_button_turn_ends_in_a_noisy_room() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Listen);
+    rig.frames(&loud(), 30);
+    let hum: Vec<i16> = (0..320)
+        .map(|i| if i % 2 == 0 { 1500 } else { -1500 })
+        .collect();
+    rig.frames(&hum, 60);
+    assert_eq!(rig.controller.phase(), Phase::Transcribing);
+}
+
+#[test]
+fn a_mic_button_turn_that_hears_nothing_gives_up() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Listen);
+    rig.frames(&quiet(), 400);
+    assert_eq!(rig.controller.phase(), Phase::Off);
+    assert!(rig.out.notices().iter().any(|code| code == "no_speech"));
+}
+
+#[test]
+fn finishing_sends_whatever_was_heard_so_far() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Listen);
+    rig.frames(&loud(), 20);
+    rig.controller.handle(Msg::Finish);
+    assert_eq!(rig.controller.phase(), Phase::Transcribing);
+    rig.pump();
+    assert_eq!(rig.out.finals().len(), 1);
+}
+
+#[test]
+fn a_held_key_turn_still_stops_at_the_hard_cap() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Press(PressAction::BeginTalk));
+    rig.frames(&quiet(), 1_600);
+    assert_eq!(rig.controller.phase(), Phase::Transcribing);
+}
+
+#[test]
 fn a_tap_opens_the_mic_briefly_and_then_lets_go_without_a_turn() {
     let mut rig = rig();
     rig.settings(|_| {});

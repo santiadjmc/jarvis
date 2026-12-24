@@ -1,8 +1,15 @@
+use std::collections::VecDeque;
+
 use super::pcm::rms;
 
 const FRAME_MS: u32 = 20;
 const MIN_THRESHOLD: f32 = 0.012;
 const FLOOR_RATIO: f32 = 3.0;
+const PEAK_RATIO: f32 = 0.3;
+const PEAK_DECAY: f32 = 0.99;
+const STEADY_MS: u32 = 2_000;
+const STEADY_SPREAD: f32 = 1.8;
+const STEADY_SLACK: f32 = 0.003;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Endpoint {
@@ -42,6 +49,8 @@ pub struct Endpointer {
     speech_ms: u32,
     silence_ms: u32,
     voiced_run_ms: u32,
+    peak: f32,
+    recent: VecDeque<f32>,
     speaking: bool,
     verdict: Endpoint,
 }
@@ -55,13 +64,38 @@ impl Endpointer {
             speech_ms: 0,
             silence_ms: 0,
             voiced_run_ms: 0,
+            peak: 0.0,
+            recent: VecDeque::new(),
             speaking: false,
             verdict: Endpoint::Waiting,
         }
     }
 
     pub fn threshold(&self) -> f32 {
-        (self.floor * FLOOR_RATIO).max(MIN_THRESHOLD)
+        let base = (self.floor * FLOOR_RATIO).max(MIN_THRESHOLD);
+        if self.speaking {
+            base.max(self.peak * PEAK_RATIO)
+        } else {
+            base
+        }
+    }
+
+    fn steady(&mut self, level: f32) -> bool {
+        let window = (STEADY_MS / FRAME_MS) as usize;
+        self.recent.push_back(level);
+        while self.recent.len() > window {
+            self.recent.pop_front();
+        }
+        if self.recent.len() < window {
+            return false;
+        }
+        let (low, high) = self
+            .recent
+            .iter()
+            .fold((f32::MAX, 0.0_f32), |(low, high), v| {
+                (low.min(*v), high.max(*v))
+            });
+        high <= low * STEADY_SPREAD + STEADY_SLACK
     }
 
     #[cfg(test)]
@@ -88,9 +122,13 @@ impl Endpointer {
         if settled && !voiced && !self.speaking {
             self.floor = (self.floor * 0.95 + level * 0.05).min(0.05);
         }
-        if voiced {
+        if self.speaking && self.steady(level) {
+            self.silence_ms = self.config.end_silence_ms;
+            self.voiced_run_ms = 0;
+        } else if voiced {
             self.voiced_run_ms += FRAME_MS;
             self.silence_ms = 0;
+            self.peak = level.max(self.peak * PEAK_DECAY);
             if self.speaking {
                 self.speech_ms += FRAME_MS;
             } else if self.voiced_run_ms >= self.config.min_speech_ms {
@@ -248,6 +286,57 @@ mod tests {
             .collect();
         feed(&mut endpointer, &noise, 100);
         assert!(endpointer.threshold() >= before);
+    }
+
+    fn hum() -> Vec<i16> {
+        (0..FRAME_SAMPLES)
+            .map(|i| if i % 2 == 0 { 1500 } else { -1500 })
+            .collect()
+    }
+
+    fn swell(index: u32) -> Vec<i16> {
+        let amplitude = if index % 10 < 5 { 6000 } else { 2500 };
+        (0..FRAME_SAMPLES)
+            .map(|i| if i % 2 == 0 { amplitude } else { -amplitude })
+            .collect()
+    }
+
+    #[test]
+    fn a_noise_floor_above_the_threshold_does_not_keep_the_turn_open() {
+        let mut endpointer = Endpointer::new(EndpointConfig::default());
+        assert_eq!(feed(&mut endpointer, &loud(), 30), Endpoint::Speaking);
+        assert!(rms(&hum()) > endpointer.threshold() * 0.5);
+        let mut verdict = Endpoint::Speaking;
+        let mut frames = 0;
+        while verdict == Endpoint::Speaking && frames < 200 {
+            verdict = endpointer.feed(&hum());
+            frames += 1;
+        }
+        assert_eq!(verdict, Endpoint::Ended);
+        assert!(frames <= 50, "{frames}");
+    }
+
+    #[test]
+    fn a_steady_hum_from_the_start_ends_instead_of_running_to_the_cap() {
+        let mut endpointer = Endpointer::new(EndpointConfig::default());
+        let mut verdict = Endpoint::Waiting;
+        let mut frames = 0;
+        while matches!(verdict, Endpoint::Waiting | Endpoint::Speaking) && frames < 1_500 {
+            verdict = endpointer.feed(&hum());
+            frames += 1;
+        }
+        assert_eq!(verdict, Endpoint::Ended);
+        assert!(frames < 200, "{frames}");
+    }
+
+    #[test]
+    fn the_maximum_length_ends_varying_speech() {
+        let mut endpointer = Endpointer::new(EndpointConfig::default());
+        let mut verdict = Endpoint::Waiting;
+        for index in 0..1_500 {
+            verdict = endpointer.feed(&swell(index));
+        }
+        assert_eq!(verdict, Endpoint::TooLong);
     }
 
     #[test]
