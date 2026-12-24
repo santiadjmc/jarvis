@@ -118,6 +118,12 @@ pub fn overlay_hide(app: AppHandle) {
 }
 
 #[tauri::command]
+pub fn overlay_visible(app: AppHandle) -> bool {
+    app.get_webview_window(overlay::LABEL)
+        .is_some_and(|window| window.is_visible().unwrap_or(false))
+}
+
+#[tauri::command]
 pub fn overlay_toggle(app: AppHandle) {
     overlay::toggle(&app);
 }

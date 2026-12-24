@@ -68,6 +68,10 @@ export interface VoiceState {
   removeModel(id: string): Promise<void>;
   meter(on: boolean): Promise<void>;
   testListen(): Promise<void>;
+  listen(): void;
+  finish(): void;
+  tapMic(): void;
+  setPresence(active: boolean): void;
   playSample(): Promise<void>;
   wakeSupports(phrase: string): Promise<boolean | null>;
   speak(text: string): void;
@@ -283,6 +287,22 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
           set({ testing: false });
           fail(error);
         }
+      },
+      listen() {
+        api.listen().catch((error) => fail(error));
+      },
+      finish() {
+        api.finish().catch((error) => fail(error));
+      },
+      tapMic() {
+        const phase = get().info?.phase ?? "off";
+        if (phase === "listening") get().finish();
+        else if (phase === "transcribing") get().cancel();
+        else if (phase === "speaking") get().stopSpeaking();
+        else get().listen();
+      },
+      setPresence(active) {
+        api.presence(active).catch(() => undefined);
       },
       async playSample() {
         try {

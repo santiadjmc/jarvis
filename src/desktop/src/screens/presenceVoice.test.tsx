@@ -1,0 +1,82 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PresenceScreen } from "@/screens/PresenceScreen";
+import { StoresProvider } from "@/state/StoresProvider";
+import { createFakeDesktop } from "@/test/fakeDesktop";
+import { createFakeVoice } from "@/test/fakeVoice";
+import { createHarness, type Harness } from "@/test/harness";
+
+let harness: Harness | null = null;
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "requestAnimationFrame",
+    vi.fn(() => 1),
+  );
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+});
+
+afterEach(() => {
+  harness?.stop();
+  harness = null;
+  vi.unstubAllGlobals();
+});
+
+async function mount(overlayVisible = false) {
+  const desktop = createFakeDesktop();
+  desktop.api.overlayVisible = vi.fn(async () => overlayVisible);
+  const voice = createFakeVoice();
+  const h = (harness = await createHarness({ desktop: desktop.api, voice: voice.api }));
+  render(
+    <StoresProvider stores={h.stores}>
+      <PresenceScreen />
+    </StoresProvider>,
+  );
+  await waitFor(() => expect(h.stores.voice.getState().loaded).toBe(true));
+  return { h, voice };
+}
+
+const mic = () => screen.getByRole("button", { name: /tap to talk|listening|thinking|speaking/i });
+
+describe("presence voice", () => {
+  it("starts a turn from the mic and shows each state", async () => {
+    const { voice } = await mount();
+    expect(mic()).toHaveAttribute("data-state", "idle");
+    fireEvent.click(mic());
+    expect(voice.api.listen).toHaveBeenCalledTimes(1);
+    act(() => voice.emitState({ phase: "listening", source: "mic", micLive: true }));
+    expect(mic()).toHaveAttribute("data-state", "listening");
+    fireEvent.click(mic());
+    expect(voice.api.finish).toHaveBeenCalledTimes(1);
+    act(() => voice.emitState({ phase: "transcribing", source: "mic", micLive: true }));
+    expect(mic()).toHaveAttribute("data-state", "thinking");
+    fireEvent.click(mic());
+    expect(voice.api.cancel).toHaveBeenCalledTimes(1);
+    act(() => voice.emitState({ phase: "speaking", micLive: true }));
+    expect(mic()).toHaveAttribute("data-state", "speaking");
+    fireEvent.click(mic());
+    expect(voice.api.stopSpeaking).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells the desktop side while it is open", async () => {
+    const { voice } = await mount();
+    expect(voice.api.presence).toHaveBeenCalledWith(true);
+  });
+
+  it("sends a wake word turn to the chat when the overlay is not showing", async () => {
+    const { h, voice } = await mount(false);
+    act(() =>
+      voice.emit({ type: "final", turn: 1, text: "what time is it", source: "wake", latencyMs: 5 }),
+    );
+    await waitFor(() => expect(h.lastChat()).toMatchObject({ content: "what time is it" }));
+  });
+
+  it("leaves the turn to the overlay when it is showing", async () => {
+    const { h, voice } = await mount(true);
+    act(() =>
+      voice.emit({ type: "final", turn: 1, text: "what time is it", source: "wake", latencyMs: 5 }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(h.lastChat()).toBeUndefined();
+  });
+});
