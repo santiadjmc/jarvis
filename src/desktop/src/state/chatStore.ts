@@ -135,6 +135,7 @@ export interface ChatDeps {
   schedule?: Schedule;
   now?: () => number;
   uuid?: () => string;
+  deviceOwner?: boolean;
 }
 
 const EMPTY_CHAT: SessionChat = {
@@ -191,12 +192,23 @@ export function createChatStore(deps: ChatDeps): ChatStore {
   const schedule = deps.schedule ?? frameSchedule;
   const now = deps.now ?? Date.now;
   const uuid = deps.uuid ?? (() => crypto.randomUUID());
+  const deviceOwner = deps.deviceOwner ?? true;
+  const remoteCalls = new Set<string>();
   const requestSession = new Map<string, string>();
   const speakOnEnd = new Set<string>();
   const deviceCalls = new Map<
     string,
     { requestId: string; tool: string; params: Record<string, unknown> }
   >();
+  const answeredCalls = new Set<string>();
+  const markAnswered = (callId: string) => {
+    answeredCalls.delete(callId);
+    answeredCalls.add(callId);
+    if (answeredCalls.size > 500) {
+      const oldest = answeredCalls.values().next().value;
+      if (oldest !== undefined) answeredCalls.delete(oldest);
+    }
+  };
   const tokenBuffer = new Map<string, Array<{ kind: "assistant" | "thinking"; text: string }>>();
   let cancelFlush: (() => void) | null = null;
   let restored = false;
@@ -347,8 +359,11 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           flushTokens();
           const sessionId = requestSession.get(frame.requestId);
           if (!sessionId && frame.executor !== "device") return;
+          if (frame.executor === "device" && answeredCalls.has(frame.callId)) return;
           if (sessionId) updateTurn(frame.requestId, (item) => applyToolCall(item, frame));
-          if (frame.executor === "device") {
+          if (frame.executor === "device" && !deviceOwner) {
+            remoteCalls.add(frame.callId);
+          } else if (frame.executor === "device") {
             deviceCalls.set(frame.callId, {
               requestId: frame.requestId,
               tool: frame.tool,
@@ -380,6 +395,8 @@ export function createChatStore(deps: ChatDeps): ChatStore {
         client.on("tool_result", (frame) => {
           flushTokens();
           deviceCalls.delete(frame.callId);
+          remoteCalls.delete(frame.callId);
+          markAnswered(frame.callId);
           if (!requestSession.has(frame.requestId)) {
             dropApprovals(frame.requestId, frame.callId);
             return;
@@ -480,6 +497,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
       const call = deviceCalls.get(callId);
       if (!call) return;
       deviceCalls.delete(callId);
+      markAnswered(callId);
       const started = now();
       const outcome = await bridge.pc.execute(callId, call.tool, call.params);
       try {
@@ -520,7 +538,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
 
     const attach = (client: JarvisClient) => {
       set({ online: true });
-      void deviceHello(client);
+      if (deviceOwner) void deviceHello(client);
       const detach = onFrame(client);
       if (!restored) {
         restored = true;
@@ -656,7 +674,22 @@ export function createChatStore(deps: ChatDeps): ChatStore {
             set({ tier: tier ?? "auto", thinking: parsed.thinking === true });
           })
           .catch(() => undefined);
-        return watchLink(connection, { attach, lost });
+        let stopRelay: (() => void) | null = null;
+        let stopped = false;
+        if (deviceOwner) {
+          bridge.pc
+            .onApprovalRelay((relay) => {
+              if (deviceCalls.has(relay.callId)) get().respondApproval(relay.callId, relay.action);
+            })
+            .then((unlisten) => (stopped ? unlisten() : (stopRelay = unlisten)))
+            .catch(() => undefined);
+        }
+        const stopLink = watchLink(connection, { attach, lost });
+        return () => {
+          stopped = true;
+          stopRelay?.();
+          stopLink();
+        };
       },
 
       async restore() {
@@ -916,7 +949,9 @@ export function createChatStore(deps: ChatDeps): ChatStore {
         const client = liveClient(connection);
         const device = deviceCalls.get(callId);
         try {
-          if (!device) {
+          if (remoteCalls.delete(callId)) {
+            void bridge.pc.relayApproval({ callId, action }).catch(() => undefined);
+          } else if (!device) {
             client?.send({
               type: "tool_response",
               requestId: approval.requestId,
@@ -927,6 +962,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
             void runDeviceCall(callId);
           } else {
             deviceCalls.delete(callId);
+            markAnswered(callId);
             client?.send({
               type: "tool_execute_result",
               requestId: device.requestId,
@@ -963,6 +999,24 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           approvals: state.approvals.filter((approval) => approval.expiresAt > at),
         }));
         for (const approval of expired) {
+          const device = answeredCalls.has(approval.callId)
+            ? undefined
+            : deviceCalls.get(approval.callId);
+          if (device) {
+            deviceCalls.delete(approval.callId);
+            markAnswered(approval.callId);
+            try {
+              liveClient(connection)?.send({
+                type: "tool_execute_result",
+                requestId: device.requestId,
+                callId: approval.callId,
+                success: false,
+                error: "Approval expired: nobody approved this request in time",
+              });
+            } catch {
+              continue;
+            }
+          }
           updateTurn(approval.requestId, (item) => {
             const tool = item.tools[approval.callId];
             if (!tool || tool.status !== "awaiting-approval") return item;

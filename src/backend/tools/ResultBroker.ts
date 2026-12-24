@@ -1,4 +1,5 @@
 import Log from "../Log";
+import { NO_APPROVAL_ERROR, NO_RESPONSE_ERROR } from "./timeouts";
 import type { DeviceToolResult } from "./types";
 
 interface Pending {
@@ -65,6 +66,7 @@ class ResultBroker {
         signal?: AbortSignal,
         deviceId?: string,
         ownerKeyId?: string,
+        awaitingApproval = false,
     ): Promise<DeviceToolResult> {
         const existing = this.pending.get(this.key(requestId, callId));
         if (existing) return Promise.resolve({ success: false, error: "Duplicate result wait" });
@@ -85,7 +87,7 @@ class ResultBroker {
             };
             const onAbort = () => settle({ success: false, error: "cancelled", executionTimeMs: 0 });
             const timer = setTimeout(() => {
-                settle({ success: false, error: "Device did not respond in time", executionTimeMs: 0 });
+                settle({ success: false, error: awaitingApproval ? NO_APPROVAL_ERROR : NO_RESPONSE_ERROR, executionTimeMs: 0 });
             }, timeoutMs);
 
             this.pending.set(k, {

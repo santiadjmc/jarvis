@@ -14,6 +14,9 @@ pub struct Entry {
     pub name: String,
     pub exec: String,
     pub terminal: bool,
+    pub path: PathBuf,
+    pub aliases: Vec<String>,
+    pub comments: Vec<String>,
 }
 
 pub fn run(env: &Env<'_>, params: &Params) -> Outcome {
@@ -60,30 +63,64 @@ fn open_path(runner: &dyn Runner, raw: &str) -> Result<Value, String> {
 fn open_app(env: &Env<'_>, query: &str) -> Result<Value, String> {
     let entries = load_entries(&env.app_dirs);
     let entry = find(&entries, query)?;
+    let mut failures: Vec<String> = Vec::new();
     if env.runner.exists("gtk-launch") {
-        let output = env.runner.run("gtk-launch", &[&entry.id])?;
-        if output.code != 0 {
-            return Err(format!(
+        match env.runner.run("gtk-launch", &[&entry.id]) {
+            Ok(output) if output.code == 0 => return Ok(launched(entry)),
+            Ok(output) => failures.push(format!(
                 "gtk-launch could not start {}: {}",
                 entry.name,
                 output.stderr.trim()
-            ));
-        }
-    } else {
-        if entry.terminal {
-            return Err(format!(
-                "{} needs a terminal and gtk-launch is not installed",
+            )),
+            Err(error) => failures.push(format!(
+                "gtk-launch could not start {}: {error}",
                 entry.name
-            ));
+            )),
         }
-        let words = exec_words(&entry.exec);
-        let (program, args) = words
-            .split_first()
-            .ok_or_else(|| format!("{} has no command to run", entry.name))?;
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        env.runner.spawn(program, &args)?;
     }
-    Ok(json!({ "launched": entry.name, "id": entry.id }))
+    let file = entry.path.to_string_lossy().to_string();
+    if !file.is_empty() {
+        if env.runner.exists("gio") {
+            match env.runner.run("gio", &["launch", &file]) {
+                Ok(output) if output.code == 0 => return Ok(launched(entry)),
+                Ok(output) => failures.push(format!("gio launch failed: {}", output.stderr.trim())),
+                Err(error) => failures.push(error),
+            }
+        }
+        for client in ["kioclient6", "kioclient5", "kioclient"] {
+            if !env.runner.exists(client) {
+                continue;
+            }
+            match env.runner.run(client, &["exec", &file]) {
+                Ok(output) if output.code == 0 => return Ok(launched(entry)),
+                Ok(output) => {
+                    failures.push(format!("{client} exec failed: {}", output.stderr.trim()))
+                }
+                Err(error) => failures.push(error),
+            }
+            break;
+        }
+    }
+    if entry.terminal {
+        failures.push(format!("{} needs a terminal", entry.name));
+    } else {
+        let words = exec_words(&entry.exec);
+        match words.split_first() {
+            Some((program, args)) => {
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                match env.runner.spawn(program, &args) {
+                    Ok(()) => return Ok(launched(entry)),
+                    Err(error) => failures.push(error),
+                }
+            }
+            None => failures.push(format!("{} has no command to run", entry.name)),
+        }
+    }
+    Err(failures.join("; "))
+}
+
+fn launched(entry: &Entry) -> Value {
+    json!({ "launched": entry.name, "id": entry.id })
 }
 
 pub fn default_app_dirs() -> Vec<PathBuf> {
@@ -131,6 +168,13 @@ fn dirs_from(
     dirs
 }
 
+fn push_unique(list: &mut Vec<String>, value: &str) {
+    let value = value.trim().to_lowercase();
+    if !value.is_empty() && !list.contains(&value) {
+        list.push(value);
+    }
+}
+
 pub fn parse_entry(id: &str, content: &str) -> Option<Entry> {
     let mut in_group = false;
     let mut name = None;
@@ -138,6 +182,8 @@ pub fn parse_entry(id: &str, content: &str) -> Option<Entry> {
     let mut kind = None;
     let mut hidden = false;
     let mut terminal = false;
+    let mut aliases: Vec<String> = Vec::new();
+    let mut comments: Vec<String> = Vec::new();
     for line in content.lines() {
         let line = line.trim();
         if line.starts_with('[') {
@@ -151,7 +197,26 @@ pub fn parse_entry(id: &str, content: &str) -> Option<Entry> {
             continue;
         };
         let value = value.trim();
-        match key.trim() {
+        let key = key.trim();
+        let (base, localized) = match key.split_once('[') {
+            Some((base, _)) => (base, true),
+            None => (key, false),
+        };
+        match base {
+            "Name" if localized => push_unique(&mut aliases, value),
+            "GenericName" => push_unique(&mut aliases, value),
+            "Keywords" => {
+                for word in value.split(';') {
+                    push_unique(&mut aliases, word);
+                }
+            }
+            "Comment" => push_unique(&mut comments, value),
+            _ => {}
+        }
+        if localized {
+            continue;
+        }
+        match key {
             "Name" => name = Some(value.to_string()),
             "Exec" => exec = Some(value.to_string()),
             "Type" => kind = Some(value.to_string()),
@@ -168,6 +233,9 @@ pub fn parse_entry(id: &str, content: &str) -> Option<Entry> {
         name: name.filter(|n| !n.is_empty())?,
         exec: exec.filter(|e| !e.is_empty())?,
         terminal,
+        path: PathBuf::new(),
+        aliases,
+        comments,
     })
 }
 
@@ -204,7 +272,8 @@ pub fn load_entries(dirs: &[PathBuf]) -> Vec<Entry> {
             let Ok(content) = fs::read_to_string(&path) else {
                 continue;
             };
-            if let Some(entry) = parse_entry(&id, &content) {
+            if let Some(mut entry) = parse_entry(&id, &content) {
+                entry.path = path;
                 entries.push(entry);
             }
         }
@@ -218,11 +287,14 @@ pub fn find<'a>(entries: &'a [Entry], query: &str) -> Result<&'a Entry, String> 
         .strip_suffix(".desktop")
         .unwrap_or(&wanted)
         .to_string();
-    let tiers: [&dyn Fn(&Entry) -> bool; 4] = [
+    let tiers: [&dyn Fn(&Entry) -> bool; 7] = [
         &|e| e.id.to_lowercase() == wanted,
         &|e| e.name.to_lowercase() == wanted,
         &|e| e.id.to_lowercase().starts_with(&wanted) || e.name.to_lowercase().starts_with(&wanted),
         &|e| e.id.to_lowercase().contains(&wanted) || e.name.to_lowercase().contains(&wanted),
+        &|e| e.aliases.contains(&wanted),
+        &|e| e.aliases.iter().any(|a| a.contains(&wanted)),
+        &|e| e.comments.iter().any(|c| c.contains(&wanted)),
     ];
     for tier in tiers {
         let best = entries
@@ -445,6 +517,134 @@ mod tests {
         let out = call(&fakes, json!({"app": "firefox"}));
         assert!(out.success);
         assert_eq!(fakes.runner.calls(), vec!["firefox"]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    const KCALC: &str = "[Desktop Entry]\nType=Application\nName=KCalc\nName[de]=Taschenrechner\nGenericName=Scientific Calculator\nGenericName[es]=Calculadora cientifica\nKeywords=calculator;math;\nKeywords[es]=calculadora;matematicas;\nComment=Calculate everything\nExec=kcalc %u\n";
+
+    fn kcalc_fakes(tag: &str) -> (Fakes, PathBuf) {
+        fakes_with_apps(
+            tag,
+            &[
+                ("org.kde.kcalc.desktop", KCALC),
+                (
+                    "org.kde.notes.desktop",
+                    "[Desktop Entry]\nType=Application\nName=Notes\nComment=Keep a calculator of ideas\nExec=notes",
+                ),
+            ],
+        )
+    }
+
+    #[test]
+    fn matches_generic_names_and_keywords() {
+        let (fakes, root) = kcalc_fakes("alias");
+        let entries = load_entries(&fakes.app_dirs);
+        assert_eq!(find(&entries, "calculator").unwrap().id, "org.kde.kcalc");
+        assert_eq!(find(&entries, "Scientific").unwrap().id, "org.kde.kcalc");
+        assert_eq!(find(&entries, "calculadora").unwrap().id, "org.kde.kcalc");
+        assert_eq!(
+            find(&entries, "taschenrechner").unwrap().id,
+            "org.kde.kcalc"
+        );
+        assert_eq!(find(&entries, "math").unwrap().id, "org.kde.kcalc");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn comments_rank_below_names_and_keywords() {
+        let (fakes, root) = kcalc_fakes("rank");
+        let entries = load_entries(&fakes.app_dirs);
+        assert_eq!(find(&entries, "everything").unwrap().id, "org.kde.kcalc");
+        assert_eq!(find(&entries, "ideas").unwrap().id, "org.kde.notes");
+        assert_eq!(find(&entries, "notes").unwrap().id, "org.kde.notes");
+        assert_eq!(find(&entries, "kcalc").unwrap().id, "org.kde.kcalc");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn exact_names_beat_keyword_matches() {
+        let (fakes, root) = fakes_with_apps(
+            "exact",
+            &[
+                ("org.kde.kcalc.desktop", KCALC),
+                (
+                    "calculator.desktop",
+                    "[Desktop Entry]\nType=Application\nName=Calculator\nExec=calc",
+                ),
+            ],
+        );
+        let entries = load_entries(&fakes.app_dirs);
+        assert_eq!(find(&entries, "calculator").unwrap().id, "calculator");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn launches_by_keyword_through_gtk_launch() {
+        let (fakes, root) = kcalc_fakes("kw");
+        let out = call(&fakes, json!({"app": "calculator"}));
+        assert_eq!(
+            out.data.unwrap(),
+            json!({"launched": "KCalc", "id": "org.kde.kcalc"})
+        );
+        assert_eq!(fakes.runner.calls(), vec!["gtk-launch org.kde.kcalc"]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn falls_back_to_gio_when_gtk_launch_fails() {
+        let (mut fakes, root) = kcalc_fakes("gio");
+        fakes.runner = FakeRunner::with_tools(&["gtk-launch", "gio", "kioclient"]);
+        fakes.runner.reply("gtk-launch org.kde.kcalc", 1, "");
+        let path = root
+            .join("org.kde.kcalc.desktop")
+            .to_string_lossy()
+            .to_string();
+        assert!(call(&fakes, json!({"app": "kcalc"})).success);
+        assert_eq!(
+            fakes.runner.calls(),
+            vec![
+                "gtk-launch org.kde.kcalc".to_string(),
+                format!("gio launch {path}")
+            ]
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn falls_back_to_kioclient_then_the_exec_line() {
+        let (mut fakes, root) = kcalc_fakes("kio");
+        fakes.runner = FakeRunner::with_tools(&["gtk-launch", "gio", "kioclient"]);
+        let path = root
+            .join("org.kde.kcalc.desktop")
+            .to_string_lossy()
+            .to_string();
+        fakes.runner.reply("gtk-launch org.kde.kcalc", 1, "");
+        fakes.runner.reply(&format!("gio launch {path}"), 1, "");
+        assert!(call(&fakes, json!({"app": "kcalc"})).success);
+        assert_eq!(
+            fakes.runner.calls().last().unwrap(),
+            &format!("kioclient exec {path}")
+        );
+        fakes.runner.reply(&format!("kioclient exec {path}"), 1, "");
+        assert!(call(&fakes, json!({"app": "kcalc"})).success);
+        assert_eq!(fakes.runner.calls().last().unwrap(), "kcalc");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn reports_every_failed_attempt() {
+        let (mut fakes, root) = fakes_with_apps(
+            "fail",
+            &[(
+                "term.desktop",
+                "[Desktop Entry]\nType=Application\nName=Term\nExec=term\nTerminal=true",
+            )],
+        );
+        fakes.runner = FakeRunner::with_tools(&["gtk-launch"]);
+        fakes.runner.reply("gtk-launch term", 1, "");
+        let error = call(&fakes, json!({"app": "term"})).error.unwrap();
+        assert!(error.contains("gtk-launch could not start Term"));
+        assert!(error.contains("needs a terminal"));
         let _ = fs::remove_dir_all(root);
     }
 

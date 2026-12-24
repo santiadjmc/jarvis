@@ -15,6 +15,7 @@ import deviceRegistry from "../server/ws/DeviceRegistry";
 import toolRegistry from "../tools/registry";
 import approvalBroker from "../tools/ApprovalBroker";
 import resultBroker from "../tools/ResultBroker";
+import { APPROVAL_TIMEOUT_MS, deviceWaitMs } from "../tools/timeouts";
 import ttsService, { extractSpeakableSentences } from "../voice/TtsService";
 import speechManager from "../voice/SpeechStreamer";
 import { beginChatSpeech } from "../voice/voiceHandlers";
@@ -46,8 +47,6 @@ import { thinkingRequest } from "./thinking";
 import { formatBytes, providerImageLimit } from "../attachments/limits";
 import type { ImageRef, ThinkingBlock } from "../types/ai";
 
-const APPROVAL_TIMEOUT_MS = 60000;
-const DEVICE_TOOL_TIMEOUT_MS = 90000;
 
 function maxToolTurns(): number {
     const raw = process.env.JARVIS_MAX_TOOL_TURNS;
@@ -778,7 +777,8 @@ class AIOrchestrator {
             callId,
         });
 
-        const outcome = await resultBroker.wait(requestId, callId, targetConnection, DEVICE_TOOL_TIMEOUT_MS, signal, targetDeviceId, client.apiKeyId);
+        const awaitingApproval = callMsg.approvalRequired;
+        const outcome = await resultBroker.wait(requestId, callId, targetConnection, deviceWaitMs(awaitingApproval), signal, targetDeviceId, client.apiKeyId, awaitingApproval);
         if (signal.aborted) {
             recordFailure("cancelled");
             return;

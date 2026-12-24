@@ -53,6 +53,7 @@ export function createStores(
       speak: (text) => voice.getState().speak(text),
       interrupt: () => voice.getState().stopSpeaking(),
     },
+    deviceOwner: role === "main",
     ...overrides,
   });
   const proactive = createProactiveStore({

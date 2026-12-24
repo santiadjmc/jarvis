@@ -3,19 +3,21 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use zbus::blocking::{connection, fdo::DBusProxy, Connection};
 use zbus::names::BusName;
 use zbus::zvariant::{OwnedValue, Value};
 
+use super::appenv;
 use super::env::{Bus, CmdOutput, Notification, PlayerState, Runner};
 
 const MPRIS_PREFIX: &str = "org.mpris.MediaPlayer2.";
 const MPRIS_PATH: &str = "/org/mpris/MediaPlayer2";
 const MPRIS_PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
+const DRAIN_GRACE: Duration = Duration::from_millis(300);
 const KWIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct SystemRunner;
@@ -30,21 +32,52 @@ fn path_has(program: &str) -> bool {
     })
 }
 
-fn drain<R: Read + Send + 'static>(stream: Option<R>) -> std::thread::JoinHandle<String> {
-    std::thread::spawn(move || {
-        let mut text = String::new();
-        if let Some(mut stream) = stream {
-            let mut bytes = Vec::new();
-            let _ = stream.read_to_end(&mut bytes);
-            text = String::from_utf8_lossy(&bytes).to_string();
+struct Drain {
+    buffer: Arc<Mutex<Vec<u8>>>,
+    handle: std::thread::JoinHandle<()>,
+}
+
+fn drain<R: Read + Send + 'static>(stream: Option<R>) -> Drain {
+    let buffer = Arc::new(Mutex::new(Vec::new()));
+    let sink = buffer.clone();
+    let handle = std::thread::spawn(move || {
+        let Some(mut stream) = stream else {
+            return;
+        };
+        let mut chunk = [0u8; 4096];
+        loop {
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => sink
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .extend_from_slice(&chunk[..read]),
+            }
         }
-        text
-    })
+    });
+    Drain { buffer, handle }
+}
+
+impl Drain {
+    fn collect(self) -> String {
+        let deadline = Instant::now() + DRAIN_GRACE;
+        while !self.handle.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let bytes = self
+            .buffer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        String::from_utf8_lossy(&bytes).to_string()
+    }
 }
 
 impl Runner for SystemRunner {
     fn run(&self, program: &str, args: &[&str]) -> Result<CmdOutput, String> {
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        appenv::apply(&mut command);
+        let mut child = command
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -70,13 +103,15 @@ impl Runner for SystemRunner {
         };
         Ok(CmdOutput {
             code: status.code().unwrap_or(-1),
-            stdout: stdout.join().unwrap_or_default(),
-            stderr: stderr.join().unwrap_or_default(),
+            stdout: stdout.collect(),
+            stderr: stderr.collect(),
         })
     }
 
     fn spawn(&self, program: &str, args: &[&str]) -> Result<(), String> {
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        appenv::apply(&mut command);
+        let mut child = command
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -361,4 +396,20 @@ fn load_and_run(connection: &Connection, file: &str, plugin: &str) -> Result<(),
         }
     }
     Err(format!("KWin could not run the script: {last}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_returns_when_the_child_exits_even_if_a_grandchild_holds_the_pipes() {
+        let started = Instant::now();
+        let output = SystemRunner
+            .run("sh", &["-c", "sleep 5 & echo launched"])
+            .unwrap();
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert_eq!(output.code, 0);
+        assert_eq!(output.stdout.trim(), "launched");
+    }
 }
