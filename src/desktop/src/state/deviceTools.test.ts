@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PcOutcome } from "@/lib/pc";
+import { APPROVAL_TIMEOUT_MS } from "@/state/chatStore";
 import { createHarness, type Harness } from "@/test/harness";
 
 let harness: Harness | null = null;
@@ -114,6 +115,48 @@ describe("computer control calls", () => {
     h.chat().respondApproval("c1", "approve");
     expect(run).not.toHaveBeenCalled();
     expect(resultFrames(h)).toHaveLength(1);
+  });
+
+  it("sends only the real result for an approved call after the approval window passes", async () => {
+    vi.useFakeTimers();
+    try {
+      const { h, run } = await setup();
+      const requestId = call(h, { tool: "pc_launch", params: { app: "calculator" }, approvalRequired: true });
+      const approval = h.chat().approvals[0];
+      vi.setSystemTime(approval.receivedAt + 30_000);
+      h.chat().respondApproval("c1", "approve");
+      expect(h.chat().approvals).toHaveLength(0);
+      await vi.waitFor(() => expect(resultFrames(h)).toHaveLength(1));
+      vi.advanceTimersByTime(APPROVAL_TIMEOUT_MS + 5_000);
+      h.chat().expireApprovals(approval.expiresAt + 5_000);
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(resultFrames(h)).toHaveLength(1);
+      expect(resultFrames(h)[0]).toMatchObject({ requestId, callId: "c1", success: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores a repeated call frame for an approved call", async () => {
+    const { h, run } = await setup();
+    const requestId = call(h, { tool: "pc_launch", approvalRequired: true });
+    const approval = h.chat().approvals[0];
+    h.chat().respondApproval("c1", "approve");
+    await vi.waitFor(() => expect(resultFrames(h)).toHaveLength(1));
+    h.emit({
+      type: "tool_call",
+      requestId,
+      tool: "pc_launch",
+      callId: "c1",
+      params: { action: "pause" },
+      approvalRequired: true,
+      executor: "device",
+    });
+    expect(h.chat().approvals).toHaveLength(0);
+    h.chat().expireApprovals(approval.expiresAt + 1);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(resultFrames(h)).toHaveLength(1);
+    expect(resultFrames(h)[0]).toMatchObject({ success: true });
   });
 
   it("sends the error when the action fails", async () => {

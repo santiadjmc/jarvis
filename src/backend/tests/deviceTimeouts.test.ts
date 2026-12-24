@@ -53,3 +53,14 @@ test("a call that needs no approval keeps the offline wording", async (t) => {
     assert.equal(outcome.error, NO_RESPONSE_ERROR);
     assert.match(String(outcome.error), /did not respond in time/);
 });
+
+test("a second result for a settled call is ignored and the first one stands", async () => {
+    const requestId = crypto.randomUUID();
+    const conn = crypto.randomUUID();
+    const pending = resultBroker.wait(requestId, "call_twice", conn, deviceWaitMs(true), undefined, "dev-twice", "key-a", true);
+    assert.equal(resultBroker.resolve(conn, requestId, "call_twice", { success: true, data: { ok: true } }, "dev-twice", "key-a"), "accepted");
+    assert.equal(resultBroker.resolve(conn, requestId, "call_twice", { success: false, error: "Approval expired: nobody approved this request in time" }, "dev-twice", "key-a"), "duplicate");
+    const outcome = await pending;
+    assert.equal(outcome.success, true);
+    assert.deepEqual(outcome.data, { ok: true });
+});

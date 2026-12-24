@@ -197,6 +197,15 @@ export function createChatStore(deps: ChatDeps): ChatStore {
     string,
     { requestId: string; tool: string; params: Record<string, unknown> }
   >();
+  const answeredCalls = new Set<string>();
+  const markAnswered = (callId: string) => {
+    answeredCalls.delete(callId);
+    answeredCalls.add(callId);
+    if (answeredCalls.size > 500) {
+      const oldest = answeredCalls.values().next().value;
+      if (oldest !== undefined) answeredCalls.delete(oldest);
+    }
+  };
   const tokenBuffer = new Map<string, Array<{ kind: "assistant" | "thinking"; text: string }>>();
   let cancelFlush: (() => void) | null = null;
   let restored = false;
@@ -347,6 +356,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           flushTokens();
           const sessionId = requestSession.get(frame.requestId);
           if (!sessionId && frame.executor !== "device") return;
+          if (frame.executor === "device" && answeredCalls.has(frame.callId)) return;
           if (sessionId) updateTurn(frame.requestId, (item) => applyToolCall(item, frame));
           if (frame.executor === "device") {
             deviceCalls.set(frame.callId, {
@@ -380,6 +390,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
         client.on("tool_result", (frame) => {
           flushTokens();
           deviceCalls.delete(frame.callId);
+          markAnswered(frame.callId);
           if (!requestSession.has(frame.requestId)) {
             dropApprovals(frame.requestId, frame.callId);
             return;
@@ -480,6 +491,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
       const call = deviceCalls.get(callId);
       if (!call) return;
       deviceCalls.delete(callId);
+      markAnswered(callId);
       const started = now();
       const outcome = await bridge.pc.execute(callId, call.tool, call.params);
       try {
@@ -927,6 +939,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
             void runDeviceCall(callId);
           } else {
             deviceCalls.delete(callId);
+            markAnswered(callId);
             client?.send({
               type: "tool_execute_result",
               requestId: device.requestId,
@@ -963,9 +976,12 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           approvals: state.approvals.filter((approval) => approval.expiresAt > at),
         }));
         for (const approval of expired) {
-          const device = deviceCalls.get(approval.callId);
+          const device = answeredCalls.has(approval.callId)
+            ? undefined
+            : deviceCalls.get(approval.callId);
           if (device) {
             deviceCalls.delete(approval.callId);
+            markAnswered(approval.callId);
             try {
               liveClient(connection)?.send({
                 type: "tool_execute_result",
