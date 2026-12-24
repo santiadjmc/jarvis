@@ -681,6 +681,11 @@ impl Controller {
         let total = seed.len();
         for (index, frame) in seed.iter().enumerate() {
             let endpoint = source != Source::Talk && index + lag_frames >= total;
+            if !endpoint {
+                if let Some(endpointer) = self.turn.as_mut().and_then(|t| t.endpointer.as_mut()) {
+                    endpointer.calibrate(frame);
+                }
+            }
             self.feed_turn(frame, endpoint);
         }
         self.phase = Phase::Listening;
