@@ -5,6 +5,8 @@ mod calls;
 pub mod commands;
 
 #[cfg(target_os = "linux")]
+mod appenv;
+#[cfg(target_os = "linux")]
 mod env;
 #[cfg(target_os = "linux")]
 mod launch;

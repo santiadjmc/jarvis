@@ -10,6 +10,7 @@ use zbus::blocking::{connection, fdo::DBusProxy, Connection};
 use zbus::names::BusName;
 use zbus::zvariant::{OwnedValue, Value};
 
+use super::appenv;
 use super::env::{Bus, CmdOutput, Notification, PlayerState, Runner};
 
 const MPRIS_PREFIX: &str = "org.mpris.MediaPlayer2.";
@@ -44,7 +45,9 @@ fn drain<R: Read + Send + 'static>(stream: Option<R>) -> std::thread::JoinHandle
 
 impl Runner for SystemRunner {
     fn run(&self, program: &str, args: &[&str]) -> Result<CmdOutput, String> {
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        appenv::apply(&mut command);
+        let mut child = command
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -76,7 +79,9 @@ impl Runner for SystemRunner {
     }
 
     fn spawn(&self, program: &str, args: &[&str]) -> Result<(), String> {
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        appenv::apply(&mut command);
+        let mut child = command
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
