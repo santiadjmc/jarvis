@@ -81,7 +81,7 @@ export const CORE_LOOKS: Record<CoreState, CoreLook> = {
     particles: 0.35,
     pulse: 0.1,
     gaps: 0,
-    fps: 8,
+    fps: 60,
   },
   listening: {
     label: "Listening",
@@ -131,7 +131,7 @@ export const CORE_LOOKS: Record<CoreState, CoreLook> = {
     particles: 0.3,
     pulse: 0.7,
     gaps: 0,
-    fps: 30,
+    fps: 60,
   },
   error: {
     label: "Something went wrong",
@@ -141,7 +141,7 @@ export const CORE_LOOKS: Record<CoreState, CoreLook> = {
     particles: 0.15,
     pulse: 0.05,
     gaps: 3,
-    fps: 15,
+    fps: 60,
   },
   offline: {
     label: "Offline",
@@ -151,6 +151,6 @@ export const CORE_LOOKS: Record<CoreState, CoreLook> = {
     particles: 0,
     pulse: 0,
     gaps: 2,
-    fps: 5,
+    fps: 30,
   },
 };
