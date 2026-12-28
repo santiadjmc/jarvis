@@ -567,6 +567,7 @@ export const AlertPayloadSchema = z.object({
     critical: z.boolean().optional(),
     requireAck: z.boolean(),
     ackToken: z.string().optional(),
+    suggestions: z.array(z.object({ id: z.string(), label: z.string() })).optional(),
     actions: z.array(AlertActionSchema),
     route: AlertRouteSchema,
 });
@@ -593,6 +594,34 @@ export const AlertPendingMessageSchema = z.object({
     type: z.literal("alert_pending"),
     id: z.string(),
     alerts: z.array(AlertPayloadSchema),
+});
+
+export const DigestItemSchema = z.object({
+    id: z.string(),
+    title: z.string(),
+    urgency: z.number().int().min(0).max(3),
+    createdAt: z.number(),
+    state: AlertStateSchema,
+});
+
+export const DigestMessageSchema = z.object({
+    type: z.literal("digest"),
+    id: z.string(),
+    generatedAt: z.number(),
+    since: z.number(),
+    held: z.array(DigestItemSchema),
+    expiredUnacked: z.array(DigestItemSchema),
+    lowPriority: z.array(DigestItemSchema),
+    watchers: z.object({
+        total: z.number().int(),
+        enabled: z.number().int(),
+        failing: z.array(z.object({ name: z.string(), error: z.string() })),
+        events: z.record(z.string(), z.number()),
+        alerts: z.number().int(),
+    }),
+    suggestions: z.array(z.object({ alertId: z.string(), alertTitle: z.string(), suggestionId: z.string(), label: z.string() })),
+    summary: z.string().optional(),
+    text: z.string(),
 });
 
 export const ServerMessageSchema = z.discriminatedUnion("type", [
@@ -636,4 +665,5 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     AlertMessageSchema,
     AlertUpdateMessageSchema,
     AlertPendingMessageSchema,
+    DigestMessageSchema,
 ]);

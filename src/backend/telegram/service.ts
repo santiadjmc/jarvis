@@ -150,6 +150,7 @@ export class TelegramService {
             name: "telegram",
             ready: () => this.channel.alertsReady(),
             send: alert => this.channel.sendAlert(alert),
+            sendText: text => this.channel.sendText(text),
         });
     }
 

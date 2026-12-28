@@ -406,6 +406,35 @@ ALTER TABLE alerts ADD COLUMN expired_unacked INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX idx_alert_acks_at ON alert_acks(at);
 `,
     },
+    {
+        version: 13,
+        name: "alert push tokens, suggestions and digest",
+        sql: `
+ALTER TABLE alerts ADD COLUMN suggestions_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE alerts ADD COLUMN digested_at INTEGER;
+
+CREATE TABLE device_push_tokens (
+    device_id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL DEFAULT 'fcm',
+    token TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE alert_actions (
+    id TEXT PRIMARY KEY,
+    alert_id TEXT NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
+    suggestion_id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    params_json TEXT NOT NULL DEFAULT '{}',
+    mode TEXT NOT NULL CHECK (mode IN ('owner','auto')),
+    status TEXT NOT NULL,
+    error TEXT,
+    at INTEGER NOT NULL
+);
+CREATE INDEX idx_alert_actions_alert ON alert_actions(alert_id);
+CREATE INDEX idx_alert_actions_at ON alert_actions(mode, at);
+`,
+    },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

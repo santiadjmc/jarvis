@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { getDb } from "../db/connection";
 import type {
-    AckAction, AlertRow, AlertState, EventStatus, NewEvent, StoredEvent, Urgency, WatcherAction, WatcherKind, WatcherOrigin, WatcherRow,
+    AckAction, AlertRow, AlertState, EventStatus, NewEvent, StoredEvent, Suggestion, Urgency, WatcherAction, WatcherKind, WatcherOrigin, WatcherRow,
 } from "./types";
 import { OPEN_STATES } from "./types";
 
@@ -92,6 +92,8 @@ function alertFromRow(r: Row): AlertRow {
         cooldownUntil: r.cooldown_until ?? null,
         ladderStartedAt: r.ladder_started_at ?? null,
         ackToken: r.ack_token ?? null,
+        suggestions: json<Suggestion[]>(r.suggestions_json, []),
+        digestedAt: r.digested_at ?? null,
     };
 }
 
@@ -117,12 +119,12 @@ export interface NewWatcher {
 
 export type WatcherPatch = Partial<Pick<WatcherRow, "name" | "spec" | "rules" | "defaultUrgency" | "maxUrgency" | "breakQuiet" | "intervalMs" | "cooldownMs" | "oneShot" | "expiresAt" | "actions" | "enabled">>;
 
-export type AlertPatch = Partial<Pick<AlertRow, "urgency" | "title" | "body" | "spoken" | "eventIds" | "eventCount" | "state" | "deliverAfter" | "held" | "escalationStep" | "nextEscalationAt" | "expiresAt" | "cooldownUntil" | "breakQuiet" | "ladderStartedAt" | "ackToken">>;
+export type AlertPatch = Partial<Pick<AlertRow, "urgency" | "title" | "body" | "spoken" | "eventIds" | "eventCount" | "state" | "deliverAfter" | "held" | "escalationStep" | "nextEscalationAt" | "expiresAt" | "cooldownUntil" | "breakQuiet" | "ladderStartedAt" | "ackToken" | "suggestions" | "digestedAt">>;
 
 const ALERT_COLUMNS: Record<keyof AlertPatch, string> = {
     urgency: "urgency", title: "title", body: "body", spoken: "spoken", eventIds: "event_ids", eventCount: "event_count", state: "state",
     deliverAfter: "deliver_after", held: "held", escalationStep: "escalation_step", nextEscalationAt: "next_escalation_at", expiresAt: "expires_at",
-    cooldownUntil: "cooldown_until", breakQuiet: "break_quiet", ladderStartedAt: "ladder_started_at", ackToken: "ack_token",
+    cooldownUntil: "cooldown_until", breakQuiet: "break_quiet", ladderStartedAt: "ladder_started_at", ackToken: "ack_token", suggestions: "suggestions_json", digestedAt: "digested_at",
 };
 
 export class AwarenessStore {
@@ -250,11 +252,11 @@ export class AwarenessStore {
 
     insertAlert(alert: Omit<AlertRow, "id"> & { id?: string }): AlertRow {
         const id = alert.id ?? randomUUID();
-        this.db.prepare(`INSERT INTO alerts (id, owner, watcher_id, alert_key, urgency, break_quiet, title, body, spoken, event_ids, event_count, state, created_at, updated_at, deliver_after, held, escalation_step, next_escalation_at, expires_at, cooldown_until, ladder_started_at, ack_token)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        this.db.prepare(`INSERT INTO alerts (id, owner, watcher_id, alert_key, urgency, break_quiet, title, body, spoken, event_ids, event_count, state, created_at, updated_at, deliver_after, held, escalation_step, next_escalation_at, expires_at, cooldown_until, ladder_started_at, ack_token, suggestions_json, digested_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
             id, alert.owner, alert.watcherId, alert.alertKey, alert.urgency, alert.breakQuiet ? 1 : 0, alert.title, alert.body, alert.spoken, JSON.stringify(alert.eventIds),
             alert.eventCount, alert.state, alert.createdAt, alert.updatedAt, alert.deliverAfter, alert.held ? 1 : 0, alert.escalationStep, alert.nextEscalationAt, alert.expiresAt, alert.cooldownUntil,
-            alert.ladderStartedAt, alert.ackToken,
+            alert.ladderStartedAt, alert.ackToken, JSON.stringify(alert.suggestions), alert.digestedAt,
         );
         return this.getAlert(id)!;
     }
@@ -277,7 +279,7 @@ export class AwarenessStore {
                 continue;
             }
             sets.push(`${ALERT_COLUMNS[key]} = ?`);
-            if (key === "eventIds") args.push(JSON.stringify(value));
+            if (key === "eventIds" || key === "suggestions") args.push(JSON.stringify(value));
             else if (typeof value === "boolean") args.push(value ? 1 : 0);
             else args.push(value as string | number | null);
         }
@@ -315,6 +317,66 @@ export class AwarenessStore {
         return rows.map(alertFromRow);
     }
 
+    listHeldForDigest(owner: string): AlertRow[] {
+        const rows = this.db.prepare("SELECT * FROM alerts WHERE owner = ? AND held = 1 AND state = 'pending' ORDER BY urgency DESC, created_at").all(owner) as Row[];
+        return rows.map(alertFromRow);
+    }
+
+    listUndigestedUnacked(owner: string, since: number): AlertRow[] {
+        const rows = this.db.prepare("SELECT * FROM alerts WHERE owner = ? AND state = 'expired' AND expired_unacked = 1 AND digested_at IS NULL AND updated_at >= ? ORDER BY created_at").all(owner, since) as Row[];
+        return rows.map(alertFromRow);
+    }
+
+    listDigestLevel(owner: string, since: number): AlertRow[] {
+        const rows = this.db.prepare("SELECT * FROM alerts WHERE owner = ? AND urgency = 1 AND digested_at IS NULL AND created_at >= ? AND state NOT IN ('suppressed','resolved') ORDER BY created_at DESC").all(owner, since) as Row[];
+        return rows.map(alertFromRow);
+    }
+
+    eventStats(since: number): Record<string, number> {
+        const rows = this.db.prepare("SELECT status, COUNT(*) AS n FROM events WHERE ingested_at >= ? GROUP BY status").all(since) as Row[];
+        const out: Record<string, number> = {};
+        for (const r of rows) out[String(r.status)] = Number(r.n);
+        return out;
+    }
+
+    countAlertsSince(owner: string, since: number): number {
+        return Number((this.db.prepare("SELECT COUNT(*) AS n FROM alerts WHERE owner = ? AND created_at >= ?").get(owner, since) as Row).n);
+    }
+
+    setPushToken(deviceId: string, provider: string, token: string, now: number): void {
+        this.db.prepare("INSERT INTO device_push_tokens (device_id, provider, token, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(device_id) DO UPDATE SET provider = excluded.provider, token = excluded.token, updated_at = excluded.updated_at")
+            .run(deviceId, provider, token, now);
+    }
+
+    listPushTokens(provider = "fcm"): Array<{ deviceId: string; token: string; updatedAt: number }> {
+        return (this.db.prepare("SELECT * FROM device_push_tokens WHERE provider = ? ORDER BY updated_at DESC").all(provider) as Row[]).map(r => ({ deviceId: r.device_id, token: r.token, updatedAt: r.updated_at }));
+    }
+
+    deletePushToken(token: string): void {
+        this.db.prepare("DELETE FROM device_push_tokens WHERE token = ?").run(token);
+    }
+
+    insertAction(row: { alertId: string; suggestionId: string; tool: string; params: Record<string, unknown>; mode: "owner" | "auto"; status: string; error?: string; at: number }): string {
+        const id = randomUUID();
+        this.db.prepare("INSERT INTO alert_actions (id, alert_id, suggestion_id, tool, params_json, mode, status, error, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            .run(id, row.alertId, row.suggestionId, row.tool, JSON.stringify(row.params), row.mode, row.status, row.error ?? null, row.at);
+        return id;
+    }
+
+    finishAction(id: string, status: string, error?: string): void {
+        this.db.prepare("UPDATE alert_actions SET status = ?, error = ? WHERE id = ?").run(status, error ? error.slice(0, 300) : null, id);
+    }
+
+    listActions(alertId: string): Array<{ id: string; suggestionId: string; tool: string; params: Record<string, unknown>; mode: string; status: string; error: string | null; at: number }> {
+        return (this.db.prepare("SELECT * FROM alert_actions WHERE alert_id = ? ORDER BY at, rowid").all(alertId) as Row[]).map(r => ({
+            id: r.id, suggestionId: r.suggestion_id, tool: r.tool, params: json(r.params_json, {}), mode: r.mode, status: r.status, error: r.error ?? null, at: r.at,
+        }));
+    }
+
+    countAutoActionsSince(tool: string, params: Record<string, unknown>, since: number): number {
+        return Number((this.db.prepare("SELECT COUNT(*) AS n FROM alert_actions WHERE mode = 'auto' AND tool = ? AND params_json = ? AND at >= ?").get(tool, JSON.stringify(params), since) as Row).n);
+    }
+
     countCreatedSince(owner: string, urgency: Urgency, since: number): number {
         return Number((this.db.prepare("SELECT COUNT(*) AS n FROM alerts WHERE owner = ? AND urgency = ? AND created_at >= ? AND state != 'suppressed' AND held = 0").get(owner, urgency, since) as Row).n);
     }
@@ -342,6 +404,15 @@ export class AwarenessStore {
 
     listAcksSince(at: number, via: string): Array<{ alertId: string; action: string; at: number }> {
         return (this.db.prepare("SELECT alert_id, action, at FROM alert_acks WHERE at > ? AND via = ? ORDER BY at, rowid").all(at, via) as Row[]).map(r => ({ alertId: r.alert_id, action: r.action, at: r.at }));
+    }
+
+    getKv<T>(key: string): T | undefined {
+        const r = this.db.prepare("SELECT value FROM kv WHERE key = ?").get(key) as Row | undefined;
+        return r ? json<T | undefined>(r.value, undefined) : undefined;
+    }
+
+    setKv(key: string, value: unknown, now: number): void {
+        this.db.prepare("INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(key, JSON.stringify(value), now);
     }
 
     insertAck(row: { alertId: string; deviceId: string | null; via: string; action: AckAction; snoozeUntil?: number | null; at: number }): void {

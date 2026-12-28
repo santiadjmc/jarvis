@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { AlertAckMessageSchema, AlertMessageSchema, AlertStateSchema, ERROR_CODES } from "../../shared/protocol";
+import { AlertAckMessageSchema, AlertMessageSchema, AlertStateSchema, DevicePushTokenMessageSchema, DigestMessageSchema, DigestRequestMessageSchema, ERROR_CODES } from "../../shared/protocol";
 
 function sources(dir: string): string[] {
     const out: string[] = [];
@@ -57,4 +57,23 @@ test("alert frames carry the ack token and an ack may present it", () => {
     const ack = AlertAckMessageSchema.parse({ type: "alert_ack", id: crypto.randomUUID(), ids: ["a1"], action: "ack", ackToken: "abc123" });
     assert.equal(ack.ackToken, "abc123");
     assert.equal(AlertAckMessageSchema.safeParse({ type: "alert_ack", id: crypto.randomUUID(), ids: ["a1"], action: "ack", ackToken: "" }).success, false);
+});
+
+test("the push token, digest request and digest frames validate and every backend digest field is in the schema", () => {
+    const id = crypto.randomUUID();
+    assert.equal(DevicePushTokenMessageSchema.parse({ type: "device_push_token", id, token: "abc" }).provider, "fcm");
+    assert.equal(DevicePushTokenMessageSchema.safeParse({ type: "device_push_token", id, token: "" }).success, false);
+    assert.equal(DevicePushTokenMessageSchema.safeParse({ type: "device_push_token", id, token: "x", provider: "apns" }).success, false);
+    assert.equal(DigestRequestMessageSchema.safeParse({ type: "digest_request", id }).success, true);
+    const frame = {
+        type: "digest", id, generatedAt: 1, since: 0, held: [], expiredUnacked: [{ id: "a", title: "t", urgency: 3, createdAt: 1, state: "expired_unacked" }], lowPriority: [],
+        watchers: { total: 2, enabled: 1, failing: [{ name: "n", error: "e" }], events: { alerted: 2 }, alerts: 1 }, suggestions: [{ alertId: "a", alertTitle: "t", suggestionId: "s1", label: "l" }], text: "hi",
+    };
+    assert.equal(DigestMessageSchema.safeParse(frame).success, true);
+    const digest = readFileSync(join(__dirname, "..", "awareness", "digest.ts"), "utf8");
+    const built = /frame\(data[^)]*\)[^{]*\{\s*return \{([\s\S]*?)\};/.exec(digest)![1];
+    for (const key of Object.keys(DigestMessageSchema.shape)) {
+        if (key === "summary" || key === "type" || key === "id") continue;
+        assert.match(built, new RegExp(`\\b${key}\\b`), key);
+    }
 });

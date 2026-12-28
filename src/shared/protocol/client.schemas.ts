@@ -278,7 +278,20 @@ export const AlertAckMessageSchema = z.object({
     ids: z.array(z.string().min(1).max(100)).min(1).max(50),
     action: AlertAckActionSchema,
     snoozeMs: z.number().int().min(60_000).max(7 * 24 * 60 * 60 * 1000).optional(),
+    suggestionId: z.string().min(1).max(40).optional(),
     ackToken: z.string().min(1).max(100).optional(),
+});
+
+export const DevicePushTokenMessageSchema = z.object({
+    type: z.literal("device_push_token"),
+    id: z.string().uuid(),
+    token: z.string().min(1).max(4096),
+    provider: z.literal("fcm").default("fcm"),
+});
+
+export const DigestRequestMessageSchema = z.object({
+    type: z.literal("digest_request"),
+    id: z.string().uuid(),
 });
 
 export const AlertShownMessageSchema = z.object({
@@ -336,5 +349,7 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     BargeInMessageSchema,
     AlertAckMessageSchema,
     AlertShownMessageSchema,
+    DevicePushTokenMessageSchema,
+    DigestRequestMessageSchema,
     DevicePresenceMessageSchema,
 ]);

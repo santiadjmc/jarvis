@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import { AlertManager } from "../awareness/manager";
 import { EchoAnnouncer } from "../awareness/echo";
+import { FcmSender } from "../awareness/fcm";
 import { ladderPlan } from "../awareness/escalation";
 import { buildRungs } from "../awareness/rungs";
 import { DEFAULT_CRITICAL_CLASSES, loadSettings, quietEnd } from "../awareness/settings";
@@ -26,7 +27,7 @@ function rig(opts: { now?: number; stored?: Record<string, unknown>; echo?: bool
     const echoCalls: string[] = [];
     const echo = new EchoAnnouncer(opts.echo ? { token: "vm-token", device: "echo" } : null, async url => { echoCalls.push(url); return new Response("ok"); });
     const telephony = new FakeTelephony();
-    const manager = new AlertManager({ store: h.store, router: h.router, settings: () => h.settings, now: () => h.clock.now, runAction: () => {}, rungs: buildRungs({ router: h.router, echo, telephony }) });
+    const manager = new AlertManager({ store: h.store, router: h.router, settings: () => h.settings, now: () => h.clock.now, runAction: () => {}, rungs: buildRungs({ store: h.store, router: h.router, fcm: new FcmSender({ path: null }), echo, telephony }) });
     return { h, telegram, echoCalls, telephony, manager };
 }
 
@@ -158,7 +159,7 @@ test("a restart resumes the ladder from the database", async () => {
     assert.ok(stored.nextEscalationAt! > r.h.clock.now);
     const resumed = new AlertManager({
         store: r.h.store, router: r.h.router, settings: () => r.h.settings, now: () => r.h.clock.now, runAction: () => {},
-        rungs: buildRungs({ router: r.h.router, echo: new EchoAnnouncer(null), telephony: r.telephony }),
+        rungs: buildRungs({ store: r.h.store, router: r.h.router, fcm: new FcmSender({ path: null }), echo: new EchoAnnouncer(null), telephony: r.telephony }),
     });
     r.h.clock.now += 30_000;
     resumed.tick();
@@ -173,7 +174,7 @@ test("an interval driven by fake timers keeps climbing the ladder", async () => 
         const r = rig();
         const live = new AlertManager({
             store: r.h.store, router: r.h.router, settings: () => r.h.settings, runAction: () => {},
-            rungs: buildRungs({ router: r.h.router, echo: new EchoAnnouncer(null), telephony: r.telephony }),
+            rungs: buildRungs({ store: r.h.store, router: r.h.router, fcm: new FcmSender({ path: null }), echo: new EchoAnnouncer(null), telephony: r.telephony }),
         });
         r.h.transport.add("c-desktop", "desktop");
         const id = live.ingest(r.h.watcher(), [event()]).alerts[0];

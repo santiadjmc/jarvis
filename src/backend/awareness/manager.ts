@@ -5,8 +5,9 @@ import { evaluate } from "./rules";
 import { AlertRouter, type DeviceInfo } from "./router";
 import { inQuietHours, quietEnd, type AwarenessSettings } from "./settings";
 import type { AwarenessStore } from "./store";
+import { autoActAllowed, suggestionsFor } from "./suggestions";
 import { clean, render, type RenderContext } from "./text";
-import type { AckAction, AlertRow, NewEvent, StoredEvent, Urgency, WatcherAction, WatcherRow } from "./types";
+import type { AckAction, AlertRow, NewEvent, StoredEvent, Suggestion, Urgency, WatcherAction, WatcherRow } from "./types";
 import { OPEN_STATES } from "./types";
 
 export const OWNER = "owner";
@@ -15,6 +16,8 @@ const HOUR = 3_600_000;
 const DIGEST_TTL_MS = 24 * HOUR;
 const MAX_EVENT_REFS = 50;
 const DEFAULT_SNOOZE_MS = 15 * 60_000;
+const AUTO_ACT_WINDOW_MS = HOUR;
+const HELD_DIGEST_TTL_MS = 2 * DIGEST_TTL_MS;
 
 export type ActionRunner = (watcher: WatcherRow, action: WatcherAction, alert: AlertRow) => Promise<void> | void;
 
@@ -50,7 +53,13 @@ export interface AckContext {
     deviceId?: string | null;
     via: string;
     snoozeMs?: number;
+    suggestionId?: string;
     ackToken?: string;
+}
+
+export interface SuggestionOutcome {
+    ok: boolean;
+    status: string;
 }
 
 function ctxFor(watcher: WatcherRow, settings: AwarenessSettings): RenderContext {
@@ -102,7 +111,7 @@ export class AlertManager {
             if (verdict.pass) {
                 if (verdict.urgency === 0 && !verdict.resolves) delivery = "logged only";
                 else if (verdict.urgency === 1) delivery = "digest";
-                else if (verdict.urgency >= 2 && inQuietHours(now, settings.quietHours) && !this.isCritical(watcher, event, verdict.urgency)) delivery = "held until quiet hours end";
+                else if (verdict.urgency >= 2 && inQuietHours(now, settings.quietHours) && !this.isCritical(watcher, event, verdict.urgency)) delivery = verdict.urgency === 2 && settings.digest.enabled ? "held for the morning digest" : "held until quiet hours end";
                 else delivery = verdict.urgency >= 3 ? "interrupt" : "notify";
                 if (verdict.resolves) delivery = `resolves the open alert, then ${delivery}`;
             }
@@ -120,7 +129,7 @@ export class AlertManager {
                 continue;
             }
             result.stored++;
-            const outcome = this.process(watcher, { ...stored, alertKey: event.alertKey, resolves: event.resolves }, result);
+            const outcome = this.process(watcher, { ...stored, alertKey: event.alertKey, resolves: event.resolves, suggestions: event.suggestions }, result);
             result.outcomes.push({ kind: event.kind, outcome });
         }
         return result;
@@ -227,9 +236,11 @@ export class AlertManager {
         }
         let held = false;
         let deliverAfter: number | null = null;
+        let heldExpiry: number | null = null;
         if (urgency >= 2 && inQuietHours(now, settings.quietHours) && !critical) {
             held = true;
-            deliverAfter = quietEnd(now, settings.quietHours);
+            if (urgency === 2 && settings.digest.enabled) heldExpiry = now + HELD_DIGEST_TTL_MS;
+            else deliverAfter = quietEnd(now, settings.quietHours);
         }
         const alert = this.store.insertAlert({
             owner: OWNER,
@@ -249,10 +260,12 @@ export class AlertManager {
             held,
             escalationStep: 0,
             nextEscalationAt: null,
-            expiresAt: null,
+            expiresAt: heldExpiry,
             cooldownUntil: opts.cooldown && watcher.cooldownMs > 0 ? now + watcher.cooldownMs : null,
             ladderStartedAt: null,
             ackToken: randomBytes(12).toString("hex"),
+            suggestions: suggestionsFor(watcher, event),
+            digestedAt: null,
         });
         const decision = `${held ? "held for quiet hours" : "alert"} u${urgency}${note ? `; ${note}` : ""}`;
         this.store.markEvent(event.id, "alerted", decision, alert.id);
@@ -260,7 +273,9 @@ export class AlertManager {
         if (held) return alert;
         const started = this.startLadder(alert, now);
         if (urgency >= 2) this.deliver(started, 0);
-        return this.store.getAlert(alert.id)!;
+        const fresh = this.store.getAlert(alert.id)!;
+        if (fresh.breakQuiet) this.autoAct(watcher, event, fresh);
+        return fresh;
     }
 
     private startLadder(alert: AlertRow, now: number): AlertRow {
@@ -323,7 +338,18 @@ export class AlertManager {
                 this.deliver(alert, 0);
             }
         }
+        this.releaseDigestHeld(now);
         this.relayExternalAcks();
+    }
+
+    private releaseDigestHeld(now: number): void {
+        const s = this.settings();
+        if (s.digest.enabled || inQuietHours(now, s.quietHours)) return;
+        for (const alert of this.store.listHeldForDigest(OWNER)) {
+            if (alert.deliverAfter !== null) continue;
+            const released = this.store.updateAlert(alert.id, { state: "pending", held: false, escalationStep: 0, breakQuiet: false }, now)!;
+            this.deliver(this.startLadder(released, now), 0);
+        }
     }
 
     private relayExternalAcks(): void {
@@ -414,6 +440,7 @@ export class AlertManager {
     acknowledge(ids: string[], action: AckAction, ctx: AckContext): AlertRow[] {
         const now = this.now();
         const out: AlertRow[] = [];
+        let runnable: string | null = null;
         for (const id of ids) {
             const alert = this.store.getAlert(id);
             if (!alert) continue;
@@ -422,6 +449,7 @@ export class AlertManager {
                 continue;
             }
             const open = OPEN_STATES.includes(alert.state);
+            if (open && action === "ack") runnable = id;
             if (!open) {
                 this.router.broadcastUpdate({ id, state: alert.state, action, ...(ctx.deviceId ? { deviceId: ctx.deviceId } : {}) });
                 out.push(alert);
@@ -441,7 +469,50 @@ export class AlertManager {
             this.router.broadcastUpdate({ id, state: updated.state, action, ...(ctx.deviceId ? { deviceId: ctx.deviceId } : {}), ...(snoozedUntil ? { snoozedUntil } : {}) });
             out.push(updated);
         }
+        if (ctx.suggestionId && ids.length === 1 && runnable === ids[0]) void this.runSuggestion(ids[0], ctx.suggestionId, "owner");
         return out;
+    }
+
+    async runSuggestion(alertId: string, suggestionId: string, mode: "owner" | "auto"): Promise<SuggestionOutcome> {
+        const alert = this.store.getAlert(alertId);
+        const suggestion = alert?.suggestions.find(x => x.id === suggestionId);
+        if (!alert || !suggestion) return { ok: false, status: "unknown_suggestion" };
+        const watcher = alert.watcherId ? this.store.getWatcher(alert.watcherId) : undefined;
+        if (!watcher || !this.runAction) return { ok: false, status: "unavailable" };
+        const prior = this.store.listActions(alertId).find(a => a.suggestionId === suggestionId && a.status !== "failed");
+        if (prior) return { ok: false, status: "already_run" };
+        const rowId = this.store.insertAction({ alertId, suggestionId, tool: suggestion.tool, params: suggestion.params, mode, status: "running", at: this.now() });
+        const action: WatcherAction = { tool: suggestion.tool, params: JSON.parse(JSON.stringify(suggestion.params)), on: "alert" };
+        try {
+            await this.runAction(watcher, action, alert);
+            this.store.finishAction(rowId, "done");
+            return { ok: true, status: "done" };
+        } catch (err: any) {
+            this.store.finishAction(rowId, "failed", err?.message ?? String(err));
+            Log.warn("Suggested action failed", { alert: alertId, tool: suggestion.tool, error: err?.message ?? String(err) });
+            return { ok: false, status: "failed" };
+        }
+    }
+
+    private autoAct(watcher: WatcherRow, event: StoredEvent, alert: AlertRow): void {
+        const settings = this.settings();
+        if (!settings.autoAct.enabled || alert.suggestions.length === 0) return;
+        const ctx = { critical: alert.breakQuiet && alert.urgency >= 3, trusted: !event.untrusted && event.taintSources.length === 0, watcherId: watcher.id, kind: event.kind };
+        for (const suggestion of alert.suggestions) {
+            if (!autoActAllowed(settings.autoAct, ctx, suggestion)) continue;
+            if (this.store.countAutoActionsSince(suggestion.tool, suggestion.params, this.now() - AUTO_ACT_WINDOW_MS) > 0) {
+                Log.warn("Auto-action skipped: rate limit", { alert: alert.id, tool: suggestion.tool });
+                continue;
+            }
+            Log.info("Auto-action running", { alert: alert.id, tool: suggestion.tool, label: suggestion.label });
+            void this.runSuggestion(alert.id, suggestion.id, "auto").then(outcome => {
+                const note = outcome.ok ? `Auto-action done: ${suggestion.label}` : `Auto-action failed: ${suggestion.label}`;
+                const fresh = this.store.getAlert(alert.id);
+                if (!fresh) return;
+                const updated = this.store.updateAlert(alert.id, { body: `${fresh.body}\n${note}`.trim() }, this.now())!;
+                this.router.broadcastUpdate({ id: alert.id, state: updated.state, action: "updated", body: updated.body });
+            });
+        }
     }
 
     markShown(alertId: string, deviceId: string | null): void {
