@@ -27,13 +27,21 @@ async function mount(overlayVisible = false) {
   desktop.api.overlayVisible = vi.fn(async () => overlayVisible);
   const voice = createFakeVoice();
   const h = (harness = await createHarness({ desktop: desktop.api, voice: voice.api }));
-  render(
+  const view = render(
     <StoresProvider stores={h.stores}>
       <PresenceScreen />
     </StoresProvider>,
   );
   await waitFor(() => expect(h.stores.voice.getState().loaded).toBe(true));
-  return { h, voice };
+  const remount = () => {
+    view.unmount();
+    render(
+      <StoresProvider stores={h.stores}>
+        <PresenceScreen />
+      </StoresProvider>,
+    );
+  };
+  return { h, voice, remount };
 }
 
 const mic = () => screen.getByRole("button", { name: /tap to talk|listening|thinking|speaking/i });
@@ -69,6 +77,28 @@ describe("presence voice", () => {
       voice.emit({ type: "final", turn: 1, text: "what time is it", source: "wake", latencyMs: 5 }),
     );
     await waitFor(() => expect(h.lastChat()).toMatchObject({ content: "what time is it" }));
+  });
+
+  it("handles a finished turn once across remounts", async () => {
+    const { h, voice, remount } = await mount(false);
+    act(() =>
+      voice.emit({ type: "final", turn: 1, text: "what time is it", source: "wake", latencyMs: 5 }),
+    );
+    await waitFor(() => expect(h.lastChat()).toBeDefined());
+    const sent = h.fake.sentFrames().filter((frame) => frame.type === "chat").length;
+    const spoken = voice.spoken.length;
+    remount();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    remount();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(h.fake.sentFrames().filter((frame) => frame.type === "chat")).toHaveLength(sent);
+    expect(voice.spoken).toHaveLength(spoken);
+    act(() =>
+      voice.emit({ type: "final", turn: 2, text: "and now", source: "wake", latencyMs: 5 }),
+    );
+    await waitFor(() =>
+      expect(h.fake.sentFrames().filter((frame) => frame.type === "chat")).toHaveLength(sent + 1),
+    );
   });
 
   it("leaves the turn to the overlay when it is showing", async () => {

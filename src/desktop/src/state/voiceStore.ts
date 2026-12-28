@@ -52,6 +52,7 @@ export interface VoiceState {
   partial: string;
   notice: VoiceNotice | null;
   lastFinal: FinalTurn | null;
+  handledTurn: number | null;
   lastSpoke: { firstAudioMs: number; location: string } | null;
   devices: AudioDevices;
   models: VoiceModel[];
@@ -68,6 +69,7 @@ export interface VoiceState {
   refreshModels(): Promise<void>;
   refreshGpu(): Promise<void>;
   restart(): void;
+  claimFinal(): FinalTurn | null;
   downloadModel(id: string): Promise<void>;
   cancelModel(id: string): Promise<void>;
   removeModel(id: string): Promise<void>;
@@ -182,6 +184,7 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
       partial: "",
       notice: null,
       lastFinal: null,
+      handledTurn: null,
       lastSpoke: null,
       devices: { inputs: [], outputs: [] },
       models: [],
@@ -259,6 +262,12 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
         } catch (error) {
           fail(error);
         }
+      },
+      claimFinal() {
+        const { lastFinal, handledTurn } = get();
+        if (!lastFinal || lastFinal.turn === handledTurn) return null;
+        set({ handledTurn: lastFinal.turn });
+        return lastFinal;
       },
       restart() {
         void api.restart().catch(fail);
