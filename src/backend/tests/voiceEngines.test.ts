@@ -542,6 +542,23 @@ test("language helpers: normalize codes, detect Spanish versus English, pick a v
     assert.equal(pickVoice([], "es", { TTS_VOICE_ES: "nova" } as NodeJS.ProcessEnv), "nova");
 });
 
+test("the default voice per language is George in English and Alex in Spanish, and either can be configured", () => {
+    const model = "kokoro-int8-multi-lang-v1_0";
+    const voices = [
+        { id: `${model}:af_heart`, name: "heart", language: "en" },
+        { id: `${model}:ef_dora`, name: "dora", language: "es" },
+        { id: `${model}:bm_george`, name: "george", language: "en" },
+        { id: `${model}:em_alex`, name: "alex", language: "es" },
+        { id: `${model}:em_santa`, name: "santa", language: "es" },
+    ];
+    const none = {} as NodeJS.ProcessEnv;
+    assert.equal(pickVoice(voices, "en", none), `${model}:bm_george`);
+    assert.equal(pickVoice(voices, "es", none), `${model}:em_alex`);
+    assert.equal(pickVoice(voices, "es", { TTS_VOICE_ES: "ef_dora" } as NodeJS.ProcessEnv), `${model}:ef_dora`);
+    assert.equal(pickVoice(voices, "en", { TTS_VOICE_EN: `${model}:af_heart` } as NodeJS.ProcessEnv), `${model}:af_heart`);
+    assert.equal(pickVoice(voices.filter(v => v.id.endsWith("ef_dora") || v.id.endsWith("em_santa")), "es", none), `${model}:ef_dora`);
+});
+
 test("sherpa TTS offers every installed voice with its language and routes Spanish and English to the right model", async () => {
     const root = mkdtempSync(join(tmpdir(), "jarvis-tts-"));
     const env = { JARVIS_DATA_DIR: root } as NodeJS.ProcessEnv;
@@ -549,8 +566,13 @@ test("sherpa TTS offers every installed voice with its language and routes Spani
     makeModel(root, "tts", "vits-piper-es_MX-claude-high", ["es_MX-claude-high.onnx", "tokens.txt"]);
     const config = buildTtsModelConfig(kokoro, "es") as any;
     assert.equal(config.kokoro.lang, "es");
-    assert.equal(config.kokoro.lexicon.includes("lexicon-gb-en.txt"), false);
-    assert.match(config.kokoro.lexicon, /lexicon-us-en\.txt,.*lexicon-zh\.txt$/);
+    assert.equal(config.kokoro.lexicon, undefined);
+    const american = buildTtsModelConfig(kokoro, "en-us") as any;
+    assert.match(american.kokoro.lexicon, /lexicon-us-en\.txt,.*lexicon-zh\.txt$/);
+    assert.equal(american.kokoro.lexicon.includes("lexicon-gb-en.txt"), false);
+    const rp = buildTtsModelConfig(kokoro, "en-gb-x-rp") as any;
+    assert.match(rp.kokoro.lexicon, /lexicon-gb-en\.txt/);
+    assert.equal(rp.kokoro.lexicon.includes("lexicon-us-en.txt"), false);
     const log = installFakeSherpa();
     const tts = new SherpaTts({ model: "kokoro-int8-multi-lang-v1_0", env });
     const voices = await tts.voices();

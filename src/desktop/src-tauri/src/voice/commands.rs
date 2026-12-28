@@ -11,6 +11,7 @@ use crate::service::{HotkeyService, RebindError};
 use super::capture::{list_inputs, list_outputs, DeviceInfo};
 use super::controller::{Msg, StateInfo};
 use super::gpu;
+use super::lang::Lang;
 use super::models::{self, Progress, ProgressSink, Spec};
 use super::runtime::{TalkService, VoiceService, MODEL_EVENT};
 use super::settings::VoiceSettings;
@@ -251,13 +252,19 @@ pub fn voice_presence(service: Service<'_>, active: bool) {
 }
 
 #[tauri::command]
-pub fn voice_speak(service: Service<'_>, text: String) {
-    service.send(Msg::Speak { text });
+pub fn voice_speak(service: Service<'_>, text: String, language: Option<String>) {
+    service.send(Msg::Speak {
+        text,
+        language: language.as_deref().and_then(Lang::parse),
+    });
 }
 
 #[tauri::command]
-pub fn voice_speak_more(service: Service<'_>, text: String) {
-    service.send(Msg::SpeakMore { text });
+pub fn voice_speak_more(service: Service<'_>, text: String, language: Option<String>) {
+    service.send(Msg::SpeakMore {
+        text,
+        language: language.as_deref().and_then(Lang::parse),
+    });
 }
 
 #[tauri::command]

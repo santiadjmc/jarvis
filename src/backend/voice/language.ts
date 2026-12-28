@@ -45,9 +45,17 @@ export function detectLanguage(text: string): string | undefined {
     return best[0];
 }
 
+export const DEFAULT_VOICES: Record<string, string> = { en: "bm_george", es: "em_alex" };
+
+function matchVoice(voices: TtsVoice[], name: string): TtsVoice | undefined {
+    return voices.find(v => v.id === name || v.id.endsWith(`:${name}`));
+}
+
 export function pickVoice(voices: TtsVoice[], language: string | undefined, env: NodeJS.ProcessEnv = process.env): string | undefined {
     if (!language) return undefined;
     const configured = env[`TTS_VOICE_${language.toUpperCase()}`]?.trim();
-    if (configured) return configured;
-    return voices.find(v => v.language === language)?.id;
+    if (configured) return matchVoice(voices, configured)?.id ?? configured;
+    const preferred = DEFAULT_VOICES[language];
+    const preferredHit = preferred ? matchVoice(voices.filter(v => v.language === language), preferred) : undefined;
+    return preferredHit?.id ?? voices.find(v => v.language === language)?.id;
 }

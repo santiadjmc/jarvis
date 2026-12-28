@@ -129,9 +129,32 @@ describe("events", () => {
     fake.emitState({ phase: "listening", source: "wake" });
     fake.emit({ type: "partial", turn: 1, text: "what ti", source: "wake" });
     expect(store.getState().partial).toBe("what ti");
-    fake.emit({ type: "final", turn: 1, text: "what time", source: "wake", latencyMs: 120 });
+    fake.emit({
+      type: "final",
+      turn: 1,
+      text: "what time",
+      source: "wake",
+      latencyMs: 120,
+      language: "en",
+    });
     expect(store.getState().partial).toBe("");
     expect(store.getState().lastFinal).toMatchObject({ turn: 1, text: "what time" });
+    stop();
+  });
+
+  it("keeps the language heard with the final turn", async () => {
+    const { store, fake } = setup();
+    const stop = store.getState().start();
+    await vi.waitFor(() => expect(store.getState().loaded).toBe(true));
+    fake.emit({
+      type: "final",
+      turn: 2,
+      text: "¿qué hora es?",
+      source: "talk",
+      latencyMs: 90,
+      language: "es",
+    });
+    expect(store.getState().lastFinal).toMatchObject({ turn: 2, language: "es" });
     stop();
   });
 
@@ -141,7 +164,14 @@ describe("events", () => {
     await vi.waitFor(() => expect(store.getState().loaded).toBe(true));
     await store.getState().testListen();
     expect(store.getState().testing).toBe(true);
-    fake.emit({ type: "final", turn: 4, text: "hello there", source: "test", latencyMs: 90 });
+    fake.emit({
+      type: "final",
+      turn: 4,
+      text: "hello there",
+      source: "test",
+      latencyMs: 90,
+      language: "en",
+    });
     expect(store.getState().testing).toBe(false);
     expect(store.getState().testResult).toBe("hello there");
     stop();
@@ -223,5 +253,47 @@ describe("events", () => {
     expect(fake.api.cancel).toHaveBeenCalled();
     expect(fake.api.cancelModel).toHaveBeenCalledWith("kokoro-en");
     expect(fake.api.removeModel).toHaveBeenCalledWith("piper-lessac");
+  });
+});
+
+describe("voice per language", () => {
+  it("defaults to George in English and Alex in Spanish", async () => {
+    const { store } = setup();
+    await store.getState().load();
+    expect(store.getState().settings).toMatchObject({
+      englishVoice: "bm_george",
+      spanishVoice: "em_alex",
+    });
+  });
+
+  it("saves the chosen language voices", async () => {
+    const { store, fake } = setup();
+    await store.getState().load();
+    await store.getState().update({ spanishVoice: "ef_dora", englishVoice: "am_adam" });
+    expect(fake.api.setSettings).toHaveBeenCalledWith({
+      spanishVoice: "ef_dora",
+      englishVoice: "am_adam",
+    });
+    expect(store.getState().settings).toMatchObject({
+      spanishVoice: "ef_dora",
+      englishVoice: "am_adam",
+    });
+  });
+
+  it("passes the language of the reply to the speaker", async () => {
+    const { store, fake } = setup();
+    store.getState().speak("Claro, señor.", "es");
+    store.getState().speakMore("Ahora mismo.", "es");
+    store.getState().speak("Right away.");
+    expect(fake.api.speak).toHaveBeenNthCalledWith(1, "Claro, señor.", "es");
+    expect(fake.api.speakMore).toHaveBeenCalledWith("Ahora mismo.", "es");
+    expect(fake.api.speak).toHaveBeenNthCalledWith(2, "Right away.", undefined);
+  });
+
+  it("asks the server for the language of the turn, over the saved language", async () => {
+    const { store } = setup({ settings: { location: "server", language: "en" } });
+    await store.getState().load();
+    expect(store.getState().plan(true, false, "es").serverSpeech).toMatchObject({ language: "es" });
+    expect(store.getState().plan(true).serverSpeech).toMatchObject({ language: "en" });
   });
 });

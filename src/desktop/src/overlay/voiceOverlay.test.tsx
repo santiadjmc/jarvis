@@ -68,10 +68,43 @@ describe("overlay voice", () => {
         text: "what time is it",
         source: "wake",
         latencyMs: 200,
+        language: "en",
       }),
     );
     await waitFor(() => expect(h.lastChat()).toBeDefined());
     expect(h.lastChat()).toMatchObject({ content: "what time is it", voice: true });
+  });
+
+  it("sends the language that was heard with the turn", async () => {
+    const { h, voice } = await mount();
+    act(() =>
+      voice.emit({
+        type: "final",
+        turn: 11,
+        text: "ok",
+        source: "talk",
+        latencyMs: 80,
+        language: "es",
+      }),
+    );
+    await waitFor(() => expect(h.lastChat()).toBeDefined());
+    expect(h.lastChat()).toMatchObject({ content: "ok", voice: true, language: "es" });
+  });
+
+  it("offers to download the multilingual voice when Spanish cannot be spoken", async () => {
+    const { voice } = await mount();
+    act(() =>
+      voice.emit({
+        type: "notice",
+        code: "language_model_missing",
+        message: "Jarvis is answering in Spanish, but the multilingual voice is not installed.",
+        source: null,
+      }),
+    );
+    expect(screen.getByText(/answering in Spanish/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    expect(voice.api.downloadModel).toHaveBeenCalledWith("kokoro-multi-fp32");
+    expect(screen.queryByText(/answering in Spanish/)).not.toBeInTheDocument();
   });
 
   it("does not send the result of a microphone test", async () => {
@@ -83,6 +116,7 @@ describe("overlay voice", () => {
         text: "testing one two",
         source: "test",
         latencyMs: 90,
+        language: "en",
       }),
     );
     await Promise.resolve();
@@ -91,7 +125,14 @@ describe("overlay voice", () => {
 
   it("sends each turn once", async () => {
     const { h, voice } = await mount();
-    const final = { type: "final", turn: 9, text: "once", source: "talk", latencyMs: 1 } as const;
+    const final = {
+      type: "final",
+      turn: 9,
+      text: "once",
+      source: "talk",
+      latencyMs: 1,
+      language: "en",
+    } as const;
     act(() => voice.emit(final));
     act(() => voice.emit(final));
     await waitFor(() => expect(h.lastChat()).toBeDefined());
@@ -104,7 +145,16 @@ describe("overlay voice", () => {
       h.fake.emitStatus({ state: "reconnecting", attempt: 1, delayMs: 500, willReconnect: true }),
     );
     await waitFor(() => expect(h.stores.chat.getState().online).toBe(false));
-    act(() => voice.emit({ type: "final", turn: 10, text: "hello", source: "talk", latencyMs: 1 }));
+    act(() =>
+      voice.emit({
+        type: "final",
+        turn: 10,
+        text: "hello",
+        source: "talk",
+        latencyMs: 1,
+        language: "en",
+      }),
+    );
     expect(await screen.findByText(/could not send it/)).toBeInTheDocument();
   });
 

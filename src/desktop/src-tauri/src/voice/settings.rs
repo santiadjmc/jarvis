@@ -48,6 +48,8 @@ pub struct VoiceSettings {
     pub local_stt: String,
     pub local_tts: String,
     pub local_tts_voice: i32,
+    pub english_voice: String,
+    pub spanish_voice: String,
     pub speech_device: SpeechDevice,
     pub server_stt_engine: Option<String>,
     pub server_tts_engine: Option<String>,
@@ -58,6 +60,7 @@ pub struct VoiceSettings {
 pub const DEFAULT_PHRASE: &str = "Hey Jarvis";
 pub const DEFAULT_LOCAL_STT: &str = "zipformer-en-20m";
 pub const DEFAULT_LOCAL_TTS: &str = "piper-lessac";
+pub use super::models::{DEFAULT_ENGLISH_VOICE, DEFAULT_SPANISH_VOICE};
 
 impl Default for VoiceSettings {
     fn default() -> Self {
@@ -75,6 +78,8 @@ impl Default for VoiceSettings {
             local_stt: DEFAULT_LOCAL_STT.into(),
             local_tts: DEFAULT_LOCAL_TTS.into(),
             local_tts_voice: 0,
+            english_voice: DEFAULT_ENGLISH_VOICE.into(),
+            spanish_voice: DEFAULT_SPANISH_VOICE.into(),
             speech_device: SpeechDevice::Auto,
             server_stt_engine: None,
             server_tts_engine: None,
@@ -82,6 +87,14 @@ impl Default for VoiceSettings {
             keep_recordings: false,
         }
     }
+}
+
+fn voice_or(value: &str, default: &str) -> String {
+    let trimmed = value.trim();
+    let known = super::models::KOKORO_MULTI_VOICES
+        .iter()
+        .find(|name| name.eq_ignore_ascii_case(trimmed));
+    known.map_or_else(|| default.to_string(), |name| (*name).to_string())
 }
 
 fn clean(value: Option<String>) -> Option<String> {
@@ -116,6 +129,8 @@ impl VoiceSettings {
             self.local_tts = DEFAULT_LOCAL_TTS.into();
         }
         self.local_tts_voice = self.local_tts_voice.clamp(0, 255);
+        self.english_voice = voice_or(&self.english_voice, DEFAULT_ENGLISH_VOICE);
+        self.spanish_voice = voice_or(&self.spanish_voice, DEFAULT_SPANISH_VOICE);
         self
     }
 
@@ -228,6 +243,36 @@ mod tests {
         .sanitised();
         assert_eq!(empty.wake_phrase, DEFAULT_PHRASE);
         assert_eq!(empty.wake_sensitivity, 0.5);
+    }
+
+    #[test]
+    fn the_language_voices_default_to_george_and_alex() {
+        let settings = VoiceSettings::default();
+        assert_eq!(settings.english_voice, "bm_george");
+        assert_eq!(settings.spanish_voice, "em_alex");
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["englishVoice"], "bm_george");
+        assert_eq!(json["spanishVoice"], "em_alex");
+    }
+
+    #[test]
+    fn an_unknown_or_blank_language_voice_falls_back_to_its_default() {
+        let settings = VoiceSettings {
+            english_voice: "  ".into(),
+            spanish_voice: "nobody".into(),
+            ..VoiceSettings::default()
+        }
+        .sanitised();
+        assert_eq!(settings.english_voice, DEFAULT_ENGLISH_VOICE);
+        assert_eq!(settings.spanish_voice, DEFAULT_SPANISH_VOICE);
+        let chosen = parse(Some(
+            json!({"spanishVoice": "EF_DORA", "englishVoice": "am_adam"}),
+        ));
+        assert_eq!(chosen.spanish_voice, "ef_dora");
+        assert_eq!(chosen.english_voice, "am_adam");
+        let old = parse(Some(json!({"localTts": "kokoro-en-fp32"})));
+        assert_eq!(old.english_voice, DEFAULT_ENGLISH_VOICE);
+        assert_eq!(old.spanish_voice, DEFAULT_SPANISH_VOICE);
     }
 
     #[test]

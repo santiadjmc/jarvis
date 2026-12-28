@@ -60,6 +60,7 @@ export interface VoiceTurnInit {
     clientId: string;
     conversationId: string;
     userText: string;
+    language?: "en" | "es";
     model?: string;
     latency?: boolean;
     session: () => SpeechSession | undefined;
@@ -106,7 +107,7 @@ export class VoiceTurn {
         this.now = init.now ?? Date.now;
         this.config = init.config ?? voiceFlowConfig(this.env);
         this.model = init.model;
-        this.language = replyLanguage(init.userText);
+        this.language = init.language ?? replyLanguage(init.userText);
         this.startedAt = this.now();
         this.base = marks ? marks.stopAt : this.startedAt;
         this.sttFinalMs = marks ? Math.max(0, marks.finalAt - marks.stopAt) : undefined;

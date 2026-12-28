@@ -13,6 +13,7 @@ import {
   type VoiceSource,
   type VoiceStateInfo,
 } from "@/lib/voice";
+import type { Language } from "@/lib/language";
 import type { UiStore } from "./uiStore";
 
 export const SAMPLE_TEXT = "Hello, I am Jarvis. This is how I sound.";
@@ -42,6 +43,7 @@ export interface FinalTurn {
   text: string;
   source: VoiceSource;
   latencyMs: number;
+  language: Language;
 }
 
 export interface VoiceState {
@@ -81,11 +83,11 @@ export interface VoiceState {
   setPresence(active: boolean): void;
   playSample(): Promise<void>;
   wakeSupports(phrase: string): Promise<boolean | null>;
-  speak(text: string): void;
-  speakMore(text: string): void;
+  speak(text: string, language?: Language): void;
+  speakMore(text: string, language?: Language): void;
   stopSpeaking(): void;
   cancel(): void;
-  plan(spoken: boolean, speak?: boolean): VoicePlan;
+  plan(spoken: boolean, speak?: boolean, language?: Language): VoicePlan;
   dismissNotice(): void;
 }
 
@@ -142,6 +144,7 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
               text: event.text,
               source: event.source,
               latencyMs: event.latencyMs,
+              language: event.language ?? "en",
             },
             ...(event.source === "test" ? { testing: false, testResult: event.text } : {}),
           });
@@ -351,11 +354,11 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
           return null;
         }
       },
-      speak(text) {
-        api.speak(text).catch(() => undefined);
+      speak(text, language) {
+        api.speak(text, language).catch(() => undefined);
       },
-      speakMore(text) {
-        api.speakMore(text).catch(() => undefined);
+      speakMore(text, language) {
+        api.speakMore(text, language).catch(() => undefined);
       },
       stopSpeaking() {
         api.stopSpeaking().catch(() => undefined);
@@ -363,17 +366,18 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
       cancel() {
         api.cancel().catch(() => undefined);
       },
-      plan(spoken, speak = false) {
+      plan(spoken, speak = false, language) {
         const { settings } = get();
         if (!wantsSpeech(settings, spoken, speak)) return NO_SPEECH;
         if (settings.location === "server") {
           if (!deps.serverCanSpeak()) return NO_SPEECH;
+          const replyLanguage = language ?? settings.language;
           return {
             local: false,
             serverSpeech: {
               ...(settings.serverTtsEngine ? { engine: settings.serverTtsEngine } : {}),
               ...(settings.serverTtsVoice ? { voice: settings.serverTtsVoice } : {}),
-              ...(settings.language ? { language: settings.language } : {}),
+              ...(replyLanguage ? { language: replyLanguage } : {}),
             },
           };
         }

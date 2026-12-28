@@ -238,6 +238,46 @@ describe("voice settings", () => {
     );
   });
 
+  it("picks the English and Spanish voices of the multilingual model", async () => {
+    const multilingual = voiceModel({
+      id: "kokoro-multi-fp32",
+      kind: "tts",
+      installed: true,
+      label: "Kokoro multilingual",
+      languages: ["en", "es"],
+    });
+    const { voice } = await mount({
+      models: [voiceModel({ id: "piper-lessac", kind: "tts", installed: true }), multilingual],
+      settings: { localTts: "kokoro-multi-fp32" },
+    });
+    expect(screen.getByLabelText("English voice")).toHaveValue("bm_george");
+    expect(screen.getByLabelText("Spanish voice")).toHaveValue("em_alex");
+    const spanish = screen.getByLabelText("Spanish voice");
+    expect(within(spanish).getByText("Dora (female)")).toBeInTheDocument();
+    expect(within(spanish).getByText("Santa (male)")).toBeInTheDocument();
+    fireEvent.change(spanish, { target: { value: "ef_dora" } });
+    await waitFor(() =>
+      expect(voice.api.setSettings).toHaveBeenCalledWith({ spanishVoice: "ef_dora" }),
+    );
+    fireEvent.change(screen.getByLabelText("English voice"), { target: { value: "am_adam" } });
+    await waitFor(() =>
+      expect(voice.api.setSettings).toHaveBeenCalledWith({ englishVoice: "am_adam" }),
+    );
+  });
+
+  it("asks for the multilingual voice before the Spanish voice can be chosen", async () => {
+    await mount({
+      models: [
+        voiceModel({ id: "piper-lessac", kind: "tts", installed: true }),
+        voiceModel({ id: "kokoro-multi-fp32", kind: "tts", installed: false }),
+      ],
+      settings: { localTts: "piper-lessac" },
+    });
+    expect(screen.getByLabelText("Spanish voice")).toBeDisabled();
+    expect(screen.getByLabelText("English voice")).toBeDisabled();
+    expect(screen.getByText(/Download the multilingual voice/)).toBeInTheDocument();
+  });
+
   it("picks the speech device and installs the GPU runtime", async () => {
     const runtime = voiceModel({
       id: "gpu-cuda13",
@@ -404,6 +444,7 @@ describe("voice settings", () => {
         text: "testing one two",
         source: "test",
         latencyMs: 140,
+        language: "en",
       }),
     );
     expect(await screen.findByText(/Heard: testing one two \(140 ms/)).toBeInTheDocument();

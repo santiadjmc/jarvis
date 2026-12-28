@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { toBridgeError } from "./bridgeError";
+import type { Language } from "./language";
 
 export type VoiceLocation = "local" | "server";
 export type SpeechDevice = "auto" | "gpu" | "cpu";
@@ -22,6 +23,8 @@ export interface VoiceSettings {
   localStt: string;
   localTts: string;
   localTtsVoice: number;
+  englishVoice: string;
+  spanishVoice: string;
   speechDevice: SpeechDevice;
   serverSttEngine: string | null;
   serverTtsEngine: string | null;
@@ -43,6 +46,8 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   localStt: "zipformer-en-20m",
   localTts: "piper-lessac",
   localTtsVoice: 0,
+  englishVoice: "bm_george",
+  spanishVoice: "em_alex",
   speechDevice: "auto",
   serverSttEngine: null,
   serverTtsEngine: null,
@@ -64,7 +69,14 @@ export type VoiceEvent =
   | ({ type: "state" } & VoiceStateInfo)
   | { type: "level"; level: number; speaking: boolean }
   | { type: "partial"; turn: number; text: string; source: VoiceSource }
-  | { type: "final"; turn: number; text: string; source: VoiceSource; latencyMs: number }
+  | {
+      type: "final";
+      turn: number;
+      text: string;
+      source: VoiceSource;
+      latencyMs: number;
+      language: Language;
+    }
   | { type: "notice"; code: string; message: string; source: VoiceSource | null }
   | { type: "spoke"; firstAudioMs: number; location: VoiceLocation };
 
@@ -78,6 +90,37 @@ export interface AudioDevices {
   inputs: AudioDevice[];
   outputs: AudioDevice[];
 }
+
+export const MULTILINGUAL_VOICE_MODEL = "kokoro-multi-fp32";
+export const LANGUAGE_NOTICE = "language_model_missing";
+
+export const ENGLISH_VOICES: { id: string; label: string }[] = [
+  { id: "bm_george", label: "George (British, male)" },
+  { id: "bm_lewis", label: "Lewis (British, male)" },
+  { id: "bm_daniel", label: "Daniel (British, male)" },
+  { id: "bm_fable", label: "Fable (British, male)" },
+  { id: "bf_emma", label: "Emma (British, female)" },
+  { id: "bf_alice", label: "Alice (British, female)" },
+  { id: "bf_isabella", label: "Isabella (British, female)" },
+  { id: "bf_lily", label: "Lily (British, female)" },
+  { id: "am_adam", label: "Adam (American, male)" },
+  { id: "am_michael", label: "Michael (American, male)" },
+  { id: "am_echo", label: "Echo (American, male)" },
+  { id: "am_eric", label: "Eric (American, male)" },
+  { id: "am_liam", label: "Liam (American, male)" },
+  { id: "am_onyx", label: "Onyx (American, male)" },
+  { id: "af_heart", label: "Heart (American, female)" },
+  { id: "af_bella", label: "Bella (American, female)" },
+  { id: "af_nicole", label: "Nicole (American, female)" },
+  { id: "af_sarah", label: "Sarah (American, female)" },
+  { id: "af_sky", label: "Sky (American, female)" },
+];
+
+export const SPANISH_VOICES: { id: string; label: string }[] = [
+  { id: "em_alex", label: "Alex (male)" },
+  { id: "em_santa", label: "Santa (male)" },
+  { id: "ef_dora", label: "Dora (female)" },
+];
 
 export type ModelKind = "stt" | "tts" | "wake" | "runtime";
 
@@ -144,8 +187,8 @@ export interface VoiceApi {
   listen(): Promise<void>;
   finish(): Promise<void>;
   presence(active: boolean): Promise<void>;
-  speak(text: string): Promise<void>;
-  speakMore(text: string): Promise<void>;
+  speak(text: string, language?: Language): Promise<void>;
+  speakMore(text: string, language?: Language): Promise<void>;
   stopSpeaking(): Promise<void>;
   cancel(): Promise<void>;
   pause(paused: boolean): Promise<void>;
@@ -179,8 +222,8 @@ export function createTauriVoice(): VoiceApi {
     listen: () => call("voice_listen"),
     finish: () => call("voice_finish"),
     presence: (active) => call("voice_presence", { active }),
-    speak: (text) => call("voice_speak", { text }),
-    speakMore: (text) => call("voice_speak_more", { text }),
+    speak: (text, language) => call("voice_speak", { text, language: language ?? null }),
+    speakMore: (text, language) => call("voice_speak_more", { text, language: language ?? null }),
     stopSpeaking: () => call("voice_stop_speaking"),
     cancel: () => call("voice_cancel"),
     pause: (paused) => call("voice_pause", { paused }),

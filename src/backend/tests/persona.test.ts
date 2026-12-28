@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { composeSystemPrompt, corePersona, defaultSystemPrompt, honorific, replyLanguage, spokenModeAddendum, userName, userTitleEs } from "../ai/persona";
+import { chatLanguage, composeSystemPrompt, corePersona, defaultSystemPrompt, honorific, languageHint, replyLanguage, spokenModeAddendum, userName, userTitleEs } from "../ai/persona";
 
 test("the reply language follows the owner's message and defaults to English", () => {
     assert.equal(replyLanguage("¿Qué tiempo hace hoy en Madrid?"), "es");
@@ -75,4 +75,30 @@ test("the spoken addendum's example acknowledgement uses the honorific of the re
 test("the irreversible-action rule is only added when spoken confirmation is on", () => {
     assert.match(spokenModeAddendum("en", {}, { confirmIrreversible: true }), /ask one short yes-or-no question out loud/);
     assert.doesNotMatch(spokenModeAddendum("en", {}, { confirmIrreversible: false }), /yes-or-no/);
+});
+
+test("a chat language is only honoured when it is English or Spanish", () => {
+    assert.equal(chatLanguage("es"), "es");
+    assert.equal(chatLanguage("es-MX"), "es");
+    assert.equal(chatLanguage("EN_us"), "en");
+    assert.equal(chatLanguage("fr"), undefined);
+    assert.equal(chatLanguage("auto"), undefined);
+    assert.equal(chatLanguage(undefined), undefined);
+});
+
+test("the per-turn language hint names the language and the honorific for that language", () => {
+    const spanish = languageHint("es", {});
+    assert.match(spanish, /^Reply in Spanish \(neutral Latin American\)\. /);
+    assert.match(spanish, /Address the owner as "señor"\./);
+    assert.doesNotMatch(spanish, /"sir"/);
+    const english = languageHint("en", {});
+    assert.match(english, /^Reply in English\. /);
+    assert.match(english, /Address the owner as "sir"\./);
+    assert.match(spanish, /even if the request mixes languages/);
+});
+
+test("the per-turn language hint follows the configured honorifics and can drop them", () => {
+    assert.match(languageHint("es", { JARVIS_USER_TITLE_ES: "señora" }), /"señora"/);
+    assert.match(languageHint("en", { JARVIS_USER_TITLE: "ma'am" }), /"ma'am"/);
+    assert.match(languageHint("es", { JARVIS_USER_TITLE: "" }), /Do not use an honorific\./);
 });

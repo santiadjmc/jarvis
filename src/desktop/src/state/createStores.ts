@@ -49,9 +49,9 @@ export function createStores(
     bridge,
     memory,
     voice: {
-      plan: (spoken, speak) => voice.getState().plan(spoken, speak),
-      speak: (text) => voice.getState().speak(text),
-      speakMore: (text) => voice.getState().speakMore(text),
+      plan: (spoken, speak, language) => voice.getState().plan(spoken, speak, language),
+      speak: (text, language) => voice.getState().speak(text, language),
+      speakMore: (text, language) => voice.getState().speakMore(text, language),
       interrupt: () => voice.getState().stopSpeaking(),
     },
     deviceOwner: role === "main",

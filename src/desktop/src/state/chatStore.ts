@@ -105,7 +105,7 @@ export interface ChatState {
   selectModel(ref: string | null): Promise<boolean>;
   sendBlock(): AttachmentIssue | null;
   send(options?: { speak?: boolean }): boolean;
-  sendSpoken(text: string): boolean;
+  sendSpoken(text: string, language?: Language): boolean;
   cancel(requestId: string): void;
   stopActive(): boolean;
   retry(key: string): boolean;
@@ -116,13 +116,18 @@ export interface ChatState {
 
 export type ChatStore = StoreApi<ChatState>;
 
+import { DEFAULT_LANGUAGE, resolveLanguage, type Language } from "@/lib/language";
 import { newCursor, speakableEnd, type SpeechCursor } from "./spokenStream";
 import type { ServerSpeech } from "./voiceStore";
 
 export interface VoiceHooks {
-  plan(spoken: boolean, speak?: boolean): { serverSpeech: ServerSpeech | null; local: boolean };
-  speak(text: string): void;
-  speakMore(text: string): void;
+  plan(
+    spoken: boolean,
+    speak?: boolean,
+    language?: Language,
+  ): { serverSpeech: ServerSpeech | null; local: boolean };
+  speak(text: string, language?: Language): void;
+  speakMore(text: string, language?: Language): void;
   interrupt(): void;
 }
 
@@ -197,6 +202,8 @@ export function createChatStore(deps: ChatDeps): ChatStore {
   const remoteCalls = new Set<string>();
   const requestSession = new Map<string, string>();
   const speechCursors = new Map<string, SpeechCursor>();
+  const requestLanguage = new Map<string, Language>();
+  let lastLanguage: Language = DEFAULT_LANGUAGE;
   const deviceCalls = new Map<
     string,
     { requestId: string; tool: string; params: Record<string, unknown> }
@@ -575,9 +582,12 @@ export function createChatStore(deps: ChatDeps): ChatStore {
       snapshot: RequestSnapshot,
       spoken: boolean = false,
       speak: boolean = false,
+      heard?: Language,
     ): boolean => {
       const client = liveClient(connection);
-      const plan = deps.voice?.plan(spoken, speak) ?? null;
+      const language = heard ?? resolveLanguage(snapshot.content, lastLanguage);
+      lastLanguage = language;
+      const plan = deps.voice?.plan(spoken, speak, language) ?? null;
       deps.voice?.interrupt();
       speechCursors.clear();
       const requestId = uuid();
@@ -592,6 +602,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
       };
       const assistant = newAssistant(requestId, created, { request: snapshot });
       requestSession.set(requestId, sessionId);
+      requestLanguage.set(requestId, language);
       patchChat(sessionId, (chat) => ({
         ...chat,
         items: [...chat.items, user, assistant],
@@ -610,6 +621,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           content: snapshot.content,
           sessionId,
           stream: true,
+          language,
           ...(spoken ? { voice: true } : {}),
           ...(plan?.serverSpeech ? { speak: true, speech: plan.serverSpeech } : {}),
           ...(snapshot.tier === "auto" ? {} : { tier: snapshot.tier }),
@@ -681,7 +693,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
       const text = parts.join(" ").trim();
       if (text === "") return;
       cursor.spoken = true;
-      deps.voice?.speakMore(text);
+      deps.voice?.speakMore(text, requestLanguage.get(requestId));
     };
 
     const thinkingSupported = () => {
@@ -923,7 +935,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
         return ok;
       },
 
-      sendSpoken(text) {
+      sendSpoken(text, language) {
         const state = get();
         const content = text.trim();
         if (!state.online || content === "") return false;
@@ -931,6 +943,8 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           state.activeId,
           { content, attachments: [], tier: state.tier, thinking: false },
           true,
+          false,
+          language,
         );
       },
 
@@ -976,7 +990,10 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           ...current,
           items: [...current.items.slice(0, index - (drop - 1)), ...current.items.slice(index + 1)],
         }));
-        if (item.requestId) requestSession.delete(item.requestId);
+        if (item.requestId) {
+          requestSession.delete(item.requestId);
+          requestLanguage.delete(item.requestId);
+        }
         return dispatch(sessionId, snapshot);
       },
 
@@ -1088,7 +1105,10 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           };
         });
         for (const [requestId, id] of requestSession) {
-          if (id === sessionId) requestSession.delete(requestId);
+          if (id === sessionId) {
+            requestSession.delete(requestId);
+            requestLanguage.delete(requestId);
+          }
         }
         if (wasActive) get().newChat();
       },

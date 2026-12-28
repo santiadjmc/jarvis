@@ -6,6 +6,8 @@ import { event } from "./awarenessHarness";
 import { testKey } from "./authHelpers";
 import { getDb } from "../db/connection";
 
+process.env.JARVIS_QUIET_HOURS = "off";
+
 let rig: Rig;
 
 before(async () => {

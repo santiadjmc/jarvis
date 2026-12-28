@@ -16,13 +16,16 @@ use crate::state::AppState;
 use crate::tray;
 
 use super::capture::{AudioError, Capture, ErrorSink, FrameSink};
+use super::choice;
 use super::controller::{
-    Controller, Deps, Engines, Event, Hardware, Mic, Msg, Out, Speaker, StateInfo, TransportSource,
-    WakeDetector,
+    Controller, Deps, Engines, Event, Hardware, Mic, Msg, Out, Speaker, StateInfo, SynthJob,
+    TransportSource, WakeDetector,
 };
+use super::espeak;
 use super::gpu::{self, Choice};
+use super::lang::Lang;
 use super::local::{self, SttEngine, Transcribe, TtsEngine, Wake};
-use super::models::{self, ModelStore};
+use super::models::{self, ModelStore, Voicing};
 use super::pcm::wav_bytes;
 use super::playback::{DrainSink, Player};
 use super::router::{Armed, PressAction, SummonRouter, TalkRouter};
@@ -95,11 +98,15 @@ impl WakeDetector for RealWake {
 }
 
 type Slot<T> = Mutex<Option<(String, T)>>;
+type TtsKey = (String, Option<Voicing>);
+
+const CPU_TTS_SLOTS: usize = 2;
+const RELEASE_WAIT: Duration = Duration::from_secs(4);
 
 struct Caches {
     store: Arc<ModelStore>,
     stt: Slot<SttEngine>,
-    tts: Slot<Arc<TtsEngine>>,
+    tts: Mutex<Vec<(TtsKey, Arc<TtsEngine>)>>,
     wake: Mutex<Option<Arc<Wake>>>,
     warming: AtomicBool,
     note: Mutex<Option<String>>,
@@ -107,17 +114,39 @@ struct Caches {
 
 pub struct RealEngines(Arc<Caches>);
 
+fn wait_released<T>(items: impl IntoIterator<Item = Arc<T>>, wait: Duration) {
+    let deadline = std::time::Instant::now() + wait;
+    for item in items {
+        while Arc::strong_count(&item) > 1 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(item);
+    }
+}
+
+fn voicing_for(id: &str, lang: Lang, voice: i32) -> Option<Voicing> {
+    let spec = models::spec(id)?;
+    (spec.languages.len() > 1).then(|| {
+        let name = usize::try_from(voice)
+            .ok()
+            .and_then(|index| spec.voices.get(index).copied())
+            .unwrap_or("");
+        models::voicing(lang, name)
+    })
+}
+
 impl Caches {
     fn stt_engine(&self, id: &str, language: Option<&str>) -> Result<SttEngine, String> {
+        let key = format!("{id}:{}", language.unwrap_or(""));
         let mut slot = self.stt.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((loaded, engine)) = slot.as_ref() {
-            if loaded == id {
+            if *loaded == key {
                 return Ok(engine.clone());
             }
         }
         let spec = models::spec(id).ok_or("unknown speech model")?;
         let engine = local::load_stt(spec, &self.store.dir(id), language)?;
-        *slot = Some((id.to_string(), engine.clone()));
+        *slot = Some((key, engine.clone()));
         Ok(engine)
     }
 
@@ -125,32 +154,50 @@ impl Caches {
         *self.note.lock().unwrap_or_else(|e| e.into_inner()) = Some(note.into());
     }
 
-    fn tts_engine(&self, id: &str, device: SpeechDevice) -> Result<Arc<TtsEngine>, String> {
-        let mut slot = self.tts.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((loaded, engine)) = slot.as_ref() {
-            if loaded == id && engine.device == device {
-                return Ok(engine.clone());
-            }
+    fn tts_engine(
+        &self,
+        id: &str,
+        device: SpeechDevice,
+        voicing: Option<Voicing>,
+    ) -> Result<Arc<TtsEngine>, String> {
+        let key = (id.to_string(), voicing);
+        let mut slots = self.tts.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(index) = slots
+            .iter()
+            .position(|(held, engine)| *held == key && engine.device == device)
+        {
+            let found = slots.remove(index);
+            let engine = found.1.clone();
+            slots.push(found);
+            return Ok(engine);
         }
         let spec = models::spec(id).ok_or("unknown voice")?;
         let dir = self.store.dir(id);
+        let data = espeak::shared(self.store.root(), &dir)?;
         let started = std::time::Instant::now();
         let engine = match gpu::choose(device, self.store.root()) {
             Choice::Cpu(note) => {
                 if let Some(note) = note {
                     self.say(note);
                 }
-                local::load_tts(spec, &dir, "cpu", device)?
+                local::load_tts(spec, &dir, "cpu", device, voicing, &data)?
             }
-            Choice::Gpu => self.load_on_gpu(spec, &dir, device)?,
+            Choice::Gpu => {
+                wait_released(slots.drain(..).map(|(_, engine)| engine), RELEASE_WAIT);
+                self.load_on_gpu(spec, &dir, device, voicing, &data)?
+            }
         };
         log::info!(
-            "voice: speech runs on {} for {id}, loaded in {} ms",
+            "voice: speech runs on {} for {id} ({voicing:?}), loaded in {} ms",
             engine.provider,
             started.elapsed().as_millis()
         );
         let engine = Arc::new(engine);
-        *slot = Some((id.to_string(), engine.clone()));
+        slots.retain(|(held, _)| *held != key);
+        slots.push((key, engine.clone()));
+        while slots.len() > CPU_TTS_SLOTS {
+            slots.remove(0);
+        }
         Ok(engine)
     }
 
@@ -159,9 +206,11 @@ impl Caches {
         spec: &models::Spec,
         dir: &std::path::Path,
         device: SpeechDevice,
+        voicing: Option<Voicing>,
+        data: &std::path::Path,
     ) -> Result<TtsEngine, String> {
         gpu::mark_pending(self.store.root());
-        let loaded = local::load_tts(spec, dir, "cuda", device).and_then(|engine| {
+        let loaded = local::load_tts(spec, dir, "cuda", device, voicing, data).and_then(|engine| {
             engine
                 .synth("Ready.", 0, 1.0)
                 .map(|_| engine)
@@ -173,7 +222,7 @@ impl Caches {
             Err(error) => {
                 log::warn!("voice: GPU speech failed ({error}), using the CPU");
                 self.say("GPU speech could not start, so the CPU is speaking.");
-                local::load_tts(spec, dir, "cpu", device)
+                local::load_tts(spec, dir, "cpu", device, voicing, data)
             }
         }
     }
@@ -194,7 +243,7 @@ impl RealEngines {
         Self(Arc::new(Caches {
             store,
             stt: Mutex::new(None),
-            tts: Mutex::new(None),
+            tts: Mutex::new(Vec::new()),
             wake: Mutex::new(None),
             warming: AtomicBool::new(false),
             note: Mutex::new(None),
@@ -210,15 +259,19 @@ impl RealEngines {
 
     pub fn forget(&self, id: &str) {
         let mut stt = self.0.stt.lock().unwrap_or_else(|e| e.into_inner());
-        if stt.as_ref().is_some_and(|(loaded, _)| loaded == id) {
+        if stt
+            .as_ref()
+            .is_some_and(|(loaded, _)| loaded.split(':').next() == Some(id))
+        {
             *stt = None;
         }
         drop(stt);
         let mut tts = self.0.tts.lock().unwrap_or_else(|e| e.into_inner());
-        if tts.as_ref().is_some_and(|(loaded, _)| loaded == id) {
-            *tts = None;
-        }
+        let (gone, kept): (Vec<_>, Vec<_>) =
+            tts.drain(..).partition(|((loaded, _), _)| loaded == id);
+        *tts = kept;
         drop(tts);
+        wait_released(gone.into_iter().map(|(_, engine)| engine), RELEASE_WAIT);
         if id == "kws-zipformer" {
             *self.0.wake.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
@@ -230,8 +283,13 @@ impl Engines for RealEngines {
         self.0.store.is_installed(id)
     }
 
-    fn stt_session(&self, id: &str, language: Option<&str>) -> Result<Box<dyn Transcribe>, String> {
-        Ok(self.0.stt_engine(id, language)?.session())
+    fn stt_session(
+        &self,
+        id: &str,
+        language: Option<&str>,
+        previous: Lang,
+    ) -> Result<Box<dyn Transcribe>, String> {
+        Ok(self.0.stt_engine(id, language)?.session(previous))
     }
 
     fn tts_installed(&self, id: &str) -> bool {
@@ -242,18 +300,25 @@ impl Engines for RealEngines {
         self.0.note.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
-    fn synth(
-        &self,
-        id: &str,
-        text: &str,
-        voice: i32,
-        device: SpeechDevice,
-    ) -> Result<(Vec<f32>, u32), String> {
-        let engine = self.0.tts_engine(id, device)?;
+    fn synth(&self, job: &SynthJob<'_>) -> Result<(Vec<f32>, u32), String> {
+        let voicing = voicing_for(job.id, job.lang, job.voice);
+        let engine = self.0.tts_engine(job.id, job.device, voicing)?;
         engine
-            .synth(text, voice, 1.0)
+            .synth(job.text, job.voice, 1.0)
             .map(|samples| (samples, engine.sample_rate))
             .ok_or_else(|| "the voice could not speak that".to_string())
+    }
+
+    fn warm(&self, job: &SynthJob<'_>) {
+        let voicing = voicing_for(job.id, job.lang, job.voice);
+        let caches = self.0.clone();
+        let id = job.id.to_string();
+        let device = job.device;
+        std::thread::spawn(move || {
+            if let Err(error) = caches.tts_engine(&id, device, voicing) {
+                log::warn!("voice: could not get {id} ready: {error}");
+            }
+        });
     }
 
     fn wake_installed(&self) -> bool {
@@ -279,7 +344,12 @@ impl Engines for RealEngines {
         }
         let caches = self.0.clone();
         let stt = settings.local_stt.clone();
-        let tts = settings.local_tts.clone();
+        let store = caches.store.clone();
+        let picks: Vec<(String, Lang, i32)> =
+            match choice::pick(settings, Lang::En, |id| store.is_installed(id)) {
+                choice::Pick::Ready(chosen) => vec![(chosen.model, Lang::En, chosen.voice)],
+                choice::Pick::Missing(_) => Vec::new(),
+            };
         let device = settings.speech_device;
         let language = settings.language.clone();
         std::thread::spawn(move || {
@@ -289,8 +359,12 @@ impl Engines for RealEngines {
                     log::warn!("voice: could not load {stt}: {error}");
                 }
             }
-            if caches.store.is_installed(&tts) {
-                if let Err(error) = caches.tts_engine(&tts, device) {
+            for (tts, lang, voice) in picks {
+                if !caches.store.is_installed(&tts) {
+                    continue;
+                }
+                let voicing = voicing_for(&tts, lang, voice);
+                if let Err(error) = caches.tts_engine(&tts, device, voicing) {
                     log::warn!("voice: could not load {tts}: {error}");
                 }
             }
@@ -624,5 +698,35 @@ impl VoiceService {
             PressAction::BeginTalk => self.send(Msg::Press(PressAction::BeginTalk)),
             PressAction::EndTalk => self.send(Msg::Press(PressAction::EndTalk)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_engine_still_in_use_is_waited_for_before_it_is_dropped() {
+        let engine = Arc::new(7u8);
+        let user = engine.clone();
+        let started = std::time::Instant::now();
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(user);
+        });
+        let probe = Arc::downgrade(&engine);
+        wait_released([engine], Duration::from_secs(3));
+        assert!(started.elapsed() >= Duration::from_millis(140));
+        assert!(probe.upgrade().is_none());
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn the_wait_gives_up_after_the_limit() {
+        let engine = Arc::new(1u8);
+        let _held = engine.clone();
+        let started = std::time::Instant::now();
+        wait_released([engine], Duration::from_millis(100));
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

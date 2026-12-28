@@ -32,6 +32,17 @@ impl Out for FakeOut {
 }
 
 impl FakeOut {
+    fn languages(&self) -> Vec<Lang> {
+        self.events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                Event::Final { language, .. } => Some(*language),
+                _ => None,
+            })
+            .collect()
+    }
     fn finals(&self) -> Vec<(String, Source)> {
         self.events
             .lock()
@@ -170,6 +181,7 @@ struct FakeTranscribe {
     words: Vec<&'static str>,
     heard: usize,
     pushes: Arc<AtomicUsize>,
+    lang: Option<Lang>,
 }
 
 impl Transcribe for FakeTranscribe {
@@ -184,6 +196,9 @@ impl Transcribe for FakeTranscribe {
     }
     fn finish(&mut self) -> Result<String, String> {
         Ok(self.words.join(" "))
+    }
+    fn language(&self) -> Option<Lang> {
+        self.lang
     }
 }
 
@@ -201,6 +216,11 @@ struct FakeEngines {
     wake: AtomicBool,
     sessions: AtomicUsize,
     synths: Mutex<Vec<String>>,
+    picks: Mutex<Vec<(String, i32, Lang)>>,
+    warmed: Mutex<Vec<(String, i32, Lang)>>,
+    previous: Mutex<Vec<Lang>>,
+    heard: Mutex<Option<Lang>>,
+    installed: Mutex<Vec<String>>,
     pushes: Arc<AtomicUsize>,
     reply: Mutex<Vec<&'static str>>,
 }
@@ -209,26 +229,38 @@ impl Engines for FakeEngines {
     fn stt_installed(&self, _id: &str) -> bool {
         self.stt.load(Ordering::SeqCst)
     }
-    fn stt_session(&self, _id: &str, _lang: Option<&str>) -> Result<Box<dyn Transcribe>, String> {
+    fn stt_session(
+        &self,
+        _id: &str,
+        _lang: Option<&str>,
+        previous: Lang,
+    ) -> Result<Box<dyn Transcribe>, String> {
         self.sessions.fetch_add(1, Ordering::SeqCst);
+        self.previous.lock().unwrap().push(previous);
         Ok(Box::new(FakeTranscribe {
             words: self.reply.lock().unwrap().clone(),
             heard: 0,
             pushes: self.pushes.clone(),
+            lang: *self.heard.lock().unwrap(),
         }))
     }
-    fn tts_installed(&self, _id: &str) -> bool {
-        self.tts.load(Ordering::SeqCst)
+    fn tts_installed(&self, id: &str) -> bool {
+        let extra = self.installed.lock().unwrap();
+        self.tts.load(Ordering::SeqCst) && (extra.is_empty() || extra.iter().any(|held| held == id))
     }
-    fn synth(
-        &self,
-        _id: &str,
-        text: &str,
-        _voice: i32,
-        _device: SpeechDevice,
-    ) -> Result<(Vec<f32>, u32), String> {
-        self.synths.lock().unwrap().push(text.to_string());
+    fn synth(&self, job: &SynthJob<'_>) -> Result<(Vec<f32>, u32), String> {
+        self.synths.lock().unwrap().push(job.text.to_string());
+        self.picks
+            .lock()
+            .unwrap()
+            .push((job.id.to_string(), job.voice, job.lang));
         Ok((vec![0.2; 2205], 22050))
+    }
+    fn warm(&self, job: &SynthJob<'_>) {
+        self.warmed
+            .lock()
+            .unwrap()
+            .push((job.id.to_string(), job.voice, job.lang));
     }
     fn wake_installed(&self) -> bool {
         self.wake.load(Ordering::SeqCst)
@@ -264,6 +296,11 @@ fn rig() -> Rig {
         wake: AtomicBool::new(true),
         sessions: AtomicUsize::new(0),
         synths: Mutex::new(Vec::new()),
+        picks: Mutex::new(Vec::new()),
+        warmed: Mutex::new(Vec::new()),
+        previous: Mutex::new(Vec::new()),
+        heard: Mutex::new(None),
+        installed: Mutex::new(Vec::new()),
         pushes: Arc::new(AtomicUsize::new(0)),
         reply: Mutex::new(vec!["what", "time", "is", "it"]),
     });
@@ -657,6 +694,7 @@ fn a_long_first_sentence_starts_playing_after_its_first_phrase() {
     rig.settings(|_| {});
     rig.controller.handle(Msg::Speak {
         text: "Good evening, sir, I have checked your calendar, and you have two meetings. Shall I read them?".into(),
+        language: None,
     });
     rig.pump_until_idle_speaking();
     assert_eq!(
@@ -676,9 +714,11 @@ fn more_text_is_spoken_after_the_current_speech_and_never_twice() {
     rig.settings(|_| {});
     rig.controller.handle(Msg::Speak {
         text: "Checking that now, sir.".into(),
+        language: None,
     });
     rig.controller.handle(Msg::SpeakMore {
         text: "Your next meeting is at nine.".into(),
+        language: None,
     });
     for _ in 0..4 {
         rig.pump_until_idle_speaking();
@@ -699,9 +739,11 @@ fn stopping_clears_text_that_was_waiting_to_be_spoken() {
     rig.settings(|_| {});
     rig.controller.handle(Msg::Speak {
         text: "First part.".into(),
+        language: None,
     });
     rig.controller.handle(Msg::SpeakMore {
         text: "Second part.".into(),
+        language: None,
     });
     rig.controller.handle(Msg::StopSpeaking);
     for _ in 0..4 {
@@ -734,6 +776,7 @@ fn local_replies_are_synthesised_sentence_by_sentence() {
     rig.settings(|_| {});
     rig.controller.handle(Msg::Speak {
         text: "It is noon. Lunch time!".into(),
+        language: None,
     });
     assert_eq!(rig.controller.phase(), Phase::Speaking);
     rig.pump_until_idle_speaking();
@@ -773,6 +816,7 @@ fn finishing_playback_returns_to_rest() {
     rig.settings(wake_on);
     rig.controller.handle(Msg::Speak {
         text: "Hello there.".into(),
+        language: None,
     });
     rig.pump_until_idle_speaking();
     assert_eq!(rig.controller.phase(), Phase::Armed);
@@ -788,6 +832,7 @@ fn server_replies_go_through_a_tts_request_and_play_the_streamed_pcm() {
     });
     rig.controller.handle(Msg::Speak {
         text: "Hello there".into(),
+        language: None,
     });
     let request = rig.sent()[0].clone();
     assert_eq!(request["type"], "tts_request");
@@ -842,6 +887,7 @@ fn the_wake_word_interrupts_speech_and_starts_listening() {
     });
     rig.controller.handle(Msg::Speak {
         text: "A long answer".into(),
+        language: None,
     });
     let id = rig.sent()[0]["requestId"].as_str().unwrap().to_string();
     rig.controller.handle(Msg::Server(ServerMsg::TtsStart {
@@ -870,6 +916,7 @@ fn push_to_talk_interrupts_local_speech() {
     rig.settings(|_| {});
     rig.controller.handle(Msg::Speak {
         text: "One. Two. Three. Four.".into(),
+        language: None,
     });
     rig.controller.handle(Msg::Arm);
     rig.controller.handle(Msg::Press(PressAction::BeginTalk));
@@ -888,6 +935,7 @@ fn stopping_speech_cancels_the_server_request_once() {
     rig.settings(|s| s.location = Location::Server);
     rig.controller.handle(Msg::Speak {
         text: "Hi there".into(),
+        language: None,
     });
     rig.controller.handle(Msg::StopSpeaking);
     rig.controller.handle(Msg::StopSpeaking);
@@ -1020,6 +1068,7 @@ fn a_failing_speaker_is_retried_and_then_reported() {
     rig.settings(|_| {});
     rig.controller.handle(Msg::Speak {
         text: "Hello there.".into(),
+        language: None,
     });
     rig.pump();
     assert_eq!(rig.engines.synths.lock().unwrap().len(), 1);
@@ -1048,6 +1097,7 @@ fn a_speaker_error_after_the_last_sample_counts_as_finished_not_failed() {
     rig.settings(|_| {});
     rig.controller.handle(Msg::Speak {
         text: "Hello there.".into(),
+        language: None,
     });
     rig.pump();
     rig.hw.speaker.queue_empty.store(true, Ordering::SeqCst);
@@ -1087,6 +1137,7 @@ fn the_core_gets_mic_levels_while_listening_and_speaker_levels_while_speaking() 
     rig.controller.handle(Msg::Cancel);
     rig.controller.handle(Msg::Speak {
         text: "Hello.".into(),
+        language: None,
     });
     *rig.hw.speaker.level.lock().unwrap() = 0.7;
     rig.controller.handle(Msg::Tick);
@@ -1237,4 +1288,236 @@ fn a_stuck_transcription_times_out() {
     rig.controller.handle(Msg::Tick);
     assert!(rig.out.notices().contains(&"stt_timeout".to_string()));
     assert_eq!(rig.controller.phase(), Phase::Off);
+}
+
+fn talk_turn(rig: &mut Rig) {
+    rig.controller.handle(Msg::Arm);
+    rig.controller.handle(Msg::Press(PressAction::BeginTalk));
+    rig.frames(&loud(), 5);
+    rig.controller.handle(Msg::Press(PressAction::EndTalk));
+    rig.pump();
+}
+
+#[test]
+fn the_language_the_recognizer_heard_rides_on_the_final_transcript() {
+    let mut rig = rig();
+    *rig.engines.reply.lock().unwrap() = vec!["apaga", "las", "luces"];
+    *rig.engines.heard.lock().unwrap() = Some(Lang::Es);
+    rig.settings(|_| {});
+    talk_turn(&mut rig);
+    assert_eq!(rig.out.languages(), vec![Lang::Es]);
+    assert_eq!(rig.out.finals()[0].0, "apaga las luces");
+}
+
+#[test]
+fn an_unsure_recognizer_falls_back_to_the_text_then_the_previous_turn_then_english() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    *rig.engines.reply.lock().unwrap() = vec!["ok"];
+    talk_turn(&mut rig);
+    assert_eq!(rig.out.languages(), vec![Lang::En]);
+    *rig.engines.reply.lock().unwrap() = vec!["hola", "qué", "hora", "es"];
+    talk_turn(&mut rig);
+    assert_eq!(rig.out.languages(), vec![Lang::En, Lang::Es]);
+    *rig.engines.reply.lock().unwrap() = vec!["ok"];
+    talk_turn(&mut rig);
+    assert_eq!(rig.out.languages(), vec![Lang::En, Lang::Es, Lang::Es]);
+    assert_eq!(
+        *rig.engines.previous.lock().unwrap(),
+        vec![Lang::En, Lang::En, Lang::Es]
+    );
+}
+
+#[test]
+fn a_spanish_reply_is_spoken_with_the_spanish_voice_of_the_multilingual_model() {
+    let mut rig = rig();
+    rig.settings(|s| {
+        s.local_tts = "kokoro-en-fp32".into();
+        s.local_tts_voice = 9;
+    });
+    rig.controller.handle(Msg::Speak {
+        text: "Claro, señor, apago las luces.".into(),
+        language: Some(Lang::Es),
+    });
+    rig.pump_until_idle_speaking();
+    assert_eq!(
+        *rig.engines.picks.lock().unwrap(),
+        vec![("kokoro-multi-fp32".to_string(), 29, Lang::Es)]
+    );
+}
+
+#[test]
+fn an_english_reply_keeps_the_chosen_english_voice() {
+    let mut rig = rig();
+    rig.settings(|s| {
+        s.local_tts = "kokoro-en-fp32".into();
+        s.local_tts_voice = 9;
+    });
+    rig.controller.handle(Msg::Speak {
+        text: "Right away, sir.".into(),
+        language: Some(Lang::En),
+    });
+    rig.pump_until_idle_speaking();
+    assert_eq!(
+        *rig.engines.picks.lock().unwrap(),
+        vec![("kokoro-en-fp32".to_string(), 9, Lang::En)]
+    );
+}
+
+#[test]
+fn on_the_multilingual_model_each_language_gets_its_own_voice_setting() {
+    let mut rig = rig();
+    rig.settings(|s| {
+        s.local_tts = "kokoro-multi-fp32".into();
+        s.english_voice = "am_adam".into();
+        s.spanish_voice = "ef_dora".into();
+    });
+    rig.controller.handle(Msg::Speak {
+        text: "Right away, sir.".into(),
+        language: Some(Lang::En),
+    });
+    rig.pump_until_idle_speaking();
+    rig.controller.handle(Msg::Speak {
+        text: "Enseguida, señor.".into(),
+        language: Some(Lang::Es),
+    });
+    rig.pump_until_idle_speaking();
+    assert_eq!(
+        *rig.engines.picks.lock().unwrap(),
+        vec![
+            ("kokoro-multi-fp32".to_string(), 11, Lang::En),
+            ("kokoro-multi-fp32".to_string(), 28, Lang::Es)
+        ]
+    );
+}
+
+#[test]
+fn a_reply_without_a_language_is_detected_from_its_text() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Speak {
+        text: "Apaga las luces de la sala, por favor.".into(),
+        language: None,
+    });
+    rig.pump_until_idle_speaking();
+    rig.controller.handle(Msg::Speak {
+        text: "Open the calendar and tell me the time.".into(),
+        language: None,
+    });
+    rig.pump_until_idle_speaking();
+    let langs: Vec<Lang> = rig
+        .engines
+        .picks
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|p| p.2)
+        .collect();
+    assert_eq!(langs, vec![Lang::Es, Lang::En]);
+}
+
+#[test]
+fn a_spanish_reply_without_the_multilingual_model_shows_one_notice_and_keeps_speaking() {
+    let mut rig = rig();
+    *rig.engines.installed.lock().unwrap() = vec!["piper-lessac".to_string()];
+    rig.settings(|_| {});
+    for _ in 0..2 {
+        rig.controller.handle(Msg::Speak {
+            text: "Claro, señor.".into(),
+            language: Some(Lang::Es),
+        });
+        rig.pump_until_idle_speaking();
+    }
+    let notices = rig.out.notices();
+    assert_eq!(
+        notices
+            .iter()
+            .filter(|code| code.as_str() == "language_model_missing")
+            .count(),
+        1
+    );
+    let picks = rig.engines.picks.lock().unwrap().clone();
+    assert_eq!(picks.len(), 2);
+    assert!(picks.iter().all(|p| p.0 == "piper-lessac"));
+}
+
+#[test]
+fn more_text_of_a_reply_keeps_the_language_of_the_first_part() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Speak {
+        text: "Claro, señor, ahora mismo.".into(),
+        language: Some(Lang::Es),
+    });
+    rig.controller.handle(Msg::SpeakMore {
+        text: "Open the file informe final.".into(),
+        language: Some(Lang::Es),
+    });
+    for _ in 0..4 {
+        rig.pump_until_idle_speaking();
+    }
+    let langs: Vec<Lang> = rig
+        .engines
+        .picks
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|p| p.2)
+        .collect();
+    assert!(!langs.is_empty());
+    assert!(langs.iter().all(|lang| *lang == Lang::Es));
+}
+
+#[test]
+fn server_speech_asks_for_the_language_of_the_reply() {
+    let mut rig = rig();
+    rig.settings(|s| s.location = Location::Server);
+    rig.controller.handle(Msg::Speak {
+        text: "Claro, señor.".into(),
+        language: Some(Lang::Es),
+    });
+    let sent = rig.sent();
+    let request = sent
+        .iter()
+        .find(|m| m["type"] == "tts_request")
+        .expect("a tts request");
+    assert_eq!(request["language"], "es");
+}
+
+#[test]
+fn hearing_spanish_gets_the_spanish_voice_ready_before_the_reply() {
+    let mut rig = rig();
+    *rig.engines.reply.lock().unwrap() = vec!["apaga", "las", "luces"];
+    *rig.engines.heard.lock().unwrap() = Some(Lang::Es);
+    rig.settings(|_| {});
+    talk_turn(&mut rig);
+    assert_eq!(
+        *rig.engines.warmed.lock().unwrap(),
+        vec![("kokoro-multi-fp32".to_string(), 29, Lang::Es)]
+    );
+}
+
+#[test]
+fn hearing_english_warms_the_chosen_english_voice() {
+    let mut rig = rig();
+    rig.settings(|s| {
+        s.local_tts = "kokoro-en-fp32".into();
+        s.local_tts_voice = 9;
+    });
+    talk_turn(&mut rig);
+    assert_eq!(
+        *rig.engines.warmed.lock().unwrap(),
+        vec![("kokoro-en-fp32".to_string(), 9, Lang::En)]
+    );
+}
+
+#[test]
+fn a_missing_multilingual_voice_is_not_warmed() {
+    let mut rig = rig();
+    *rig.engines.heard.lock().unwrap() = Some(Lang::Es);
+    *rig.engines.reply.lock().unwrap() = vec!["hola", "qué", "hora", "es"];
+    *rig.engines.installed.lock().unwrap() = vec!["piper-lessac".to_string()];
+    rig.settings(|_| {});
+    talk_turn(&mut rig);
+    assert!(rig.engines.warmed.lock().unwrap().is_empty());
 }

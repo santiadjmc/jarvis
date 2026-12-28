@@ -1,7 +1,7 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use sherpa_onnx::{
     GenerationConfig, KeywordSpotter, KeywordSpotterConfig, OfflineRecognizer,
@@ -10,7 +10,8 @@ use sherpa_onnx::{
     OnlineStream,
 };
 
-use super::models::{find_file, Family, Spec};
+use super::lang::{self, Lang};
+use super::models::{find_file, Family, Spec, Voicing};
 use super::pcm::{i16_to_f32, TARGET_RATE};
 use super::settings::SpeechDevice;
 
@@ -56,12 +57,80 @@ pub fn tidy(text: &str) -> String {
 pub trait Transcribe: Send {
     fn push(&mut self, samples: &[i16]) -> Option<String>;
     fn finish(&mut self) -> Result<String, String>;
+    fn language(&self) -> Option<Lang> {
+        None
+    }
+}
+
+pub struct AutoWhisper {
+    auto: Arc<OfflineRecognizer>,
+    dir: PathBuf,
+    forced: Mutex<HashMap<Lang, Arc<OfflineRecognizer>>>,
 }
 
 #[derive(Clone)]
 pub enum SttEngine {
     Streaming(Arc<OnlineRecognizer>),
-    Offline(Arc<OfflineRecognizer>),
+    Offline(Arc<OfflineRecognizer>, Option<Lang>),
+    Auto(Arc<AutoWhisper>),
+}
+
+fn whisper_recognizer(dir: &Path, language: &str) -> Result<OfflineRecognizer, String> {
+    let mut config = OfflineRecognizerConfig::default();
+    config.model_config.whisper.encoder = Some(need(dir, "encoder", "onnx", true)?);
+    config.model_config.whisper.decoder = Some(need(dir, "decoder", "onnx", true)?);
+    config.model_config.whisper.language = Some(language.to_string());
+    config.model_config.whisper.task = Some("transcribe".into());
+    config.model_config.whisper.tail_paddings = 300;
+    config.model_config.tokens = Some(need(dir, "tokens", "txt", false)?);
+    config.model_config.num_threads = threads();
+    config.decoding_method = Some("greedy_search".into());
+    OfflineRecognizer::create(&config)
+        .ok_or_else(|| "the speech model could not be loaded".to_string())
+}
+
+fn decode(recognizer: &OfflineRecognizer, samples: &[f32]) -> String {
+    let stream = recognizer.create_stream();
+    stream.accept_waveform(TARGET_RATE as i32, samples);
+    recognizer.decode(&stream);
+    stream
+        .get_result()
+        .map(|r| r.text.trim().to_string())
+        .unwrap_or_default()
+}
+
+impl AutoWhisper {
+    fn forced(&self, lang: Lang) -> Result<Arc<OfflineRecognizer>, String> {
+        let mut map = self.forced.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(found) = map.get(&lang) {
+            return Ok(found.clone());
+        }
+        let built = Arc::new(whisper_recognizer(&self.dir, lang.code())?);
+        map.insert(lang, built.clone());
+        Ok(built)
+    }
+
+    fn redo(&self, samples: &[f32], previous: Lang) -> Option<(String, Lang)> {
+        let mut best: Option<(String, Lang, usize)> = None;
+        for candidate in Lang::ALL {
+            let Ok(recognizer) = self.forced(candidate) else {
+                continue;
+            };
+            let text = decode(&recognizer, samples);
+            let score = lang::score(&text, candidate);
+            let better = match &best {
+                None => true,
+                Some((_, held, held_score)) => {
+                    score > *held_score
+                        || (score == *held_score && candidate == previous && *held != previous)
+                }
+            };
+            if better {
+                best = Some((text, candidate, score));
+            }
+        }
+        best.map(|(text, language, _)| (text, language))
+    }
 }
 
 pub fn load_stt(spec: &Spec, dir: &Path, language: Option<&str>) -> Result<SttEngine, String> {
@@ -81,33 +150,42 @@ pub fn load_stt(spec: &Spec, dir: &Path, language: Option<&str>) -> Result<SttEn
                 .ok_or_else(|| "the speech model could not be loaded".to_string())
         }
         Family::Whisper => {
-            let mut config = OfflineRecognizerConfig::default();
-            config.model_config.whisper.encoder = Some(need(dir, "encoder", "onnx", true)?);
-            config.model_config.whisper.decoder = Some(need(dir, "decoder", "onnx", true)?);
-            config.model_config.whisper.language = Some(language.unwrap_or("en").to_string());
-            config.model_config.whisper.task = Some("transcribe".into());
-            config.model_config.whisper.tail_paddings = 300;
-            config.model_config.tokens = Some(tokens);
-            config.model_config.num_threads = threads();
-            config.decoding_method = Some("greedy_search".into());
-            OfflineRecognizer::create(&config)
-                .map(|r| SttEngine::Offline(Arc::new(r)))
-                .ok_or_else(|| "the speech model could not be loaded".to_string())
+            let forced = language.and_then(Lang::parse);
+            let multilingual = spec.languages.len() > 1;
+            if multilingual && forced.is_none() {
+                return Ok(SttEngine::Auto(Arc::new(AutoWhisper {
+                    auto: Arc::new(whisper_recognizer(dir, "")?),
+                    dir: dir.to_path_buf(),
+                    forced: Mutex::new(HashMap::new()),
+                })));
+            }
+            let code = forced.map_or("en", Lang::code);
+            whisper_recognizer(dir, code).map(|r| SttEngine::Offline(Arc::new(r), forced))
         }
         _ => Err("that is not a speech to text model".into()),
     }
 }
 
 impl SttEngine {
-    pub fn session(&self) -> Box<dyn Transcribe> {
+    pub fn session(&self, previous: Lang) -> Box<dyn Transcribe> {
         match self {
             Self::Streaming(recognizer) => Box::new(StreamingSession {
                 stream: recognizer.create_stream(),
                 recognizer: recognizer.clone(),
                 last: String::new(),
             }),
-            Self::Offline(recognizer) => Box::new(OfflineSession {
+            Self::Offline(recognizer, forced) => Box::new(OfflineSession {
                 recognizer: recognizer.clone(),
+                auto: None,
+                previous,
+                language: *forced,
+                samples: Vec::new(),
+            }),
+            Self::Auto(auto) => Box::new(OfflineSession {
+                recognizer: auto.auto.clone(),
+                auto: Some(auto.clone()),
+                previous,
+                language: None,
                 samples: Vec::new(),
             }),
         }
@@ -160,6 +238,9 @@ impl Transcribe for StreamingSession {
 
 struct OfflineSession {
     recognizer: Arc<OfflineRecognizer>,
+    auto: Option<Arc<AutoWhisper>>,
+    previous: Lang,
+    language: Option<Lang>,
     samples: Vec<f32>,
 }
 
@@ -173,13 +254,22 @@ impl Transcribe for OfflineSession {
         if self.samples.len() < (TARGET_RATE as usize) / 10 {
             return Ok(String::new());
         }
-        let stream = self.recognizer.create_stream();
-        stream.accept_waveform(TARGET_RATE as i32, &self.samples);
-        self.recognizer.decode(&stream);
-        Ok(stream
-            .get_result()
-            .map(|r| r.text.trim().to_string())
-            .unwrap_or_default())
+        let text = decode(&self.recognizer, &self.samples);
+        let Some(auto) = self.auto.clone() else {
+            return Ok(text);
+        };
+        if lang::foreign_script(&text) {
+            if let Some((retried, language)) = auto.redo(&self.samples, self.previous) {
+                self.language = Some(language);
+                return Ok(retried);
+            }
+        }
+        self.language = lang::detect(&text);
+        Ok(text)
+    }
+
+    fn language(&self) -> Option<Lang> {
+        self.language
     }
 }
 
@@ -196,10 +286,11 @@ pub fn load_tts(
     dir: &Path,
     provider: &'static str,
     device: SpeechDevice,
+    voicing: Option<Voicing>,
+    data_dir: &Path,
 ) -> Result<TtsEngine, String> {
     let tokens = need(dir, "tokens", "txt", false)?;
-    let data_dir = dir.join("espeak-ng-data");
-    let data = path_string(&data_dir).ok_or("the voice folder has an unreadable name")?;
+    let data = path_string(data_dir).ok_or("the voice folder has an unreadable name")?;
     let mut model = OfflineTtsModelConfig {
         num_threads: threads(),
         provider: Some(provider.to_string()),
@@ -227,6 +318,8 @@ pub fn load_tts(
                 voices: Some(voices),
                 tokens: Some(tokens),
                 data_dir: Some(data),
+                lexicon: voicing.and_then(|v| v.lexicon(dir)),
+                lang: voicing.map(|v| v.espeak().to_string()),
                 ..OfflineTtsKokoroModelConfig::default()
             };
         }

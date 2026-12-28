@@ -492,3 +492,13 @@
 .presence-card--approval:focus-visible {
   box-shadow: 0 0 0 2px var(--alert);
 }
+
+.presence-input__link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

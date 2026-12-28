@@ -10,6 +10,7 @@ import {
   type VoiceSettings,
   type VoiceStateInfo,
 } from "@/lib/voice";
+import type { Language } from "@/lib/language";
 
 export function voiceModel(
   overrides: Partial<VoiceModel> & Pick<VoiceModel, "id" | "kind">,
@@ -93,6 +94,7 @@ export function createFakeVoice(options: FakeVoiceOptions = {}) {
   const events = new Set<(event: VoiceEvent) => void>();
   const progress = new Set<(progress: ModelProgress) => void>();
   const spoken: string[] = [];
+  const spokenLanguages: Array<Language | undefined> = [];
   const meter: boolean[] = [];
   const subscribe =
     <T>(set: Set<(value: T) => void>) =>
@@ -131,11 +133,13 @@ export function createFakeVoice(options: FakeVoiceOptions = {}) {
     listen: vi.fn(async () => undefined),
     finish: vi.fn(async () => undefined),
     presence: vi.fn(async () => undefined),
-    speak: vi.fn(async (text: string) => {
+    speak: vi.fn(async (text: string, language?: Language) => {
       spoken.push(text);
+      spokenLanguages.push(language);
     }),
-    speakMore: vi.fn(async (text: string) => {
+    speakMore: vi.fn(async (text: string, language?: Language) => {
       spoken.push(text);
+      spokenLanguages.push(language);
     }),
     stopSpeaking: vi.fn(async () => undefined),
     cancel: vi.fn(async () => undefined),
@@ -146,6 +150,7 @@ export function createFakeVoice(options: FakeVoiceOptions = {}) {
   return {
     api,
     spoken,
+    spokenLanguages,
     meter,
     emit: (event: VoiceEvent) => events.forEach((handler) => handler(event)),
     emitState: (overrides: Partial<VoiceStateInfo>) =>

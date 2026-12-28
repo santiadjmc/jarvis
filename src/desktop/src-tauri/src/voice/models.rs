@@ -7,6 +7,69 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+use super::lang::Lang;
+
+pub const MULTI_TTS: &str = "kokoro-multi-fp32";
+pub const DEFAULT_ENGLISH_VOICE: &str = "bm_george";
+pub const DEFAULT_SPANISH_VOICE: &str = "em_alex";
+
+pub const KOKORO_MULTI_VOICES: &[&str] = &[
+    "af_alloy",
+    "af_aoede",
+    "af_bella",
+    "af_heart",
+    "af_jessica",
+    "af_kore",
+    "af_nicole",
+    "af_nova",
+    "af_river",
+    "af_sarah",
+    "af_sky",
+    "am_adam",
+    "am_echo",
+    "am_eric",
+    "am_fenrir",
+    "am_liam",
+    "am_michael",
+    "am_onyx",
+    "am_puck",
+    "am_santa",
+    "bf_alice",
+    "bf_emma",
+    "bf_isabella",
+    "bf_lily",
+    "bm_daniel",
+    "bm_fable",
+    "bm_george",
+    "bm_lewis",
+    "ef_dora",
+    "em_alex",
+    "ff_siwis",
+    "hf_alpha",
+    "hf_beta",
+    "hm_omega",
+    "hm_psi",
+    "if_sara",
+    "im_nicola",
+    "jf_alpha",
+    "jf_gongitsune",
+    "jf_nezumi",
+    "jf_tebukuro",
+    "jm_kumo",
+    "pf_dora",
+    "pm_alex",
+    "pm_santa",
+    "zf_xiaobei",
+    "zf_xiaoni",
+    "zf_xiaoxiao",
+    "zf_xiaoyi",
+    "zm_yunjian",
+    "zm_yunxi",
+    "zm_yunxia",
+    "zm_yunyang",
+    "em_santa",
+];
+
 pub const RELEASES: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
 const MARKER: &str = ".ready";
 
@@ -92,6 +155,34 @@ pub const CATALOG: &[Spec] = &[
         voices: &[],
     },
     Spec {
+        id: "whisper-tiny",
+        kind: Kind::Stt,
+        family: Family::Whisper,
+        label: "Whisper tiny (English and Spanish)",
+        detail: "Small and quick. Tells English from Spanish by itself. Text appears when you stop speaking.",
+        tag: "asr-models",
+        archive: "sherpa-onnx-whisper-tiny",
+        size_bytes: 116204861,
+        sha256: "c46116994e539aa165266d96b325252728429c12535eb9d8b6a2b10f129e66b1",
+        languages: &["en", "es"],
+        partials: false,
+        voices: &[],
+    },
+    Spec {
+        id: "whisper-base",
+        kind: Kind::Stt,
+        family: Family::Whisper,
+        label: "Whisper base (English and Spanish)",
+        detail: "More accurate than tiny and still quick. Tells English from Spanish by itself.",
+        tag: "asr-models",
+        archive: "sherpa-onnx-whisper-base",
+        size_bytes: 207557382,
+        sha256: "911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de",
+        languages: &["en", "es"],
+        partials: false,
+        voices: &[],
+    },
+    Spec {
         id: "piper-lessac",
         kind: Kind::Tts,
         family: Family::Piper,
@@ -168,6 +259,20 @@ pub const CATALOG: &[Spec] = &[
         ],
     },
     Spec {
+        id: MULTI_TTS,
+        kind: Kind::Tts,
+        family: Family::Kokoro,
+        label: "Kokoro multilingual (English and Spanish, 54 voices)",
+        detail: "Full precision, fast on a GPU. Speaks English with George and Spanish with Alex, picking the voice for the language of each reply.",
+        tag: "tts-models",
+        archive: "kokoro-multi-lang-v1_0",
+        size_bytes: 349894751,
+        sha256: "554078e536e7f426be00f3bda601307dbc26b3baa3607af962abe61fe167c25c",
+        languages: &["en", "es"],
+        partials: false,
+        voices: KOKORO_MULTI_VOICES,
+    },
+    Spec {
         id: "gpu-cuda13",
         kind: Kind::Runtime,
         family: Family::GpuRuntime,
@@ -199,6 +304,48 @@ pub const CATALOG: &[Spec] = &[
 
 pub fn spec(id: &str) -> Option<&'static Spec> {
     CATALOG.iter().find(|spec| spec.id == id)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Voicing {
+    EnUs,
+    EnGb,
+    Es,
+}
+
+impl Voicing {
+    pub fn espeak(self) -> &'static str {
+        match self {
+            Voicing::EnUs => "en-us",
+            Voicing::EnGb => "en-gb-x-rp",
+            Voicing::Es => "es",
+        }
+    }
+
+    pub fn lexicon(self, dir: &Path) -> Option<String> {
+        let name = match self {
+            Voicing::EnUs => "lexicon-us-en.txt",
+            Voicing::EnGb => "lexicon-gb-en.txt",
+            Voicing::Es => return None,
+        };
+        let path = dir.join(name);
+        path.is_file().then(|| path.to_string_lossy().into_owned())
+    }
+}
+
+pub fn voicing(lang: Lang, voice: &str) -> Voicing {
+    match lang {
+        Lang::Es => Voicing::Es,
+        Lang::En if voice.starts_with('b') => Voicing::EnGb,
+        Lang::En => Voicing::EnUs,
+    }
+}
+
+pub fn voice_sid(spec: &Spec, name: &str) -> Option<i32> {
+    spec.voices
+        .iter()
+        .position(|voice| voice.eq_ignore_ascii_case(name))
+        .map(|index| index as i32)
 }
 
 impl Spec {
@@ -728,6 +875,59 @@ mod tests {
         let fast = spec("kokoro-en-fp32").unwrap();
         assert_eq!(fast.family, Family::Kokoro);
         assert_eq!(fast.archive, "kokoro-en-v0_19");
+    }
+
+    #[test]
+    fn the_multilingual_voice_and_whisper_models_are_pinned() {
+        let multi = spec(MULTI_TTS).unwrap();
+        assert_eq!(multi.family, Family::Kokoro);
+        assert_eq!(multi.archive, "kokoro-multi-lang-v1_0");
+        assert_eq!(multi.size_bytes, 349894751);
+        assert_eq!(
+            multi.sha256,
+            "554078e536e7f426be00f3bda601307dbc26b3baa3607af962abe61fe167c25c"
+        );
+        assert!(multi
+            .url()
+            .ends_with("/tts-models/kokoro-multi-lang-v1_0.tar.bz2"));
+        assert_eq!(multi.languages, &["en", "es"]);
+        for id in ["whisper-tiny", "whisper-base"] {
+            let whisper = spec(id).unwrap();
+            assert_eq!(whisper.family, Family::Whisper);
+            assert_eq!(whisper.languages, &["en", "es"]);
+            assert!(whisper.url().contains("/asr-models/sherpa-onnx-whisper-"));
+        }
+    }
+
+    #[test]
+    fn voice_names_map_to_kokoro_speaker_ids() {
+        let multi = spec(MULTI_TTS).unwrap();
+        assert_eq!(KOKORO_MULTI_VOICES.len(), 54);
+        assert_eq!(voice_sid(multi, DEFAULT_ENGLISH_VOICE), Some(26));
+        assert_eq!(voice_sid(multi, DEFAULT_SPANISH_VOICE), Some(29));
+        assert_eq!(voice_sid(multi, "ef_dora"), Some(28));
+        assert_eq!(voice_sid(multi, "em_santa"), Some(53));
+        assert_eq!(voice_sid(multi, "EM_ALEX"), Some(29));
+        assert_eq!(voice_sid(multi, "nobody"), None);
+    }
+
+    #[test]
+    fn the_voicing_follows_the_language_and_the_voice_accent() {
+        assert_eq!(voicing(Lang::Es, "em_alex"), Voicing::Es);
+        assert_eq!(voicing(Lang::En, "bm_george"), Voicing::EnGb);
+        assert_eq!(voicing(Lang::En, "am_adam"), Voicing::EnUs);
+        assert_eq!(Voicing::Es.espeak(), "es");
+        assert_eq!(Voicing::EnGb.espeak(), "en-gb-x-rp");
+        assert_eq!(Voicing::EnUs.espeak(), "en-us");
+        let root = temp("voicing");
+        fs::write(root.join("lexicon-gb-en.txt"), "x").unwrap();
+        assert!(Voicing::EnGb
+            .lexicon(&root)
+            .unwrap()
+            .ends_with("lexicon-gb-en.txt"));
+        assert!(Voicing::EnUs.lexicon(&root).is_none());
+        assert!(Voicing::Es.lexicon(&root).is_none());
+        fs::remove_dir_all(root).ok();
     }
 
     #[test]

@@ -8,7 +8,7 @@ import conversationManager from "./ConversationManager";
 import promptBuilder, { toolResultFailed } from "./PromptBuilder";
 import modelManager from "./ModelManager";
 import modelRouter, { UnknownModelError, type RouteResult, type RouteTier } from "./ModelRouter";
-import { composeSystemPrompt, defaultSystemPrompt, personaName, spokenModeAddendum, thinkingBridge } from "./persona";
+import { chatLanguage, composeSystemPrompt, defaultSystemPrompt, languageHint, personaName, spokenModeAddendum, thinkingBridge, type ReplyLanguage } from "./persona";
 import streamManager, { isStreamTimeout } from "../server/ws/StreamManager";
 import connectionManager from "../server/ws/ConnectionManager";
 import deviceRegistry from "../server/ws/DeviceRegistry";
@@ -84,6 +84,7 @@ class AIOrchestrator {
     }
 
     private voiceRequests = new Set<string>();
+    private turnLanguages = new Map<string, ReplyLanguage>();
     private speechBuffer = new Map<string, string>();
     private speechSeq = new Map<string, number>();
     private speechTail = new Map<string, Promise<void>>();
@@ -246,6 +247,8 @@ class AIOrchestrator {
             conversationManager.setSystemPrompt(conversation.id, systemPrompt);
         }
 
+        const language = chatLanguage(message.language);
+        if (language) this.turnLanguages.set(requestId, language);
         const spokenTurn = message.voice === true || message.speak === true;
         const voiceTurn = spokenTurn
             ? voiceTurns.begin({
@@ -253,6 +256,7 @@ class AIOrchestrator {
                 clientId: client.id,
                 conversationId: conversation.id,
                 userText: typed,
+                ...(language ? { language } : {}),
                 model,
                 latency: message.latency === true,
                 session: () => speechManager.get(requestId),
@@ -270,7 +274,8 @@ class AIOrchestrator {
         });
 
         if (message.speak === true) {
-            if (!beginChatSpeech(client, requestId, message.speech)) {
+            const speech = language && !message.speech?.language ? { ...message.speech, language } : message.speech;
+            if (!beginChatSpeech(client, requestId, speech)) {
                 Log.warn("Chat speech could not start; continuing with text only", { requestId });
             }
             voiceTurn?.attach();
@@ -348,6 +353,8 @@ class AIOrchestrator {
                         systemPrompt = `${conversation.systemPrompt}\n\n${recall}`;
                     }
                 }
+                const turnLanguage = this.turnLanguages.get(streamId);
+                if (turnLanguage) systemPrompt = `${systemPrompt}\n\n${languageHint(turnLanguage)}`;
                 const spokenPrompt = voiceTurn ? spokenModeAddendum(voiceTurn.language, process.env, { confirmIrreversible: voiceTurn.config.confirm }) : "";
                 if (voiceTurn) systemPrompt = `${systemPrompt}\n\n${spokenPrompt}`;
 
@@ -845,6 +852,7 @@ class AIOrchestrator {
         this.reWarmFastAfterDeep(model);
 
         if (this.voiceRequests.delete(streamId)) this.flushSpeech(client, streamId, signal);
+        this.turnLanguages.delete(streamId);
         speechManager.finish(streamId);
         voiceTurns.end(streamId);
 
@@ -1491,12 +1499,14 @@ class AIOrchestrator {
         if (!ttsService.ready) return;
         const trimmed = text.trim();
         if (!trimmed && !final) return;
+        const language = this.turnLanguages.get(requestId);
+        const fallbackLanguage = voiceTurns.get(requestId)?.language;
 
         const prev = this.speechTail.get(requestId) || Promise.resolve();
         const next = prev
             .then(async () => {
                 if (signal.aborted) return;
-                const synth = trimmed ? await ttsService.synthesize(trimmed).catch(() => null) : null;
+                const synth = trimmed ? await ttsService.synthesize(trimmed, { language, fallbackLanguage }).catch(() => null) : null;
                 if (signal.aborted) return;
 
                 const payload: Record<string, unknown> = {
@@ -1544,6 +1554,7 @@ class AIOrchestrator {
     private clearSpeech(requestId: string): void {
         speechManager.cancel(requestId);
         this.voiceRequests.delete(requestId);
+        this.turnLanguages.delete(requestId);
         this.speechBuffer.delete(requestId);
         this.speechSeq.delete(requestId);
         this.speechTail.delete(requestId);

@@ -11,6 +11,7 @@ import { Icon } from "@/components/ui";
 import { AutonomyBadge } from "@/components/shell/AutonomyBadge";
 import { ConnectionIndicator } from "@/components/shell/ConnectionIndicator";
 import type { NativeBridge } from "@/lib/bridge";
+import { LANGUAGE_NOTICE, MULTILINGUAL_VOICE_MODEL } from "@/lib/voice";
 import { CORE_LOOKS } from "@/lib/coreState";
 import { assistantText } from "@/state/chatModel";
 import { displayChord } from "@/lib/hotkey";
@@ -105,9 +106,25 @@ function VoiceNotice() {
   const notice = useVoice((state) => state.notice);
   if (!notice || notice.source === "test" || notice.code === "cancelled") return null;
   const needsSettings = /model_missing|mic_/.test(notice.code);
+  const needsLanguageVoice = notice.code === LANGUAGE_NOTICE;
   return (
     <p className="overlay__note overlay__note--error" role="alert">
       {notice.message}
+      {needsLanguageVoice ? (
+        <>
+          {" "}
+          <button
+            type="button"
+            className="overlay__link"
+            onClick={() => {
+              void voice.getState().downloadModel(MULTILINGUAL_VOICE_MODEL);
+              voice.getState().dismissNotice();
+            }}
+          >
+            Download
+          </button>
+        </>
+      ) : null}
       {needsSettings ? (
         <>
           {" "}
