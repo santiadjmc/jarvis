@@ -218,3 +218,138 @@ describe("replies to messages sent from presence", () => {
     expect(h.lastChat().speak).toBe(true);
   });
 });
+
+function token(h: Harness, requestId: string, content: string) {
+  act(() => h.emit({ type: "token", requestId, content, kind: "assistant" }));
+  act(() => h.emit({ type: "status", requestId, status: "generating" }));
+}
+
+function toolCall(h: Harness, requestId: string, callId = "c1") {
+  act(() =>
+    h.emit({
+      type: "tool_call",
+      requestId,
+      tool: "calendar_list",
+      callId,
+      params: { day: "today" },
+      approvalRequired: false,
+    }),
+  );
+}
+
+function toolResult(h: Harness, requestId: string, callId = "c1") {
+  act(() =>
+    h.emit({
+      type: "tool_result",
+      requestId,
+      tool: "calendar_list",
+      callId,
+      success: true,
+      data: { events: [] },
+    }),
+  );
+}
+
+describe("replies spoken while they stream", () => {
+  it("speaks a progress line before the tool result arrives", async () => {
+    const { h, voice } = await mount();
+    h.chat().sendSpoken("what is on today");
+    const requestId = h.lastChat().id;
+    token(h, requestId, "Checking that now, sir");
+    toolCall(h, requestId);
+    expect(voice.spoken).toEqual(["Checking that now, sir"]);
+    toolResult(h, requestId);
+    token(h, requestId, "You have two meetings.");
+    act(() =>
+      h.emit({
+        type: "stream_end",
+        requestId,
+        fullResponse: "Checking that now, sirYou have two meetings.",
+        model: "m",
+      }),
+    );
+    expect(voice.spoken).toEqual(["Checking that now, sir", "You have two meetings."]);
+  });
+
+  it("speaks each finished sentence once and in order", async () => {
+    const { h, voice } = await mount();
+    h.chat().sendSpoken("tell me");
+    const requestId = h.lastChat().id;
+    token(h, requestId, "It is noon. Lunch is at ");
+    expect(voice.spoken).toEqual(["It is noon."]);
+    token(h, requestId, "one. Then a call");
+    expect(voice.spoken).toEqual(["It is noon.", "Lunch is at one."]);
+    act(() =>
+      h.emit({
+        type: "stream_end",
+        requestId,
+        fullResponse: "It is noon. Lunch is at one. Then a call",
+        model: "m",
+      }),
+    );
+    expect(voice.spoken).toEqual(["It is noon.", "Lunch is at one.", "Then a call"]);
+  });
+
+  it("starts after a first phrase that ends in a comma", async () => {
+    const { h, voice } = await mount();
+    h.chat().sendSpoken("hello");
+    const requestId = h.lastChat().id;
+    token(h, requestId, "Good evening, sir, I have checked your calendar, and ");
+    expect(voice.spoken).toEqual(["Good evening, sir, I have checked your calendar,"]);
+  });
+
+  it("does not read the whole reply again when the turn ends", async () => {
+    const { h, voice } = await mount();
+    h.chat().sendSpoken("hello");
+    const requestId = h.lastChat().id;
+    token(h, requestId, "All done. ");
+    act(() => h.emit({ type: "stream_end", requestId, fullResponse: "All done. ", model: "m" }));
+    expect(voice.spoken).toEqual(["All done."]);
+  });
+
+  it("holds back code blocks until they are complete", async () => {
+    const { h, voice } = await mount();
+    h.chat().sendSpoken("show me");
+    const requestId = h.lastChat().id;
+    token(h, requestId, "Try this. ```sh\nls -la. ");
+    expect(voice.spoken).toEqual(["Try this."]);
+    token(h, requestId, "\n```\nThat lists it. ");
+    expect(voice.spoken.at(-1)).toContain("```");
+    expect(voice.spoken.at(-1)?.match(/```/g)).toHaveLength(2);
+  });
+
+  it("clears what is waiting when the turn is stopped", async () => {
+    const { h, voice } = await mount();
+    h.chat().sendSpoken("hello");
+    const requestId = h.lastChat().id;
+    token(h, requestId, "First thing. Second");
+    expect(voice.spoken).toEqual(["First thing."]);
+    const before = vi.mocked(voice.api.stopSpeaking).mock.calls.length;
+    h.chat().cancel(requestId);
+    expect(vi.mocked(voice.api.stopSpeaking).mock.calls.length).toBe(before + 1);
+    token(h, requestId, " thing. Third thing. ");
+    act(() => h.emit({ type: "stream_end", requestId, fullResponse: "x", model: "m" }));
+    expect(voice.spoken).toEqual(["First thing."]);
+  });
+
+  it("drops the unspoken rest when a new turn starts", async () => {
+    const { h, voice } = await mount();
+    h.chat().sendSpoken("one");
+    const first = h.lastChat().id;
+    token(h, first, "Alpha. Beta");
+    const before = vi.mocked(voice.api.stopSpeaking).mock.calls.length;
+    h.chat().sendSpoken("two");
+    expect(vi.mocked(voice.api.stopSpeaking).mock.calls.length).toBe(before + 1);
+    token(h, first, " gamma. ");
+    act(() => h.emit({ type: "stream_end", requestId: first, fullResponse: "x", model: "m" }));
+    expect(voice.spoken).toEqual(["Alpha."]);
+  });
+
+  it("leaves server speech to the server", async () => {
+    const { h, voice } = await mount({ settings: { location: "server" } });
+    h.chat().sendSpoken("hello");
+    const requestId = h.lastChat().id;
+    token(h, requestId, "One. Two. ");
+    expect(voice.spoken).toEqual([]);
+  });
+});
