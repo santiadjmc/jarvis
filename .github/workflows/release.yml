@@ -84,7 +84,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src/desktop/src-tauri
-          key: release-${{ matrix.slug }}
+          key: release-${{ matrix.slug }}-sherpa-prebuilt
+          cache-directories: src/desktop/src-tauri/target/sherpa-onnx-prebuilt
 
       - run: npm ci
       - run: npm ci
