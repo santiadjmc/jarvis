@@ -287,10 +287,10 @@ pub fn load_tts(
     provider: &'static str,
     device: SpeechDevice,
     voicing: Option<Voicing>,
+    data_dir: &Path,
 ) -> Result<TtsEngine, String> {
     let tokens = need(dir, "tokens", "txt", false)?;
-    let data_dir = dir.join("espeak-ng-data");
-    let data = path_string(&data_dir).ok_or("the voice folder has an unreadable name")?;
+    let data = path_string(data_dir).ok_or("the voice folder has an unreadable name")?;
     let mut model = OfflineTtsModelConfig {
         num_threads: threads(),
         provider: Some(provider.to_string()),

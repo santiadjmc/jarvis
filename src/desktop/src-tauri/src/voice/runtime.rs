@@ -21,6 +21,7 @@ use super::controller::{
     Controller, Deps, Engines, Event, Hardware, Mic, Msg, Out, Speaker, StateInfo, SynthJob,
     TransportSource, WakeDetector,
 };
+use super::espeak;
 use super::gpu::{self, Choice};
 use super::lang::Lang;
 use super::local::{self, SttEngine, Transcribe, TtsEngine, Wake};
@@ -113,13 +114,13 @@ struct Caches {
 
 pub struct RealEngines(Arc<Caches>);
 
-fn release_all(slots: &mut Vec<(TtsKey, Arc<TtsEngine>)>) {
-    for (_, engine) in slots.drain(..) {
-        let deadline = std::time::Instant::now() + RELEASE_WAIT;
-        while Arc::strong_count(&engine) > 1 && std::time::Instant::now() < deadline {
+fn wait_released<T>(items: impl IntoIterator<Item = Arc<T>>, wait: Duration) {
+    let deadline = std::time::Instant::now() + wait;
+    for item in items {
+        while Arc::strong_count(&item) > 1 && std::time::Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
-        drop(engine);
+        drop(item);
     }
 }
 
@@ -172,17 +173,18 @@ impl Caches {
         }
         let spec = models::spec(id).ok_or("unknown voice")?;
         let dir = self.store.dir(id);
+        let data = espeak::shared(self.store.root(), &dir)?;
         let started = std::time::Instant::now();
         let engine = match gpu::choose(device, self.store.root()) {
             Choice::Cpu(note) => {
                 if let Some(note) = note {
                     self.say(note);
                 }
-                local::load_tts(spec, &dir, "cpu", device, voicing)?
+                local::load_tts(spec, &dir, "cpu", device, voicing, &data)?
             }
             Choice::Gpu => {
-                release_all(&mut slots);
-                self.load_on_gpu(spec, &dir, device, voicing)?
+                wait_released(slots.drain(..).map(|(_, engine)| engine), RELEASE_WAIT);
+                self.load_on_gpu(spec, &dir, device, voicing, &data)?
             }
         };
         log::info!(
@@ -205,9 +207,10 @@ impl Caches {
         dir: &std::path::Path,
         device: SpeechDevice,
         voicing: Option<Voicing>,
+        data: &std::path::Path,
     ) -> Result<TtsEngine, String> {
         gpu::mark_pending(self.store.root());
-        let loaded = local::load_tts(spec, dir, "cuda", device, voicing).and_then(|engine| {
+        let loaded = local::load_tts(spec, dir, "cuda", device, voicing, data).and_then(|engine| {
             engine
                 .synth("Ready.", 0, 1.0)
                 .map(|_| engine)
@@ -219,7 +222,7 @@ impl Caches {
             Err(error) => {
                 log::warn!("voice: GPU speech failed ({error}), using the CPU");
                 self.say("GPU speech could not start, so the CPU is speaking.");
-                local::load_tts(spec, dir, "cpu", device, voicing)
+                local::load_tts(spec, dir, "cpu", device, voicing, data)
             }
         }
     }
@@ -264,8 +267,11 @@ impl RealEngines {
         }
         drop(stt);
         let mut tts = self.0.tts.lock().unwrap_or_else(|e| e.into_inner());
-        tts.retain(|((loaded, _), _)| loaded != id);
+        let (gone, kept): (Vec<_>, Vec<_>) =
+            tts.drain(..).partition(|((loaded, _), _)| loaded == id);
+        *tts = kept;
         drop(tts);
+        wait_released(gone.into_iter().map(|(_, engine)| engine), RELEASE_WAIT);
         if id == "kws-zipformer" {
             *self.0.wake.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
@@ -692,5 +698,35 @@ impl VoiceService {
             PressAction::BeginTalk => self.send(Msg::Press(PressAction::BeginTalk)),
             PressAction::EndTalk => self.send(Msg::Press(PressAction::EndTalk)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_engine_still_in_use_is_waited_for_before_it_is_dropped() {
+        let engine = Arc::new(7u8);
+        let user = engine.clone();
+        let started = std::time::Instant::now();
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(user);
+        });
+        let probe = Arc::downgrade(&engine);
+        wait_released([engine], Duration::from_secs(3));
+        assert!(started.elapsed() >= Duration::from_millis(140));
+        assert!(probe.upgrade().is_none());
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn the_wait_gives_up_after_the_limit() {
+        let engine = Arc::new(1u8);
+        let _held = engine.clone();
+        let started = std::time::Instant::now();
+        wait_released([engine], Duration::from_millis(100));
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }
