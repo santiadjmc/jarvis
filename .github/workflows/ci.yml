@@ -111,8 +111,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src/desktop/src-tauri
-          key: sherpa-prebuilt
-          cache-directories: src/desktop/src-tauri/target/sherpa-onnx-prebuilt
+      - name: Fetch sherpa-onnx shared libs
+        run: |
+          version=$(awk '/^name = "sherpa-onnx-sys"$/ {getline; gsub(/[^0-9.]/, "", $0); print; exit}' src/desktop/src-tauri/Cargo.lock)
+          name="sherpa-onnx-v${version}-linux-x64-shared-lib"
+          dest="$RUNNER_TEMP/sherpa-onnx"
+          mkdir -p "$dest"
+          curl -fsSL --retry 5 --retry-all-errors "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${version}/${name}.tar.bz2" | tar -xjC "$dest"
+          test -n "$(ls "$dest/$name/lib"/libsherpa-onnx-c-api.so*)"
+          echo "SHERPA_ONNX_LIB_DIR=$dest/$name/lib" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$dest/$name/lib" >> "$GITHUB_ENV"
+        working-directory: .
       - run: npm ci
         working-directory: .
       - run: npm ci
@@ -150,8 +159,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src/desktop/src-tauri
-          key: sherpa-prebuilt
-          cache-directories: src/desktop/src-tauri/target/sherpa-onnx-prebuilt
       - run: npm ci
       - run: npm run web:build
       - run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets
