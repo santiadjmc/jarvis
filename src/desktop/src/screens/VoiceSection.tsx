@@ -3,7 +3,7 @@ import { Button, Icon, Note, Panel, Switch } from "@/components/ui";
 import { formatBytes, formatSize } from "@/lib/format";
 import { captureChord, displayChord } from "@/lib/hotkey";
 import type { Validation } from "@/lib/desktop";
-import type { ModelProgress, SpeakMode, VoiceModel } from "@/lib/voice";
+import type { GpuStatus, ModelProgress, SpeakMode, SpeechDevice, VoiceModel } from "@/lib/voice";
 import {
   useConnection,
   useDesktop,
@@ -78,6 +78,72 @@ function Select({
     >
       {children}
     </select>
+  );
+}
+
+function gpuNote(gpu: GpuStatus, device: SpeechDevice): string | null {
+  if (device === "cpu") return "Speaking on the processor.";
+  if (gpu.active) return "Speaking on the graphics card.";
+  if (gpu.failed) return "GPU speech crashed last time. Pick the device again to retry.";
+  if (!gpu.runtimeInstalled) {
+    return "Install the GPU speech runtime below to speak on an NVIDIA graphics card.";
+  }
+  if (gpu.missingSystem.length > 0) {
+    return `Missing on this computer: ${gpu.missingSystem.join(", ")}. ${gpu.hint}`;
+  }
+  return "Ready. Restart Jarvis to move speech to the graphics card.";
+}
+
+function SpeechDevicePanel({
+  runtime,
+  progress,
+  device,
+}: {
+  runtime: VoiceModel;
+  progress?: ModelProgress;
+  device: SpeechDevice;
+}) {
+  const voice = useVoiceStore();
+  const gpu = useVoice((state) => state.gpu);
+  const note = gpuNote(gpu, device);
+  const restart =
+    device !== "cpu" &&
+    !gpu.active &&
+    !gpu.failed &&
+    gpu.runtimeInstalled &&
+    gpu.missingSystem.length === 0;
+  return (
+    <>
+      <div className="voice-grid">
+        <span className="switch-row__label">Speech device</span>
+        <Select
+          label="Speech device"
+          value={device}
+          onChange={(value) =>
+            void voice.getState().update({ speechDevice: value as SpeechDevice })
+          }
+        >
+          <option value="auto">Auto (graphics card when available)</option>
+          <option value="gpu">Graphics card (GPU)</option>
+          <option value="cpu">Processor (CPU)</option>
+        </Select>
+      </div>
+      {note ? (
+        <p className="settings-block__hint" role="status">
+          {note}
+        </p>
+      ) : null}
+      <div className="voice-models">
+        <ModelRow model={runtime} progress={progress} />
+      </div>
+      {restart ? (
+        <div className="settings-form__actions">
+          <Button size="sm" onClick={() => voice.getState().restart()}>
+            Restart Jarvis
+          </Button>
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -425,6 +491,7 @@ export function VoiceSection() {
   const sttModels = models.filter((model) => model.kind === "stt");
   const ttsModels = models.filter((model) => model.kind === "tts");
   const wakeModel = models.find((model) => model.kind === "wake");
+  const runtimeModel = models.find((model) => model.kind === "runtime");
   const server = settings.location === "server";
   const chosenTts = serverTts.find(
     (engine) => engine.id === (settings.serverTtsEngine ?? tts?.default ?? ""),
@@ -683,6 +750,13 @@ export function VoiceSection() {
                   ))}
                 </Select>
               </div>
+            ) : null}
+            {runtimeModel ? (
+              <SpeechDevicePanel
+                runtime={runtimeModel}
+                progress={progress[runtimeModel.id]}
+                device={settings.speechDevice}
+              />
             ) : null}
           </>
         )}

@@ -1,6 +1,8 @@
 import { vi } from "vitest";
 import {
   DEFAULT_VOICE_SETTINGS,
+  NO_GPU,
+  type GpuStatus,
   type ModelProgress,
   type VoiceApi,
   type VoiceEvent,
@@ -81,6 +83,7 @@ export interface FakeVoiceOptions {
   settings?: Partial<VoiceSettings>;
   models?: VoiceModel[];
   state?: VoiceStateInfo | null;
+  gpu?: GpuStatus;
   updateError?: { code: string; message: string };
 }
 
@@ -115,6 +118,8 @@ export function createFakeVoice(options: FakeVoiceOptions = {}) {
       outputs: [{ id: "alsa:out", name: "Speakers", isDefault: true }],
     })),
     models: vi.fn(async () => models),
+    gpuStatus: vi.fn(async () => options.gpu ?? NO_GPU),
+    restart: vi.fn(async () => undefined),
     downloadModel: vi.fn(async () => undefined),
     cancelModel: vi.fn(async () => undefined),
     removeModel: vi.fn(async () => undefined),
@@ -127,6 +132,9 @@ export function createFakeVoice(options: FakeVoiceOptions = {}) {
     finish: vi.fn(async () => undefined),
     presence: vi.fn(async () => undefined),
     speak: vi.fn(async (text: string) => {
+      spoken.push(text);
+    }),
+    speakMore: vi.fn(async (text: string) => {
       spoken.push(text);
     }),
     stopSpeaking: vi.fn(async () => undefined),

@@ -238,6 +238,58 @@ describe("voice settings", () => {
     );
   });
 
+  it("picks the speech device and installs the GPU runtime", async () => {
+    const runtime = voiceModel({
+      id: "gpu-cuda13",
+      kind: "runtime",
+      label: "GPU speech runtime",
+    });
+    const { voice, h } = await mount(
+      {
+        models: [voiceModel({ id: "piper-lessac", kind: "tts", installed: true }), runtime],
+        gpu: {
+          supported: true,
+          runtimeInstalled: false,
+          missingSystem: [],
+          hint: "",
+          active: false,
+          failed: false,
+        },
+      },
+      false,
+    );
+    expect(screen.getByText(/Install the GPU speech runtime below/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Speech device"), { target: { value: "cpu" } });
+    await waitFor(() =>
+      expect(voice.api.setSettings).toHaveBeenCalledWith({ speechDevice: "cpu" }),
+    );
+    expect(h.stores.voice.getState().settings.speechDevice).toBe("cpu");
+    fireEvent.click(screen.getByRole("button", { name: /Download/ }));
+    await waitFor(() => expect(voice.api.downloadModel).toHaveBeenCalledWith("gpu-cuda13"));
+  });
+
+  it("offers a restart once the GPU runtime is ready", async () => {
+    const { voice } = await mount(
+      {
+        models: [
+          voiceModel({ id: "piper-lessac", kind: "tts", installed: true }),
+          voiceModel({ id: "gpu-cuda13", kind: "runtime", installed: true }),
+        ],
+        gpu: {
+          supported: true,
+          runtimeInstalled: true,
+          missingSystem: [],
+          hint: "",
+          active: false,
+          failed: false,
+        },
+      },
+      false,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Restart Jarvis" }));
+    expect(voice.api.restart).toHaveBeenCalled();
+  });
+
   it("sets when replies are read aloud", async () => {
     const { voice } = await mount();
     fireEvent.click(screen.getByRole("radio", { name: "Always" }));

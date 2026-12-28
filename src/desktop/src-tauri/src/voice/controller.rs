@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -13,7 +13,7 @@ use super::playback::DrainSink;
 use super::router::PressAction;
 use super::sentence;
 use super::server::{self, ServerMsg, ServerStt, SttOptions, Transport, TtsOptions};
-use super::settings::{Location, VoiceSettings};
+use super::settings::{Location, SpeechDevice, VoiceSettings};
 use super::vad::{Endpoint, EndpointConfig, Endpointer, Gate};
 use super::wakephrase;
 
@@ -136,7 +136,16 @@ pub trait Engines: Send + Sync {
     fn stt_installed(&self, id: &str) -> bool;
     fn stt_session(&self, id: &str, language: Option<&str>) -> Result<Box<dyn Transcribe>, String>;
     fn tts_installed(&self, id: &str) -> bool;
-    fn synth(&self, id: &str, text: &str, voice: i32) -> Result<(Vec<f32>, u32), String>;
+    fn synth(
+        &self,
+        id: &str,
+        text: &str,
+        voice: i32,
+        device: SpeechDevice,
+    ) -> Result<(Vec<f32>, u32), String>;
+    fn take_note(&self) -> Option<String> {
+        None
+    }
     fn wake_installed(&self) -> bool;
     fn wake_session(&self, phrase: &str, sensitivity: f32)
         -> Result<Box<dyn WakeDetector>, String>;
@@ -172,6 +181,10 @@ pub enum Msg {
     Speak {
         text: String,
     },
+    SpeakMore {
+        text: String,
+    },
+    EngineNote(String),
     StopSpeaking,
     Transcribed {
         turn: u64,
@@ -223,6 +236,36 @@ enum SpeakKind {
     },
 }
 
+struct SpeechQueue {
+    state: Mutex<(VecDeque<String>, bool)>,
+}
+
+impl SpeechQueue {
+    fn new(items: Vec<String>) -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new((items.into(), false)),
+        })
+    }
+
+    fn push(&self, items: Vec<String>) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.1 {
+            return false;
+        }
+        state.0.extend(items);
+        true
+    }
+
+    fn next(&self) -> Option<String> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let item = state.0.pop_front();
+        if item.is_none() {
+            state.1 = true;
+        }
+        item
+    }
+}
+
 struct Speech {
     generation: u64,
     kind: SpeakKind,
@@ -255,6 +298,8 @@ pub struct Controller {
     speaker_generation: u64,
     speaker_last_used: Instant,
     speech: Option<Speech>,
+    queue: Option<Arc<SpeechQueue>>,
+    later: Vec<String>,
     last_text: Option<String>,
     speak_retries: u8,
     generation: Arc<AtomicU64>,
@@ -290,6 +335,8 @@ impl Controller {
             speaker_generation: 0,
             speaker_last_used: Instant::now(),
             speech: None,
+            queue: None,
+            later: Vec::new(),
             last_text: None,
             speak_retries: 0,
             generation: Arc::new(AtomicU64::new(0)),
@@ -330,6 +377,8 @@ impl Controller {
             Msg::Server(message) => self.on_server(message),
             Msg::ServerAudio { request_id, pcm } => self.on_server_audio(&request_id, &pcm),
             Msg::Speak { text } => self.speak(&text),
+            Msg::SpeakMore { text } => self.speak_more(&text),
+            Msg::EngineNote(note) => self.notice("speech_device", note, None),
             Msg::StopSpeaking => self.stop_speaking(),
             Msg::Transcribed { turn, result } => self.on_transcribed(turn, result),
             Msg::PlaybackDone(generation) => self.on_playback_done(generation),
@@ -485,6 +534,7 @@ impl Controller {
                 self.speak_retries += 1;
                 log::warn!("voice: speaker failed ({error}), trying again");
                 self.speech = None;
+                self.later.clear();
                 self.speak_local(text);
                 return;
             }
@@ -1165,6 +1215,29 @@ impl Controller {
         }
     }
 
+    fn speak_more(&mut self, text: &str) {
+        let spoken = sentence::spoken(text);
+        if spoken.trim().is_empty() || self.turn.is_some() {
+            return;
+        }
+        let local = matches!(
+            self.speech.as_ref().map(|s| &s.kind),
+            Some(SpeakKind::Local)
+        );
+        if self.speech.is_none() {
+            self.speak(text);
+            return;
+        }
+        log::info!("voice: speak more, {} chars", spoken.len());
+        if local {
+            let pieces = sentence::pieces(&spoken, SPEAK_CHARS);
+            if self.queue.as_ref().is_some_and(|queue| queue.push(pieces)) {
+                return;
+            }
+        }
+        self.later.push(spoken);
+    }
+
     fn speak_local(&mut self, text: String) {
         self.last_text = Some(text.clone());
         let id = self.settings.local_tts.clone();
@@ -1185,6 +1258,8 @@ impl Controller {
             let _ = tx.send(Msg::PlaybackDone(generation));
         }));
         let started = Instant::now();
+        let queue = SpeechQueue::new(sentence::pieces(&text, SPEAK_CHARS));
+        self.queue = Some(queue.clone());
         self.speech = Some(Speech {
             generation,
             kind: SpeakKind::Local,
@@ -1194,15 +1269,20 @@ impl Controller {
         self.speaker_last_used = started;
         let engines = self.deps.engines.clone();
         let voice = self.settings.local_tts_voice;
+        let device = self.settings.speech_device;
         let current = self.generation.clone();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let mut first = true;
-            for piece in sentence::split(&text, SPEAK_CHARS) {
+            while let Some(piece) = queue.next() {
                 if current.load(Ordering::SeqCst) != generation {
                     return;
                 }
-                match engines.synth(&id, &piece, voice) {
+                let produced = engines.synth(&id, &piece, voice, device);
+                if let Some(note) = engines.take_note() {
+                    let _ = tx.send(Msg::EngineNote(note));
+                }
+                match produced {
                     Ok((samples, rate)) => {
                         if current.load(Ordering::SeqCst) != generation {
                             return;
@@ -1260,6 +1340,8 @@ impl Controller {
             return;
         };
         log::info!("voice: speech stopped");
+        self.queue = None;
+        self.later.clear();
         self.generation.fetch_add(1, Ordering::SeqCst);
         if let Some(speaker) = &self.speaker {
             speaker.stop();
@@ -1281,11 +1363,17 @@ impl Controller {
             return;
         }
         self.speech = None;
+        self.queue = None;
         log::info!("voice: playback finished");
         self.deps.out.event(Event::Level {
             level: 0.0,
             speaking: true,
         });
+        if !self.later.is_empty() {
+            let next = std::mem::take(&mut self.later).join(" ");
+            self.speak(&next);
+            return;
+        }
         self.settle();
     }
 

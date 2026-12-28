@@ -220,7 +220,13 @@ impl Engines for FakeEngines {
     fn tts_installed(&self, _id: &str) -> bool {
         self.tts.load(Ordering::SeqCst)
     }
-    fn synth(&self, _id: &str, text: &str, _voice: i32) -> Result<(Vec<f32>, u32), String> {
+    fn synth(
+        &self,
+        _id: &str,
+        text: &str,
+        _voice: i32,
+        _device: SpeechDevice,
+    ) -> Result<(Vec<f32>, u32), String> {
         self.synths.lock().unwrap().push(text.to_string());
         Ok((vec![0.2; 2205], 22050))
     }
@@ -643,6 +649,83 @@ fn the_wake_word_model_missing_is_visible_in_the_state() {
     assert!(!state.wake_ready);
     assert!(state.error.unwrap().contains("wake word model"));
     assert_eq!(rig.mic_live(), 0);
+}
+
+#[test]
+fn a_long_first_sentence_starts_playing_after_its_first_phrase() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Speak {
+        text: "Good evening, sir, I have checked your calendar, and you have two meetings. Shall I read them?".into(),
+    });
+    rig.pump_until_idle_speaking();
+    assert_eq!(
+        *rig.engines.synths.lock().unwrap(),
+        vec![
+            "Good evening, sir, I have checked your calendar,".to_string(),
+            "and you have two meetings.".to_string(),
+            "Shall I read them?".to_string()
+        ]
+    );
+    assert_eq!(rig.hw.speaker.pushed.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn more_text_is_spoken_after_the_current_speech_and_never_twice() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Speak {
+        text: "Checking that now, sir.".into(),
+    });
+    rig.controller.handle(Msg::SpeakMore {
+        text: "Your next meeting is at nine.".into(),
+    });
+    for _ in 0..4 {
+        rig.pump_until_idle_speaking();
+    }
+    assert_eq!(
+        *rig.engines.synths.lock().unwrap(),
+        vec![
+            "Checking that now, sir.".to_string(),
+            "Your next meeting is at nine.".to_string()
+        ]
+    );
+    assert_eq!(rig.controller.phase(), Phase::Off);
+}
+
+#[test]
+fn stopping_clears_text_that_was_waiting_to_be_spoken() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Speak {
+        text: "First part.".into(),
+    });
+    rig.controller.handle(Msg::SpeakMore {
+        text: "Second part.".into(),
+    });
+    rig.controller.handle(Msg::StopSpeaking);
+    for _ in 0..4 {
+        rig.pump_until_idle_speaking();
+    }
+    assert!(rig.engines.synths.lock().unwrap().len() <= 1);
+    assert!(!rig
+        .engines
+        .synths
+        .lock()
+        .unwrap()
+        .contains(&"Second part.".to_string()));
+}
+
+#[test]
+fn an_engine_note_reaches_the_user_as_a_notice() {
+    let mut rig = rig();
+    rig.controller
+        .handle(Msg::EngineNote("GPU speech could not start.".into()));
+    let found = rig.out.events.lock().unwrap().iter().any(|event| {
+        matches!(event, Event::Notice { code, message, .. }
+            if code == "speech_device" && message.contains("GPU speech"))
+    });
+    assert!(found);
 }
 
 #[test]

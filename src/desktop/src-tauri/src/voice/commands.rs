@@ -10,6 +10,7 @@ use crate::service::{HotkeyService, RebindError};
 
 use super::capture::{list_inputs, list_outputs, DeviceInfo};
 use super::controller::{Msg, StateInfo};
+use super::gpu;
 use super::models::{self, Progress, ProgressSink, Spec};
 use super::runtime::{TalkService, VoiceService, MODEL_EVENT};
 use super::settings::VoiceSettings;
@@ -110,6 +111,9 @@ pub fn voice_settings_set(
     let mut next = current.merged(&patch).ok_or_else(|| {
         CommandError::new("invalid_settings", "Those voice settings are not valid.")
     })?;
+    if next.speech_device != current.speech_device {
+        gpu::forgive(service.store.root());
+    }
     if next.talk_shortcut != current.talk_shortcut {
         next.talk_shortcut = apply_talk_shortcut(
             &app,
@@ -137,6 +141,7 @@ pub fn voice_devices() -> Devices {
 pub fn voice_models(service: Service<'_>) -> Vec<ModelInfo> {
     models::CATALOG
         .iter()
+        .filter(|spec| spec.kind != models::Kind::Runtime || gpu::supported())
         .map(|spec| ModelInfo {
             spec,
             installed: service.store.is_installed(spec.id),
@@ -184,6 +189,9 @@ pub fn voice_model_remove(app: AppHandle, service: Service<'_>, id: String) -> C
         ));
     }
     service.engines.forget(&id);
+    if id == gpu::RUNTIME_ID {
+        gpu::forgive(service.store.root());
+    }
     service
         .store
         .remove(&id)
@@ -200,6 +208,16 @@ pub fn voice_model_remove(app: AppHandle, service: Service<'_>, id: String) -> C
     );
     service.send(Msg::Settings(Box::new(service.settings())));
     Ok(())
+}
+
+#[tauri::command]
+pub fn voice_gpu_status(service: Service<'_>) -> gpu::Status {
+    gpu::status(service.store.root())
+}
+
+#[tauri::command]
+pub fn voice_restart(app: AppHandle) {
+    app.restart();
 }
 
 #[tauri::command]
@@ -235,6 +253,11 @@ pub fn voice_presence(service: Service<'_>, active: bool) {
 #[tauri::command]
 pub fn voice_speak(service: Service<'_>, text: String) {
     service.send(Msg::Speak { text });
+}
+
+#[tauri::command]
+pub fn voice_speak_more(service: Service<'_>, text: String) {
+    service.send(Msg::SpeakMore { text });
 }
 
 #[tauri::command]

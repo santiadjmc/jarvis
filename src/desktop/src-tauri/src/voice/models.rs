@@ -16,6 +16,7 @@ pub enum Kind {
     Stt,
     Tts,
     Wake,
+    Runtime,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -26,6 +27,7 @@ pub enum Family {
     Piper,
     Kokoro,
     Keywords,
+    GpuRuntime,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -135,8 +137,8 @@ pub const CATALOG: &[Spec] = &[
         id: "kokoro-en",
         kind: Kind::Tts,
         family: Family::Kokoro,
-        label: "Kokoro (English, 11 voices)",
-        detail: "Higher quality, larger download, more CPU.",
+        label: "Kokoro compact (English, 11 voices)",
+        detail: "Small download, but slow on most computers. Prefer Kokoro fast.",
         tag: "tts-models",
         archive: "kokoro-int8-en-v0_19",
         size_bytes: 103248205,
@@ -147,6 +149,37 @@ pub const CATALOG: &[Spec] = &[
             "Default", "Bella", "Nicole", "Sarah", "Sky", "Adam", "Michael", "Emma", "Isabella",
             "George", "Lewis",
         ],
+    },
+    Spec {
+        id: "kokoro-en-fp32",
+        kind: Kind::Tts,
+        family: Family::Kokoro,
+        label: "Kokoro fast (English, 11 voices)",
+        detail: "Full precision. Several times faster than the compact one, and the one to use on a GPU.",
+        tag: "tts-models",
+        archive: "kokoro-en-v0_19",
+        size_bytes: 319625534,
+        sha256: "912804855a04745fa77a30be545b3f9a5d15c4d66db00b88cbcd4921df605ac7",
+        languages: &["en"],
+        partials: false,
+        voices: &[
+            "Default", "Bella", "Nicole", "Sarah", "Sky", "Adam", "Michael", "Emma", "Isabella",
+            "George", "Lewis",
+        ],
+    },
+    Spec {
+        id: "gpu-cuda13",
+        kind: Kind::Runtime,
+        family: Family::GpuRuntime,
+        label: "GPU speech runtime (NVIDIA, CUDA 13)",
+        detail: "Runs the voice on an NVIDIA graphics card. Needs the NVIDIA driver, CUDA 13 and cuDNN 9 installed on this computer.",
+        tag: "v1.13.8",
+        archive: "sherpa-onnx-v1.13.8-cuda-13.x-cudnn-9.x-onnxruntime1.28.2-linux-x64-gpu",
+        size_bytes: 254858007,
+        sha256: "7eddaee14a42d143ec995ed68e9ec3623dd6ca9d22076139d4c0879c3121c819",
+        languages: &[],
+        partials: false,
+        voices: &[],
     },
     Spec {
         id: "kws-zipformer",
@@ -267,6 +300,10 @@ impl ModelStore {
             size_bytes: spec.size_bytes,
             sha256: spec.sha256.to_string(),
         })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     pub fn dir(&self, id: &str) -> PathBuf {
@@ -459,9 +496,16 @@ impl ModelStore {
         });
         let archive = partial.to_path_buf();
         let target = staging.to_path_buf();
-        let unpack = tokio::task::spawn_blocking(move || extract(&archive, &target))
-            .await
-            .map_err(|e| ModelError::Unpack(e.to_string()))?;
+        let runtime = spec.family == Family::GpuRuntime;
+        let unpack = tokio::task::spawn_blocking(move || {
+            if runtime {
+                extract_with(&archive, &target, &runtime_member)
+            } else {
+                extract(&archive, &target)
+            }
+        })
+        .await
+        .map_err(|e| ModelError::Unpack(e.to_string()))?;
         let inner = unpack?;
         let final_dir = self.dir(spec.id);
         if final_dir.exists() {
@@ -474,6 +518,24 @@ impl ModelStore {
 }
 
 pub fn extract(archive: &Path, target: &Path) -> Result<PathBuf, ModelError> {
+    extract_with(archive, target, &|_| true)
+}
+
+fn runtime_member(path: &Path) -> bool {
+    let parts: Vec<_> = path.components().collect();
+    parts.len() == 3
+        && parts[1].as_os_str() == "lib"
+        && parts[2]
+            .as_os_str()
+            .to_str()
+            .is_some_and(super::gpu::wanted_file)
+}
+
+pub fn extract_with(
+    archive: &Path,
+    target: &Path,
+    keep: &dyn Fn(&Path) -> bool,
+) -> Result<PathBuf, ModelError> {
     fs::create_dir_all(target)?;
     let file = fs::File::open(archive)?;
     let decoder = bzip2::read::BzDecoder::new(file);
@@ -485,6 +547,13 @@ pub fn extract(archive: &Path, target: &Path) -> Result<PathBuf, ModelError> {
         .map_err(|e| ModelError::Unpack(e.to_string()))?
     {
         let mut entry = entry.map_err(|e| ModelError::Unpack(e.to_string()))?;
+        let member = entry
+            .path()
+            .map_err(|e| ModelError::Unpack(e.to_string()))?
+            .into_owned();
+        if !keep(&member) {
+            continue;
+        }
         let unpacked = entry
             .unpack_in(target)
             .map_err(|e| ModelError::Unpack(e.to_string()))?;
@@ -592,7 +661,7 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), CATALOG.len());
-        for kind in [Kind::Stt, Kind::Tts, Kind::Wake] {
+        for kind in [Kind::Stt, Kind::Tts, Kind::Wake, Kind::Runtime] {
             assert!(CATALOG.iter().any(|s| s.kind == kind));
         }
         assert!(CATALOG
@@ -626,6 +695,39 @@ mod tests {
         assert!(inner.join("tokens.txt").is_file());
         assert!(inner.join("sub/x.onnx").is_file());
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn the_gpu_runtime_unpacks_only_its_libraries() {
+        let root = temp("runtime");
+        let bytes = archive(&[
+            ("pack/lib/libonnxruntime.so", b"a"),
+            ("pack/lib/libonnxruntime_providers_cuda.so", b"b"),
+            ("pack/lib/libonnxruntime_providers_tensorrt.so", b"c"),
+            ("pack/bin/sherpa-onnx", b"d"),
+            ("pack/include/x.h", b"e"),
+        ]);
+        let file = root.join("a.tar.bz2");
+        fs::write(&file, bytes).unwrap();
+        let inner = extract_with(&file, &root.join("out"), &runtime_member).unwrap();
+        assert!(inner.join("lib/libonnxruntime.so").is_file());
+        assert!(inner.join("lib/libonnxruntime_providers_cuda.so").is_file());
+        assert!(!inner
+            .join("lib/libonnxruntime_providers_tensorrt.so")
+            .exists());
+        assert!(!inner.join("bin").exists());
+        assert!(!inner.join("include").exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn the_runtime_and_fast_voice_are_in_the_catalog() {
+        let runtime = spec("gpu-cuda13").unwrap();
+        assert_eq!(runtime.kind, Kind::Runtime);
+        assert!(runtime.url().ends_with("linux-x64-gpu.tar.bz2"));
+        let fast = spec("kokoro-en-fp32").unwrap();
+        assert_eq!(fast.family, Family::Kokoro);
+        assert_eq!(fast.archive, "kokoro-en-v0_19");
     }
 
     #[test]

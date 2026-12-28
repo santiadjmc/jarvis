@@ -5,5 +5,8 @@ fn main() {
     if !signing.trim().is_empty() {
         println!("cargo:rustc-cfg=jarvis_updater");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        println!("cargo:rustc-link-arg-bins=-Wl,-rpath,$ORIGIN/../lib/jarvis");
+    }
     tauri_build::build()
 }
