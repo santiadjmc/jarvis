@@ -154,12 +154,63 @@ describe("alerts", () => {
     expect(h.stores.alerts.getState().pendingCount()).toBe(0);
   });
 
-  it("closes an interrupt that expired without an acknowledgement", async () => {
-    const { h } = await mount();
+  it("keeps an interrupt that expired without an acknowledgement as a closed-out entry", async () => {
+    const { h, desktop } = await mount();
     h.emit(interrupt("a1"));
     h.emit({ type: "alert_update", id: "a1", state: "expired_unacked", action: "expired" });
+    const alerts = h.stores.alerts.getState();
+    expect(alerts.alerts.map((a) => [a.id, a.state])).toEqual([["a1", "expired_unacked"]]);
+    expect(alerts.interrupts()).toHaveLength(0);
+    expect(alerts.pendingCount()).toBe(0);
+    expect(desktop.api.hideOverlay).toHaveBeenCalled();
+  });
+
+  it("lists an expired_unacked alert from alert_pending without interrupting", async () => {
+    const { h, desktop } = await mount();
+    h.emit({ type: "alert_pending", alerts: [interrupt("p1", { state: "expired_unacked" })] });
+    expect(h.stores.alerts.getState().alerts.map((a) => a.state)).toEqual(["expired_unacked"]);
+    expect(desktop.api.showOverlay).not.toHaveBeenCalled();
+    expect(h.ui.getState().toasts).toHaveLength(0);
+  });
+
+  it("acknowledges with the suggestion id and ack token", async () => {
+    const { h } = await mount();
+    h.emit(
+      interrupt("a1", {
+        ackToken: "tok-1",
+        suggestions: [{ id: "s1", label: "Restart Atlas" }],
+      }),
+    );
+    h.stores.alerts.getState().act("a1", "ack", undefined, "s1");
+    expect(sentAcks(h)).toHaveLength(1);
+    expect(sentAcks(h)[0]).toMatchObject({
+      ids: ["a1"],
+      action: "ack",
+      suggestionId: "s1",
+      ackToken: "tok-1",
+    });
     expect(h.stores.alerts.getState().alerts).toHaveLength(0);
-    expect(h.stores.alerts.getState().interrupts()).toHaveLength(0);
+  });
+
+  it("requests a digest and stores the reply", async () => {
+    const { h } = await mount();
+    expect(h.stores.alerts.getState().requestDigest()).toBe(true);
+    expect(h.fake.sentFrames().some((f) => f.type === "digest_request")).toBe(true);
+    expect(h.stores.alerts.getState().digestPending).toBe(true);
+    h.emit({
+      type: "digest",
+      id: "d1",
+      generatedAt: 1_766_200_000_000,
+      since: 1_766_100_000_000,
+      held: [],
+      expiredUnacked: [],
+      lowPriority: [],
+      watchers: { total: 1, enabled: 1, failing: [], events: {}, alerts: 0 },
+      suggestions: [],
+      text: "All quiet",
+    });
+    expect(h.stores.alerts.getState().digest?.text).toBe("All quiet");
+    expect(h.stores.alerts.getState().digestPending).toBe(false);
   });
 
   it("restores open alerts from alert_pending without toasting, and reopens the overlay for unacknowledged interrupts", async () => {

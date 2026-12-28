@@ -5,6 +5,7 @@ import { StoresProvider } from "@/state/StoresProvider";
 import { createFakeDesktop } from "@/test/fakeDesktop";
 import { createHarness, type Harness } from "@/test/harness";
 import { AlertList } from "./AlertList";
+import { DigestPanel } from "./DigestPanel";
 
 let harness: Harness | null = null;
 
@@ -87,5 +88,63 @@ describe("alert list", () => {
     expect(within(dialog).queryByText("Disk at 87%")).toBeNull();
     act(() => h.emit({ type: "alert_update", id: "i1", state: "acked", action: "ack" }));
     expect(screen.queryByRole("alertdialog", { name: "Alerts" })).toBeNull();
+  });
+});
+
+describe("alert suggestions and digest", () => {
+  it("shows suggestion buttons that acknowledge with the suggestion", async () => {
+    const { h } = await mount(<AlertList />);
+    act(() =>
+      h.emit(
+        alert("a1", 3, { ackToken: "tok", suggestions: [{ id: "s1", label: "Restart Atlas" }] }),
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Restart Atlas" }));
+    expect(h.fake.sentFrames().find((f) => f.type === "alert_ack")).toMatchObject({
+      ids: ["a1"],
+      action: "ack",
+      suggestionId: "s1",
+      ackToken: "tok",
+    });
+  });
+
+  it("marks an expired alert that nobody acknowledged", async () => {
+    const { h } = await mount(<AlertList />);
+    act(() => h.emit(alert("a1", 3, { state: "expired_unacked" })));
+    expect(screen.getByText("Expired, not acknowledged")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Acknowledge" })).toBeInTheDocument();
+  });
+
+  it("requests a digest and renders it", async () => {
+    const { h } = await mount(<DigestPanel />);
+    expect(screen.getByText("No digest yet.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Digest now" }));
+    expect(h.fake.sentFrames().some((f) => f.type === "digest_request")).toBe(true);
+    act(() =>
+      h.emit({
+        type: "digest",
+        id: "d1",
+        generatedAt: Date.now(),
+        since: Date.now() - 1000,
+        held: [{ id: "h1", title: "Held thing", urgency: 2, createdAt: 1, state: "pending" }],
+        expiredUnacked: [],
+        lowPriority: [],
+        watchers: {
+          total: 1,
+          enabled: 1,
+          failing: [{ name: "router", error: "timeout" }],
+          events: {},
+          alerts: 1,
+        },
+        suggestions: [
+          { alertId: "a1", alertTitle: "Disk", suggestionId: "s1", label: "Free space" },
+        ],
+        text: "Quiet night",
+      }),
+    );
+    expect(screen.getByText("Quiet night")).toBeInTheDocument();
+    expect(screen.getByText("Held thing")).toBeInTheDocument();
+    expect(screen.getByText("router")).toBeInTheDocument();
+    expect(screen.getByText("Free space (Disk)")).toBeInTheDocument();
   });
 });

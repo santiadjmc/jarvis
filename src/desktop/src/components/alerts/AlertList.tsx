@@ -17,11 +17,13 @@ function Entry({ alert, now, compact }: { alert: AlertItem; now: number; compact
   const alerts = useAlertsStore();
   const act = alerts.getState().act;
   const critical = alert.urgency >= 3;
+  const expired = alert.state === "expired_unacked";
   return (
     <li
       className="alert-item"
       data-urgency={alert.urgency}
       data-critical={alert.critical ? "true" : undefined}
+      data-state={expired ? "expired_unacked" : undefined}
     >
       <Icon name={critical ? "warning" : "bell"} size={compact ? 15 : 18} />
       <div className="alert-item__main">
@@ -39,10 +41,21 @@ function Entry({ alert, now, compact }: { alert: AlertItem; now: number; compact
           <span className="tag" data-level={LEVEL[alert.urgency]?.toLowerCase()}>
             {LEVEL[alert.urgency] ?? "Alert"}
           </span>{" "}
+          {expired ? <span className="tag">Expired, not acknowledged</span> : null}{" "}
           <span title={clockTime(alert.createdAt)}>{relativeTime(alert.createdAt, now)}</span>
         </p>
       </div>
       <div className="alert-item__actions">
+        {(alert.suggestions ?? []).map((suggestion) => (
+          <Button
+            key={suggestion.id}
+            size="sm"
+            variant="ghost"
+            onClick={() => act(alert.id, "ack", undefined, suggestion.id)}
+          >
+            {suggestion.label}
+          </Button>
+        ))}
         <Button size="sm" variant="primary" onClick={() => act(alert.id, "ack")}>
           Acknowledge
         </Button>

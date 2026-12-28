@@ -4,6 +4,7 @@ import { useCoreIntensity } from "@/components/core/useCoreIntensity";
 import { AutonomyBadge } from "@/components/shell/AutonomyBadge";
 import { ConnectionIndicator } from "@/components/shell/ConnectionIndicator";
 import { AlertList } from "@/components/alerts/AlertList";
+import { DigestPanel } from "@/components/alerts/DigestPanel";
 import { BriefingCard } from "@/components/briefing/BriefingCard";
 import { WidgetStrip } from "@/components/widgets/WidgetStrip";
 import { ApprovalCard } from "@/components/presence/ApprovalCard";
@@ -204,6 +205,7 @@ export function PresenceScreen() {
           <AlertList compact />
           <BriefingCard />
           <Proactive presence={presence} />
+          <DigestPanel />
         </div>
       </div>
       <WidgetStrip className="presence__strip" />

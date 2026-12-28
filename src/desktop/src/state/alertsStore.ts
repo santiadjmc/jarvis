@@ -4,6 +4,7 @@ import type {
   AlertMessage,
   AlertPayload,
   AlertUpdateMessage,
+  DigestMessage,
   JarvisClient,
 } from "@shared/protocol";
 import { liveClient, watchLink } from "@/lib/link";
@@ -21,11 +22,14 @@ export interface AlertItem extends AlertPayload {
 
 export interface AlertsState {
   alerts: AlertItem[];
+  digest: DigestMessage | null;
+  digestPending: boolean;
   speakingId: string | null;
   start(): () => void;
   receive(alert: AlertPayload, live: boolean, step?: number): void;
   applyUpdate(frame: AlertUpdateMessage): void;
-  act(id: string, action: AlertAckAction, snoozeMs?: number): void;
+  act(id: string, action: AlertAckAction, snoozeMs?: number, suggestionId?: string): void;
+  requestDigest(): boolean;
   pendingCount(): number;
   interrupts(): AlertItem[];
 }
@@ -48,7 +52,7 @@ export interface AlertsDeps {
   now?(): number;
 }
 
-const CLOSED = new Set(["acked", "resolved", "expired", "expired_unacked", "suppressed"]);
+const CLOSED = new Set(["acked", "resolved", "expired", "suppressed"]);
 
 function sorted(items: AlertItem[]): AlertItem[] {
   return [...items]
@@ -57,7 +61,7 @@ function sorted(items: AlertItem[]): AlertItem[] {
 }
 
 export function pendingTotal(alerts: AlertItem[]): number {
-  return alerts.filter((alert) => alert.urgency >= 2).length;
+  return alerts.filter((alert) => alert.urgency >= 2 && alert.state !== "expired_unacked").length;
 }
 
 export function createAlertsStore(deps: AlertsDeps): AlertsStore {
@@ -149,15 +153,21 @@ export function createAlertsStore(deps: AlertsDeps): AlertsStore {
       const offPending = client.on("alert_pending", (frame) => {
         for (const alert of frame.alerts) get().receive(alert, false);
       });
+      const offDigest = client.on("digest", (frame) =>
+        set({ digest: frame, digestPending: false }),
+      );
       return () => {
         offAlert();
         offUpdate();
         offPending();
+        offDigest();
       };
     };
 
     return {
       alerts: [],
+      digest: null,
+      digestPending: false,
       speakingId: null,
 
       start() {
@@ -178,7 +188,10 @@ export function createAlertsStore(deps: AlertsDeps): AlertsStore {
         set((state) => ({
           alerts: sorted([item, ...state.alerts.filter((alert) => alert.id !== payload.id)]),
         }));
-        if (live && item.urgency >= 2) announce(item, step);
+        if (item.state === "expired_unacked") {
+          stopIfSpeaking(item.id);
+          closeToast(item.id);
+        } else if (live && item.urgency >= 2) announce(item, step);
         else if (!live && main && item.urgency >= 3 && item.route.overlay) deps.showOverlay?.();
         syncSide();
       },
@@ -206,7 +219,11 @@ export function createAlertsStore(deps: AlertsDeps): AlertsStore {
               ),
             ),
           }));
-          if ((frame.urgency ?? 3) < 3 || frame.action === "expired") {
+          if (
+            (frame.urgency ?? 3) < 3 ||
+            frame.action === "expired" ||
+            frame.state === "expired_unacked"
+          ) {
             stopIfSpeaking(frame.id);
             closeToast(frame.id);
           }
@@ -214,7 +231,7 @@ export function createAlertsStore(deps: AlertsDeps): AlertsStore {
         syncSide();
       },
 
-      act(id, action, snoozeMs) {
+      act(id, action, snoozeMs, suggestionId) {
         const alert = get().alerts.find((entry) => entry.id === id);
         if (!alert) return;
         send({
@@ -222,6 +239,8 @@ export function createAlertsStore(deps: AlertsDeps): AlertsStore {
           ids: [id],
           action,
           ...(action === "snooze" ? { snoozeMs: snoozeMs ?? SNOOZE_MS } : {}),
+          ...(suggestionId ? { suggestionId } : {}),
+          ...(alert.ackToken ? { ackToken: alert.ackToken } : {}),
         });
         stopIfSpeaking(id);
         closeToast(id);
@@ -233,12 +252,20 @@ export function createAlertsStore(deps: AlertsDeps): AlertsStore {
         syncSide();
       },
 
+      requestDigest() {
+        const sent = send({ type: "digest_request" });
+        if (sent) set({ digestPending: true });
+        return sent;
+      },
+
       pendingCount() {
         return pendingTotal(get().alerts);
       },
 
       interrupts() {
-        return get().alerts.filter((alert) => alert.urgency >= 3);
+        return get().alerts.filter(
+          (alert) => alert.urgency >= 3 && alert.state !== "expired_unacked",
+        );
       },
     };
   });
