@@ -32,6 +32,14 @@ pub enum SpeechDevice {
     Cpu,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum WakeEngine {
+    #[default]
+    Neural,
+    Keywords,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VoiceSettings {
@@ -39,6 +47,9 @@ pub struct VoiceSettings {
     pub wake_enabled: bool,
     pub wake_phrase: String,
     pub wake_sensitivity: f32,
+    pub wake_engine: WakeEngine,
+    pub wake_verify: bool,
+    pub wake_owner_peak: Option<f32>,
     pub ptt_enabled: bool,
     pub talk_shortcut: Option<String>,
     pub input_device: Option<String>,
@@ -69,6 +80,9 @@ impl Default for VoiceSettings {
             wake_enabled: false,
             wake_phrase: DEFAULT_PHRASE.into(),
             wake_sensitivity: 0.5,
+            wake_engine: WakeEngine::Neural,
+            wake_verify: true,
+            wake_owner_peak: None,
             ptt_enabled: true,
             talk_shortcut: None,
             input_device: None,
@@ -115,6 +129,10 @@ impl VoiceSettings {
         } else {
             0.5
         };
+        self.wake_owner_peak = self
+            .wake_owner_peak
+            .filter(|peak| peak.is_finite())
+            .map(|peak| peak.clamp(0.0, 1.0));
         self.talk_shortcut = clean(self.talk_shortcut);
         self.input_device = clean(self.input_device);
         self.output_device = clean(self.output_device);
@@ -189,6 +207,37 @@ mod tests {
         assert_eq!(settings.speak_mode, SpeakMode::Voice);
         assert!(!settings.keep_recordings);
         assert!(settings.talk_shortcut.is_none());
+    }
+
+    #[test]
+    fn the_wake_defaults_use_the_neural_detector_with_verification() {
+        let settings = VoiceSettings::default();
+        assert_eq!(settings.wake_engine, WakeEngine::Neural);
+        assert!(settings.wake_verify);
+        assert!(settings.wake_owner_peak.is_none());
+    }
+
+    #[test]
+    fn calibration_values_are_clamped() {
+        let settings = VoiceSettings {
+            wake_owner_peak: Some(4.0),
+            ..VoiceSettings::default()
+        }
+        .sanitised();
+        assert_eq!(settings.wake_owner_peak, Some(1.0));
+        let low = VoiceSettings {
+            wake_owner_peak: Some(f32::NAN),
+            ..VoiceSettings::default()
+        }
+        .sanitised();
+        assert!(low.wake_owner_peak.is_none());
+    }
+
+    #[test]
+    fn old_settings_files_without_the_new_fields_still_load() {
+        let loaded = parse(Some(json!({"wakeEnabled": true, "wakeSensitivity": 0.7})));
+        assert!(loaded.wake_enabled);
+        assert_eq!(loaded.wake_engine, WakeEngine::Neural);
     }
 
     #[test]

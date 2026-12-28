@@ -7,6 +7,10 @@ pub mod gpu;
 pub mod lang;
 pub mod local;
 pub mod models;
+#[cfg(target_os = "linux")]
+pub mod ort;
+#[cfg(target_os = "linux")]
+pub mod oww;
 pub mod pcm;
 pub mod playback;
 pub mod router;
@@ -15,4 +19,5 @@ pub mod sentence;
 pub mod server;
 pub mod settings;
 pub mod vad;
+pub mod wake;
 pub mod wakephrase;

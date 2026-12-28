@@ -12,6 +12,8 @@ import {
   type SpeakMode,
   type SpeechDevice,
   type VoiceModel,
+  type WakeEngine,
+  type WakeOutcome,
 } from "@/lib/voice";
 import {
   useConnection,
@@ -489,6 +491,160 @@ function MicTest() {
   );
 }
 
+const TRAIN_SAMPLES = 5;
+const TRAIN_SECONDS = 3;
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1]! + sorted[mid]!) / 2 : sorted[mid]!;
+}
+
+function outcomeText(outcome: WakeOutcome, heard: string | null): string {
+  switch (outcome) {
+    case "confident":
+      return "Heard it.";
+    case "verified":
+      return `Heard it, confirmed by speech recognition${heard ? ` ("${heard.trim()}")` : ""}.`;
+    case "unverified":
+      return "Heard it, without a second check.";
+    case "rejected":
+      return `Not accepted${heard ? `, the check heard "${heard.trim()}"` : ""}.`;
+  }
+}
+
+function WakeTest() {
+  const voice = useVoiceStore();
+  const test = useVoice((state) => state.wakeTest);
+  const settings = useVoice((state) => state.settings);
+  const [samples, setSamples] = useState<number[]>([]);
+  const [recording, setRecording] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+      void voice.getState().stopWakeTest();
+    },
+    [voice],
+  );
+
+  const record = () => {
+    voice.getState().resetWakePeak();
+    setRecording(true);
+    timer.current = setTimeout(() => {
+      const peak = voice.getState().wakeTest.peak;
+      setRecording(false);
+      setSamples((previous) => {
+        const next = [...previous, peak];
+        if (next.length >= TRAIN_SAMPLES) {
+          void voice.getState().update({ wakeOwnerPeak: Number(median(next).toFixed(3)) });
+        }
+        return next;
+      });
+    }, TRAIN_SECONDS * 1000);
+  };
+
+  const trained = settings.wakeOwnerPeak !== null;
+  const last = test.last;
+  return (
+    <div className="settings-block" data-testid="wake-test">
+      <h3 className="settings-block__title">Test wake word</h3>
+      <div className="settings-form__actions">
+        <Button
+          size="sm"
+          onClick={() =>
+            void (test.active ? voice.getState().stopWakeTest() : voice.getState().startWakeTest())
+          }
+        >
+          {test.active ? "Stop test" : "Start test"}
+        </Button>
+        <span className="settings-block__hint">
+          Say the wake word and watch the score. Nothing is recorded or sent.
+        </span>
+      </div>
+      {test.active ? (
+        <>
+          <div
+            className="voice-meter wake-score"
+            role="meter"
+            aria-label="Wake word score"
+            aria-valuemin={0}
+            aria-valuemax={1}
+            aria-valuenow={Number((test.scores[test.scores.length - 1] ?? 0).toFixed(2))}
+          >
+            <div
+              className="voice-meter__fill"
+              style={{ transform: `scaleX(${test.scores[test.scores.length - 1] ?? 0})` }}
+            />
+            <span
+              className="wake-score__mark"
+              style={{ left: `${test.low * 100}%` }}
+              title="Checked by speech recognition above this"
+            />
+            <span
+              className="wake-score__mark wake-score__mark--high"
+              style={{ left: `${test.high * 100}%` }}
+              title="Accepted at once above this"
+            />
+          </div>
+          <div className="wake-history" aria-hidden="true">
+            {test.scores.map((score, index) => (
+              <span
+                key={index}
+                className="wake-history__bar"
+                data-over={score >= test.low ? "true" : "false"}
+                style={{ height: `${Math.max(2, score * 100)}%` }}
+              />
+            ))}
+          </div>
+          <div className="voice-test" role="status" aria-live="polite">
+            {last
+              ? `${outcomeText(last.outcome, last.heard)} Score ${last.score.toFixed(2)}.`
+              : "Waiting for the wake word."}
+            {` Highest score so far ${test.peak.toFixed(2)}.`}
+          </div>
+        </>
+      ) : null}
+      <h3 className="settings-block__title">Train with my voice</h3>
+      <p className="settings-block__hint">
+        Say the wake word once after pressing Record. After {TRAIN_SAMPLES} samples the trigger is
+        adjusted to how you sound. Only the scores are used and they stay on this computer.
+      </p>
+      <div className="settings-form__actions">
+        <Button
+          size="sm"
+          loading={recording}
+          disabled={!test.active || recording || samples.length >= TRAIN_SAMPLES}
+          onClick={record}
+        >
+          {samples.length >= TRAIN_SAMPLES
+            ? "Training done"
+            : `Record sample ${samples.length + 1} of ${TRAIN_SAMPLES}`}
+        </Button>
+        {samples.length > 0 || trained ? (
+          <Button
+            size="sm"
+            onClick={() => {
+              setSamples([]);
+              void voice.getState().update({ wakeOwnerPeak: null });
+            }}
+          >
+            Reset training
+          </Button>
+        ) : null}
+        <span className="settings-block__hint">
+          {trained
+            ? `Trained, typical score ${settings.wakeOwnerPeak?.toFixed(2)}.`
+            : test.active
+              ? "Start the test first, then record."
+              : "Start the test to record samples."}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function VoiceSection() {
   const voice = useVoiceStore();
   const settings = useVoice((state) => state.settings);
@@ -543,7 +699,10 @@ export function VoiceSection() {
     (serverStt.some((engine) => engine.available) || serverTts.some((engine) => engine.available));
   const sttModels = models.filter((model) => model.kind === "stt");
   const ttsModels = models.filter((model) => model.kind === "tts");
-  const wakeModel = models.find((model) => model.kind === "wake");
+  const wakeModels = models
+    .filter((model) => model.kind === "wake")
+    .sort((a, b) => Number(b.id.startsWith("oww")) - Number(a.id.startsWith("oww")));
+  const neuralInstalled = models.some((model) => model.id === "oww-hey-jarvis" && model.installed);
   const runtimeModel = models.find((model) => model.kind === "runtime");
   const server = settings.location === "server";
   const chosenTts = serverTts.find(
@@ -602,9 +761,34 @@ export function VoiceSection() {
         />
         {settings.wakeEnabled ? (
           <>
-            {wakeModel && !wakeModel.installed ? (
-              <ModelRow model={wakeModel} progress={progress[wakeModel.id]} />
-            ) : null}
+            {wakeModels
+              .filter((model) => !model.installed)
+              .map((model) => (
+                <ModelRow key={model.id} model={model} progress={progress[model.id]} />
+              ))}
+            <div className="voice-grid">
+              <label className="switch-row__label" htmlFor="wake-engine">
+                Detector
+              </label>
+              <Select
+                label="Wake word detector"
+                value={settings.wakeEngine}
+                onChange={(value) =>
+                  void voice.getState().update({ wakeEngine: value as WakeEngine })
+                }
+              >
+                <option value="neural">
+                  {neuralInstalled ? "Neural, recommended" : "Neural (not downloaded)"}
+                </option>
+                <option value="keywords">Phrase spotter, custom phrases</option>
+              </Select>
+            </div>
+            <Switch
+              label="Double check with speech recognition"
+              description="When the detector is unsure, the last two seconds are transcribed on this computer to confirm the name. Fewer false triggers, adds a fraction of a second only to uncertain hits."
+              checked={settings.wakeVerify}
+              onChange={(wakeVerify) => void voice.getState().update({ wakeVerify })}
+            />
             <div className="voice-grid">
               <label className="switch-row__label" htmlFor="wake-phrase">
                 Phrase
@@ -634,7 +818,8 @@ export function VoiceSection() {
               />
             </div>
             <p className="settings-block__hint">
-              Higher catches you more often but may trigger by accident.
+              Higher catches you more often but may trigger by accident. The default suits most
+              rooms.
               {supported === false
                 ? " This phrase has sounds the wake word model cannot spell."
                 : ""}
@@ -642,6 +827,7 @@ export function VoiceSection() {
             {info?.error && info.wakeReady === false ? (
               <Note tone="warning">{info.error}</Note>
             ) : null}
+            <WakeTest />
             <div className="settings-form__actions">
               <Button size="sm" onClick={() => void voice.getState().pause(!info?.paused)}>
                 {info?.paused ? "Resume listening" : "Pause listening"}

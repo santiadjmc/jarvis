@@ -31,6 +31,7 @@ use super::playback::{DrainSink, Player};
 use super::router::{Armed, PressAction, SummonRouter, TalkRouter};
 use super::server::{self, ServerMsg, Transport};
 use super::settings::{self, SpeechDevice, VoiceSettings};
+use super::wake::{heard_wake_word, Grade, Reading, Thresholds, Trigger};
 
 pub const EVENT: &str = "jarvis://voice";
 pub const MODEL_EVENT: &str = "jarvis://voice-model";
@@ -97,6 +98,42 @@ impl WakeDetector for RealWake {
     }
 }
 
+#[cfg(target_os = "linux")]
+struct NeuralWake {
+    pipeline: super::oww::Pipeline,
+    trigger: Trigger,
+}
+
+#[cfg(target_os = "linux")]
+impl WakeDetector for NeuralWake {
+    fn feed(&mut self, frame: &[i16]) -> bool {
+        self.read(frame).grade != Grade::None
+    }
+
+    fn read(&mut self, frame: &[i16]) -> Reading {
+        let mut reading = Reading {
+            grade: Grade::None,
+            score: None,
+        };
+        for score in self.pipeline.feed(frame) {
+            reading.score = Some(reading.score.map_or(score, |best: f32| best.max(score)));
+            let grade = self.trigger.push(score);
+            if grade != Grade::None {
+                reading.grade = grade;
+            }
+        }
+        reading
+    }
+
+    fn continuous(&self) -> bool {
+        true
+    }
+
+    fn thresholds(&self) -> Option<Thresholds> {
+        Some(self.trigger.thresholds())
+    }
+}
+
 type Slot<T> = Mutex<Option<(String, T)>>;
 type TtsKey = (String, Option<Voicing>);
 
@@ -108,6 +145,8 @@ struct Caches {
     stt: Slot<SttEngine>,
     tts: Mutex<Vec<(TtsKey, Arc<TtsEngine>)>>,
     wake: Mutex<Option<Arc<Wake>>>,
+    #[cfg(target_os = "linux")]
+    neural: Mutex<Option<Arc<super::oww::OwwModels>>>,
     warming: AtomicBool,
     note: Mutex<Option<String>>,
 }
@@ -227,6 +266,26 @@ impl Caches {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn neural_models(&self) -> Result<Arc<super::oww::OwwModels>, String> {
+        let mut slot = self.neural.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(models) = slot.as_ref() {
+            return Ok(models.clone());
+        }
+        let models = Arc::new(super::oww::OwwModels::load(
+            &self.store.dir(models::OWW_ID),
+        )?);
+        *slot = Some(models.clone());
+        Ok(models)
+    }
+
+    fn neural_ready(&self, settings: &VoiceSettings) -> bool {
+        cfg!(target_os = "linux")
+            && settings.wake_engine == settings::WakeEngine::Neural
+            && self.store.is_installed(models::OWW_ID)
+            && heard_wake_word(&settings.wake_phrase)
+    }
+
     fn wake_engine(&self) -> Result<Arc<Wake>, String> {
         let mut slot = self.wake.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(wake) = slot.as_ref() {
@@ -245,12 +304,20 @@ impl RealEngines {
             stt: Mutex::new(None),
             tts: Mutex::new(Vec::new()),
             wake: Mutex::new(None),
+            #[cfg(target_os = "linux")]
+            neural: Mutex::new(None),
             warming: AtomicBool::new(false),
             note: Mutex::new(None),
         }))
     }
 
     pub fn wake_supports(&self, phrase: &str) -> Option<bool> {
+        if cfg!(target_os = "linux")
+            && self.0.store.is_installed(models::OWW_ID)
+            && heard_wake_word(phrase)
+        {
+            return Some(true);
+        }
         if !self.0.store.is_installed("kws-zipformer") {
             return None;
         }
@@ -274,6 +341,10 @@ impl RealEngines {
         wait_released(gone.into_iter().map(|(_, engine)| engine), RELEASE_WAIT);
         if id == "kws-zipformer" {
             *self.0.wake.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        #[cfg(target_os = "linux")]
+        if id == models::OWW_ID {
+            *self.0.neural.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
     }
 }
@@ -323,6 +394,27 @@ impl Engines for RealEngines {
 
     fn wake_installed(&self) -> bool {
         self.0.store.is_installed("kws-zipformer")
+            || (cfg!(target_os = "linux") && self.0.store.is_installed(models::OWW_ID))
+    }
+
+    fn wake_session_for(&self, settings: &VoiceSettings) -> Result<Box<dyn WakeDetector>, String> {
+        #[cfg(target_os = "linux")]
+        if self.0.neural_ready(settings) {
+            let models = self.0.neural_models()?;
+            let thresholds =
+                Thresholds::calibrated(settings.wake_sensitivity, settings.wake_owner_peak);
+            return Ok(Box::new(NeuralWake {
+                pipeline: super::oww::Pipeline::new(models),
+                trigger: Trigger::new(thresholds),
+            }));
+        }
+        if !self.0.store.is_installed("kws-zipformer") {
+            return Err(
+                "Download the phrase spotter in Settings, Voice, to use a custom wake phrase."
+                    .into(),
+            );
+        }
+        self.wake_session(&settings.wake_phrase, settings.wake_sensitivity)
     }
 
     fn wake_session(

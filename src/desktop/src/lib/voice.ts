@@ -7,6 +7,8 @@ export type VoiceLocation = "local" | "server";
 export type SpeechDevice = "auto" | "gpu" | "cpu";
 export type SpeakMode = "always" | "voice" | "never";
 export type VoicePhase = "off" | "armed" | "listening" | "transcribing" | "speaking";
+export type WakeEngine = "neural" | "keywords";
+export type WakeOutcome = "confident" | "verified" | "unverified" | "rejected";
 export type VoiceSource = "wake" | "talk" | "mic" | "test";
 
 export interface VoiceSettings {
@@ -14,6 +16,9 @@ export interface VoiceSettings {
   wakeEnabled: boolean;
   wakePhrase: string;
   wakeSensitivity: number;
+  wakeEngine: WakeEngine;
+  wakeVerify: boolean;
+  wakeOwnerPeak: number | null;
   pttEnabled: boolean;
   talkShortcut: string | null;
   inputDevice: string | null;
@@ -37,6 +42,9 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   wakeEnabled: false,
   wakePhrase: "Hey Jarvis",
   wakeSensitivity: 0.5,
+  wakeEngine: "neural",
+  wakeVerify: true,
+  wakeOwnerPeak: null,
   pttEnabled: true,
   talkShortcut: null,
   inputDevice: null,
@@ -78,7 +86,9 @@ export type VoiceEvent =
       language: Language;
     }
   | { type: "notice"; code: string; message: string; source: VoiceSource | null }
-  | { type: "spoke"; firstAudioMs: number; location: VoiceLocation };
+  | { type: "spoke"; firstAudioMs: number; location: VoiceLocation }
+  | { type: "wakeScore"; score: number; low: number; high: number }
+  | { type: "wakeHeard"; score: number; outcome: WakeOutcome; heard: string | null };
 
 export interface AudioDevice {
   id: string;
@@ -183,6 +193,7 @@ export interface VoiceApi {
   removeModel(id: string): Promise<void>;
   wakeSupports(phrase: string): Promise<boolean | null>;
   meter(on: boolean): Promise<void>;
+  wakeTest(on: boolean): Promise<void>;
   testListen(): Promise<void>;
   listen(): Promise<void>;
   finish(): Promise<void>;
@@ -218,6 +229,7 @@ export function createTauriVoice(): VoiceApi {
     removeModel: (id) => call("voice_model_remove", { id }),
     wakeSupports: (phrase) => call("voice_wake_supports", { phrase }),
     meter: (on) => call("voice_meter", { on }),
+    wakeTest: (on) => call("voice_wake_test", { on }),
     testListen: () => call("voice_test_listen"),
     listen: () => call("voice_listen"),
     finish: () => call("voice_finish"),
@@ -253,6 +265,7 @@ export function createBrowserVoice(): VoiceApi {
     removeModel: async () => undefined,
     wakeSupports: async () => null,
     meter: async () => undefined,
+    wakeTest: async () => undefined,
     testListen: async () => undefined,
     listen: async () => undefined,
     finish: async () => undefined,

@@ -818,3 +818,36 @@
   white-space: pre-wrap;
   font-size: var(--text-sm);
 }
+
+.wake-score__mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--primary);
+  opacity: 0.6;
+}
+
+.wake-score__mark--high {
+  background: var(--success, var(--primary));
+  opacity: 0.9;
+}
+
+.wake-history {
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  width: 100%;
+  height: 36px;
+}
+
+.wake-history__bar {
+  flex: 1;
+  min-width: 1px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.wake-history__bar[data-over="true"] {
+  background: var(--primary);
+}

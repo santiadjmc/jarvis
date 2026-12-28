@@ -10,13 +10,14 @@ use super::capture::{AudioError, ErrorSink, FrameSink};
 use super::choice::{self, Pick};
 use super::lang::{self, Lang};
 use super::local::Transcribe;
-use super::pcm::{i16_to_f32, meter, pcm_from_bytes, rms};
+use super::pcm::{i16_to_f32, meter, pcm_from_bytes, rms, FRAME_SAMPLES};
 use super::playback::DrainSink;
 use super::router::PressAction;
 use super::sentence;
 use super::server::{self, ServerMsg, ServerStt, SttOptions, Transport, TtsOptions};
 use super::settings::{Location, SpeechDevice, VoiceSettings};
 use super::vad::{Endpoint, EndpointConfig, Endpointer, Gate};
+use super::wake::{heard_wake_word, Grade, Reading, Thresholds};
 use super::wakephrase;
 
 const LEVEL_EVERY: Duration = Duration::from_millis(50);
@@ -31,6 +32,7 @@ const FRAME_MS: u32 = 20;
 const WAKE_LAG_MS: u32 = 400;
 const MAX_SPEAK_RETRIES: u8 = 2;
 const WAKE_SEED_MS: u32 = 1800;
+const WAKE_CHECK_TIMEOUT: Duration = Duration::from_secs(4);
 const LANGUAGE_NOTICE: &str = "language_model_missing";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -98,6 +100,18 @@ pub enum Event {
         first_audio_ms: u64,
         location: Location,
     },
+    #[serde(rename_all = "camelCase")]
+    WakeScore {
+        score: f32,
+        low: f32,
+        high: f32,
+    },
+    #[serde(rename_all = "camelCase")]
+    WakeHeard {
+        score: f32,
+        outcome: String,
+        heard: Option<String>,
+    },
 }
 
 pub trait Out: Send + Sync {
@@ -134,6 +148,22 @@ pub trait Hardware: Send + Sync {
 
 pub trait WakeDetector: Send {
     fn feed(&mut self, frame: &[i16]) -> bool;
+    fn read(&mut self, frame: &[i16]) -> Reading {
+        Reading {
+            grade: if self.feed(frame) {
+                Grade::Confident(1.0)
+            } else {
+                Grade::None
+            },
+            score: None,
+        }
+    }
+    fn continuous(&self) -> bool {
+        false
+    }
+    fn thresholds(&self) -> Option<Thresholds> {
+        None
+    }
 }
 
 pub trait Engines: Send + Sync {
@@ -153,6 +183,9 @@ pub trait Engines: Send + Sync {
     fn wake_installed(&self) -> bool;
     fn wake_session(&self, phrase: &str, sensitivity: f32)
         -> Result<Box<dyn WakeDetector>, String>;
+    fn wake_session_for(&self, settings: &VoiceSettings) -> Result<Box<dyn WakeDetector>, String> {
+        self.wake_session(&settings.wake_phrase, settings.wake_sensitivity)
+    }
     fn prewarm(&self, settings: &VoiceSettings);
 }
 
@@ -185,6 +218,12 @@ pub enum Msg {
     Settings(Box<VoiceSettings>),
     Paused(bool),
     Meter(bool),
+    WakeTest(bool),
+    WakeChecked {
+        id: u64,
+        score: f32,
+        result: Result<String, String>,
+    },
     Server(ServerMsg),
     ServerAudio {
         request_id: String,
@@ -233,6 +272,11 @@ struct Turn {
     endpointer: Option<Endpointer>,
     samples: Vec<i16>,
     frames: usize,
+}
+
+struct WakeCheck {
+    id: u64,
+    started: Instant,
 }
 
 struct Pending {
@@ -301,6 +345,9 @@ pub struct Controller {
     meter_users: u32,
     wake: Option<Box<dyn WakeDetector>>,
     wake_build_error: Option<String>,
+    wake_test: u32,
+    wake_check: Option<WakeCheck>,
+    next_check: u64,
     gate: Gate,
     lookback: VecDeque<Vec<i16>>,
     history: VecDeque<Vec<i16>>,
@@ -341,6 +388,9 @@ impl Controller {
             meter_users: 0,
             wake: None,
             wake_build_error: None,
+            wake_test: 0,
+            wake_check: None,
+            next_check: 1,
             gate: Gate::default(),
             lookback: VecDeque::new(),
             history: VecDeque::new(),
@@ -395,6 +445,8 @@ impl Controller {
             Msg::Settings(settings) => self.apply_settings(*settings),
             Msg::Paused(paused) => self.set_paused(paused),
             Msg::Meter(on) => self.meter(on),
+            Msg::WakeTest(on) => self.wake_test(on),
+            Msg::WakeChecked { id, score, result } => self.on_wake_checked(id, score, result),
             Msg::Server(message) => self.on_server(message),
             Msg::ServerAudio { request_id, pcm } => self.on_server_audio(&request_id, &pcm),
             Msg::Speak { text, language } => self.speak(&text, language),
@@ -456,8 +508,12 @@ impl Controller {
         });
     }
 
+    fn wake_wanted(&self) -> bool {
+        self.settings.wake_enabled || self.wake_test > 0
+    }
+
     fn wake_active(&self) -> bool {
-        self.settings.wake_enabled && !self.paused && self.wake.is_some()
+        self.wake_wanted() && !self.paused && self.wake.is_some()
     }
 
     fn want_mic(&self) -> bool {
@@ -606,7 +662,9 @@ impl Controller {
         let device_changed = next.input_device != self.settings.input_device;
         let wake_changed = next.wake_enabled != self.settings.wake_enabled
             || next.wake_phrase != self.settings.wake_phrase
-            || next.wake_sensitivity != self.settings.wake_sensitivity;
+            || next.wake_sensitivity != self.settings.wake_sensitivity
+            || next.wake_engine != self.settings.wake_engine
+            || next.wake_owner_peak != self.settings.wake_owner_peak;
         let output_changed = next.output_device != self.settings.output_device;
         self.settings = next;
         self.mic_error = None;
@@ -625,19 +683,16 @@ impl Controller {
 
     fn build_wake(&mut self) {
         self.wake = None;
+        self.wake_check = None;
         self.wake_build_error = None;
-        if !self.settings.wake_enabled {
+        if !self.wake_wanted() {
             return;
         }
         if !self.deps.engines.wake_installed() {
             self.wake_build_error = Some("Download the wake word model in Settings, Voice.".into());
             return;
         }
-        match self
-            .deps
-            .engines
-            .wake_session(&self.settings.wake_phrase, self.settings.wake_sensitivity)
-        {
+        match self.deps.engines.wake_session_for(&self.settings) {
             Ok(detector) => self.wake = Some(detector),
             Err(error) => self.wake_build_error = Some(error),
         }
@@ -648,6 +703,9 @@ impl Controller {
             return;
         }
         self.paused = paused;
+        if paused {
+            self.wake_check = None;
+        }
         self.mic_error = None;
         self.lookback.clear();
         self.history.clear();
@@ -661,6 +719,19 @@ impl Controller {
             self.mic_error = None;
         } else {
             self.meter_users = self.meter_users.saturating_sub(1);
+        }
+        self.settle();
+    }
+
+    fn wake_test(&mut self, on: bool) {
+        if on {
+            self.wake_test += 1;
+            self.mic_error = None;
+        } else {
+            self.wake_test = self.wake_test.saturating_sub(1);
+        }
+        if self.wake.is_none() || (self.wake_test == 0 && !self.settings.wake_enabled) {
+            self.build_wake();
         }
         self.settle();
     }
@@ -900,29 +971,173 @@ impl Controller {
         while self.history.len() > HISTORY_FRAMES {
             self.history.pop_front();
         }
-        if !self.gate.pass(&frame) {
-            self.lookback.push_back(frame);
-            while self.lookback.len() > LOOKBACK_FRAMES {
-                self.lookback.pop_front();
-            }
+        if self.wake_check.is_some() {
             return;
         }
-        let mut hit = false;
-        let backlog: Vec<Vec<i16>> = self.lookback.drain(..).collect();
-        if let Some(wake) = self.wake.as_mut() {
-            for old in &backlog {
-                hit |= wake.feed(old);
+        let continuous = self.wake.as_ref().is_some_and(|wake| wake.continuous());
+        let reading = if continuous {
+            let Some(wake) = self.wake.as_mut() else {
+                return;
+            };
+            wake.read(&frame)
+        } else {
+            if !self.gate.pass(&frame) {
+                self.lookback.push_back(frame);
+                while self.lookback.len() > LOOKBACK_FRAMES {
+                    self.lookback.pop_front();
+                }
+                return;
             }
-            hit |= wake.feed(&frame);
+            let mut hit = false;
+            let backlog: Vec<Vec<i16>> = self.lookback.drain(..).collect();
+            if let Some(wake) = self.wake.as_mut() {
+                for old in &backlog {
+                    hit |= wake.feed(old);
+                }
+                hit |= wake.feed(&frame);
+            }
+            Reading {
+                grade: if hit {
+                    Grade::Confident(1.0)
+                } else {
+                    Grade::None
+                },
+                score: None,
+            }
+        };
+        if let Some(score) = reading.score {
+            self.publish_score(score);
         }
-        if hit {
-            log::info!("voice: wake word heard");
-            self.gate = Gate::default();
-            let keep = ((WAKE_SEED_MS / FRAME_MS) as usize).min(self.history.len());
-            let skip = self.history.len() - keep;
-            self.preroll = self.history.iter().skip(skip).cloned().collect();
-            self.begin_turn(Source::Wake);
+        match reading.grade {
+            Grade::None => {}
+            Grade::Confident(score) => self.wake_heard(score, "confident", None),
+            Grade::Borderline(score) => self.check_borderline(score),
         }
+    }
+
+    fn publish_score(&self, score: f32) {
+        if self.wake_test == 0 {
+            return;
+        }
+        let Some(thresholds) = self.wake.as_ref().and_then(|wake| wake.thresholds()) else {
+            return;
+        };
+        self.deps.out.event(Event::WakeScore {
+            score,
+            low: thresholds.low,
+            high: thresholds.high,
+        });
+    }
+
+    fn borderline_floor(&self) -> f32 {
+        self.wake
+            .as_ref()
+            .and_then(|wake| wake.thresholds())
+            .map_or(0.5, |t| (t.low + t.high) / 2.0)
+    }
+
+    fn can_verify(&self) -> bool {
+        self.settings.wake_verify
+            && self.settings.location == Location::Local
+            && self.deps.engines.stt_installed(&self.settings.local_stt)
+    }
+
+    fn check_borderline(&mut self, score: f32) {
+        if !self.can_verify() {
+            self.settle_borderline(score);
+            return;
+        }
+        let mut samples: Vec<i16> = Vec::with_capacity(self.history.len() * FRAME_SAMPLES);
+        for frame in &self.history {
+            samples.extend_from_slice(frame);
+        }
+        let session = self.deps.engines.stt_session(
+            &self.settings.local_stt,
+            self.settings.language.as_deref(),
+            self.language,
+        );
+        let Ok(mut session) = session else {
+            self.settle_borderline(score);
+            return;
+        };
+        let id = self.next_check;
+        self.next_check += 1;
+        self.wake_check = Some(WakeCheck {
+            id,
+            started: Instant::now(),
+        });
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            for chunk in samples.chunks(FRAME_SAMPLES) {
+                session.push(chunk);
+            }
+            let result = session.finish();
+            let _ = tx.send(Msg::WakeChecked { id, score, result });
+        });
+    }
+
+    fn settle_borderline(&mut self, score: f32) {
+        if score >= self.borderline_floor() {
+            self.wake_heard(score, "unverified", None);
+        } else {
+            self.wake_rejected(score, None);
+        }
+    }
+
+    fn on_wake_checked(&mut self, id: u64, score: f32, result: Result<String, String>) {
+        if self.wake_check.as_ref().map(|c| c.id) != Some(id) {
+            return;
+        }
+        let started = self.wake_check.take().map(|c| c.started);
+        if !self.wake_active() {
+            return;
+        }
+        match result {
+            Ok(text) => {
+                log::info!(
+                    "voice: wake check heard \"{}\" after {} ms",
+                    text.trim(),
+                    started.map_or(0, |at| at.elapsed().as_millis())
+                );
+                if heard_wake_word(&text) {
+                    self.wake_heard(score, "verified", Some(text));
+                } else {
+                    self.wake_rejected(score, Some(text));
+                }
+            }
+            Err(error) => {
+                log::warn!("voice: wake check failed: {error}");
+                self.settle_borderline(score);
+            }
+        }
+    }
+
+    fn wake_rejected(&self, score: f32, heard: Option<String>) {
+        log::info!("voice: wake word rejected (score {score:.2})");
+        if self.wake_test > 0 {
+            self.deps.out.event(Event::WakeHeard {
+                score,
+                outcome: "rejected".into(),
+                heard,
+            });
+        }
+    }
+
+    fn wake_heard(&mut self, score: f32, how: &str, heard: Option<String>) {
+        log::info!("voice: wake word heard ({how}, score {score:.2})");
+        if self.wake_test > 0 {
+            self.deps.out.event(Event::WakeHeard {
+                score,
+                outcome: how.into(),
+                heard,
+            });
+            return;
+        }
+        self.gate = Gate::default();
+        let keep = ((WAKE_SEED_MS / FRAME_MS) as usize).min(self.history.len());
+        let skip = self.history.len() - keep;
+        self.preroll = self.history.iter().skip(skip).cloned().collect();
+        self.begin_turn(Source::Wake);
     }
 
     fn end_talk(&mut self) {
@@ -1044,6 +1259,7 @@ impl Controller {
     }
 
     fn cancel(&mut self) {
+        self.wake_check = None;
         let had = self.turn.is_some() || self.pending.is_some() || self.speech.is_some();
         self.drop_turn();
         self.pending = None;
@@ -1483,6 +1699,13 @@ impl Controller {
             && now.duration_since(self.speaker_last_used) > SPEAKER_IDLE
         {
             self.speaker = None;
+        }
+        let stale = self
+            .wake_check
+            .as_ref()
+            .is_some_and(|c| now.duration_since(c.started) > WAKE_CHECK_TIMEOUT);
+        if stale {
+            self.wake_check = None;
         }
         let timed_out = self.pending.as_ref().is_some_and(|p| now >= p.deadline);
         if timed_out {

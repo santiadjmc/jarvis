@@ -297,3 +297,70 @@ describe("voice per language", () => {
     expect(store.getState().plan(true).serverSpeech).toMatchObject({ language: "en" });
   });
 });
+
+describe("wake word test", () => {
+  it("starts and stops the live test and keeps the recent scores", async () => {
+    const { store, fake } = setup();
+    await store.getState().load();
+    const stop = store.getState().start();
+    await store.getState().startWakeTest();
+    expect(fake.wakeTest).toEqual([true]);
+    expect(store.getState().wakeTest.active).toBe(true);
+    fake.emit({ type: "wakeScore", score: 0.2, low: 0.18, high: 0.55 });
+    fake.emit({ type: "wakeScore", score: 0.7, low: 0.18, high: 0.55 });
+    const test = store.getState().wakeTest;
+    expect(test.scores).toEqual([0.2, 0.7]);
+    expect(test.peak).toBe(0.7);
+    expect(test.low).toBe(0.18);
+    expect(test.high).toBe(0.55);
+    await store.getState().stopWakeTest();
+    expect(fake.wakeTest).toEqual([true, false]);
+    expect(store.getState().wakeTest.active).toBe(false);
+    stop();
+  });
+
+  it("caps the score history", async () => {
+    const { store, fake } = setup();
+    await store.getState().load();
+    const stop = store.getState().start();
+    await store.getState().startWakeTest();
+    for (let index = 0; index < 100; index += 1) {
+      fake.emit({ type: "wakeScore", score: index / 100, low: 0.18, high: 0.55 });
+    }
+    expect(store.getState().wakeTest.scores).toHaveLength(60);
+    stop();
+  });
+
+  it("remembers the last detection and lets the peak be reset", async () => {
+    const { store, fake } = setup();
+    await store.getState().load();
+    const stop = store.getState().start();
+    await store.getState().startWakeTest();
+    fake.emit({ type: "wakeScore", score: 0.5, low: 0.18, high: 0.55 });
+    fake.emit({ type: "wakeHeard", score: 0.5, outcome: "verified", heard: "Hey Jarvis" });
+    expect(store.getState().wakeTest.last).toMatchObject({ outcome: "verified", score: 0.5 });
+    store.getState().resetWakePeak();
+    expect(store.getState().wakeTest.peak).toBe(0);
+    expect(store.getState().wakeTest.last).toBeNull();
+    stop();
+  });
+
+  it("does nothing when stopping a test that never started", async () => {
+    const { store, fake } = setup();
+    await store.getState().load();
+    await store.getState().stopWakeTest();
+    expect(fake.wakeTest).toEqual([]);
+  });
+});
+
+describe("wake defaults", () => {
+  it("ships the neural detector with verification and no calibration", async () => {
+    const { store } = setup();
+    await store.getState().load();
+    expect(store.getState().settings).toMatchObject({
+      wakeEngine: "neural",
+      wakeVerify: true,
+      wakeOwnerPeak: null,
+    });
+  });
+});

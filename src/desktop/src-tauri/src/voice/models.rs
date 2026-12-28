@@ -90,6 +90,7 @@ pub enum Family {
     Piper,
     Kokoro,
     Keywords,
+    OpenWakeWord,
     GpuRuntime,
 }
 
@@ -300,6 +301,47 @@ pub const CATALOG: &[Spec] = &[
         partials: false,
         voices: &[],
     },
+    Spec {
+        id: OWW_ID,
+        kind: Kind::Wake,
+        family: Family::OpenWakeWord,
+        label: "Hey Jarvis detector",
+        detail: "Neural wake word detector, much more accurate than the phrase spotter. Runs on this computer. openWakeWord, CC BY-NC-SA 4.0, for personal use.",
+        tag: "v0.5.1",
+        archive: "openwakeword",
+        size_bytes: 3685906,
+        sha256: "94a13cfe60075b132f6a472e7e462e8123ee70861bc3fb58434a73712ee0d2cb",
+        languages: &["en", "es"],
+        partials: false,
+        voices: &[],
+    },
+];
+
+pub const OWW_ID: &str = "oww-hey-jarvis";
+pub const OWW_RELEASE: &str = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1";
+
+pub struct BundleFile {
+    pub name: &'static str,
+    pub size_bytes: u64,
+    pub sha256: &'static str,
+}
+
+pub const OWW_FILES: &[BundleFile] = &[
+    BundleFile {
+        name: "melspectrogram.onnx",
+        size_bytes: 1087958,
+        sha256: "ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f",
+    },
+    BundleFile {
+        name: "embedding_model.onnx",
+        size_bytes: 1326578,
+        sha256: "70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f",
+    },
+    BundleFile {
+        name: "hey_jarvis_v0.1.onnx",
+        size_bytes: 1271370,
+        sha256: "94a13cfe60075b132f6a472e7e462e8123ee70861bc3fb58434a73712ee0d2cb",
+    },
 ];
 
 pub fn spec(id: &str) -> Option<&'static Spec> {
@@ -411,11 +453,19 @@ fn hex(bytes: &[u8]) -> String {
 
 pub type ProgressSink = Arc<dyn Fn(Progress) + Send + Sync>;
 
+#[derive(Debug, Clone)]
+struct BundlePin {
+    name: String,
+    size_bytes: u64,
+    sha256: String,
+}
+
 pub struct ModelStore {
     root: PathBuf,
     http: reqwest::Client,
     base: Option<String>,
     pin: Option<Pin>,
+    bundle: Option<Vec<BundlePin>>,
     active: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
@@ -426,6 +476,7 @@ impl ModelStore {
             http,
             base: None,
             pin: None,
+            bundle: None,
             active: Mutex::new(HashMap::new()),
         }
     }
@@ -440,6 +491,34 @@ impl ModelStore {
     pub fn with_pin(mut self, size_bytes: u64, sha256: String) -> Self {
         self.pin = Some(Pin { size_bytes, sha256 });
         self
+    }
+
+    #[cfg(test)]
+    pub fn with_bundle(mut self, files: Vec<(String, u64, String)>) -> Self {
+        self.bundle = Some(
+            files
+                .into_iter()
+                .map(|(name, size_bytes, sha256)| BundlePin {
+                    name,
+                    size_bytes,
+                    sha256,
+                })
+                .collect(),
+        );
+        self
+    }
+
+    fn bundle_pins(&self) -> Vec<BundlePin> {
+        self.bundle.clone().unwrap_or_else(|| {
+            OWW_FILES
+                .iter()
+                .map(|file| BundlePin {
+                    name: file.name.to_string(),
+                    size_bytes: file.size_bytes,
+                    sha256: file.sha256.to_string(),
+                })
+                .collect()
+        })
     }
 
     fn pin(&self, spec: &Spec) -> Pin {
@@ -562,6 +641,9 @@ impl ModelStore {
         staging: &Path,
     ) -> Result<(), ModelError> {
         use std::io::Write;
+        if spec.family == Family::OpenWakeWord {
+            return self.fetch_bundle(spec, cancel, sink, staging).await;
+        }
         let mut response = self
             .http
             .get(self.url(spec))
@@ -659,6 +741,87 @@ impl ModelStore {
             fs::remove_dir_all(&final_dir)?;
         }
         fs::rename(&inner, &final_dir)?;
+        fs::write(final_dir.join(MARKER), spec.id)?;
+        Ok(())
+    }
+}
+
+impl ModelStore {
+    async fn fetch_bundle(
+        &self,
+        spec: &Spec,
+        cancel: &AtomicBool,
+        sink: &ProgressSink,
+        staging: &Path,
+    ) -> Result<(), ModelError> {
+        use std::io::Write;
+        let pins = self.bundle_pins();
+        let total: u64 = pins.iter().map(|pin| pin.size_bytes).sum();
+        fs::create_dir_all(staging)?;
+        let mut done = 0u64;
+        for pin in &pins {
+            let base = self.base.as_deref().unwrap_or(OWW_RELEASE);
+            let mut response = self
+                .http
+                .get(format!("{base}/{}", pin.name))
+                .send()
+                .await
+                .map_err(|e| ModelError::Download(e.to_string()))?;
+            if !response.status().is_success() {
+                return Err(ModelError::Download(format!(
+                    "the server answered {}",
+                    response.status()
+                )));
+            }
+            let mut file = fs::File::create(staging.join(&pin.name))?;
+            let mut hasher = Sha256::new();
+            let mut received = 0u64;
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|e| ModelError::Download(e.to_string()))?
+            {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(ModelError::Cancelled);
+                }
+                received += chunk.len() as u64;
+                if received > pin.size_bytes {
+                    return Err(ModelError::Integrity(format!(
+                        "more than the expected {} bytes arrived for {}",
+                        pin.size_bytes, pin.name
+                    )));
+                }
+                hasher.update(&chunk);
+                file.write_all(&chunk)?;
+                sink(Progress {
+                    id: spec.id.to_string(),
+                    state: ProgressState::Downloading,
+                    received: done + received,
+                    total,
+                    error: None,
+                });
+            }
+            file.flush()?;
+            drop(file);
+            if received != pin.size_bytes {
+                return Err(ModelError::Download(format!(
+                    "got {received} of {} bytes for {}",
+                    pin.size_bytes, pin.name
+                )));
+            }
+            if !hex(&hasher.finalize()).eq_ignore_ascii_case(&pin.sha256) {
+                return Err(ModelError::Integrity(format!(
+                    "the SHA-256 checksum of {} does not match",
+                    pin.name
+                )));
+            }
+            done += received;
+        }
+        let final_dir = self.dir(spec.id);
+        if final_dir.exists() {
+            fs::remove_dir_all(&final_dir)?;
+        }
+        fs::rename(staging, &final_dir)?;
         fs::write(final_dir.join(MARKER), spec.id)?;
         Ok(())
     }
@@ -1035,6 +1198,63 @@ mod tests {
         store.remove("piper-lessac").unwrap();
         assert!(!store.is_installed("piper-lessac"));
         fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn the_wake_word_bundle_downloads_each_file_and_marks_it_ready() {
+        let bytes: Vec<u8> = (0..50_000).map(|_| fastrand::u8(..)).collect();
+        let base = serve(bytes.clone(), false).await;
+        let root = temp("bundle");
+        let files = OWW_FILES
+            .iter()
+            .map(|f| (f.name.to_string(), bytes.len() as u64, digest(&bytes)))
+            .collect();
+        let store = ModelStore::new(root.clone(), reqwest::Client::new())
+            .with_base(base)
+            .with_bundle(files);
+        let (sink, events) = collector();
+        store.download(OWW_ID, sink).await.unwrap();
+        assert!(store.is_installed(OWW_ID));
+        for file in OWW_FILES {
+            assert!(store.dir(OWW_ID).join(file.name).is_file());
+        }
+        let seen = events.lock().unwrap();
+        assert_eq!(seen.last().unwrap().state, ProgressState::Ready);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn a_wake_word_file_with_the_wrong_checksum_is_refused() {
+        let bytes: Vec<u8> = (0..20_000).map(|_| fastrand::u8(..)).collect();
+        let base = serve(bytes.clone(), false).await;
+        let root = temp("bundle-bad");
+        let files = OWW_FILES
+            .iter()
+            .map(|f| (f.name.to_string(), bytes.len() as u64, "0".repeat(64)))
+            .collect();
+        let store = ModelStore::new(root.clone(), reqwest::Client::new())
+            .with_base(base)
+            .with_bundle(files);
+        let (sink, _) = collector();
+        let error = store.download(OWW_ID, sink).await.unwrap_err();
+        assert!(matches!(error, ModelError::Integrity(_)));
+        assert!(!store.is_installed(OWW_ID));
+        assert!(!store.dir(OWW_ID).exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn the_wake_word_bundle_is_pinned_and_sums_to_the_catalog_size() {
+        let spec = spec(OWW_ID).unwrap();
+        assert_eq!(spec.kind, Kind::Wake);
+        assert_eq!(
+            OWW_FILES.iter().map(|f| f.size_bytes).sum::<u64>(),
+            spec.size_bytes
+        );
+        for file in OWW_FILES {
+            assert_eq!(file.sha256.len(), 64, "{}", file.name);
+        }
+        assert!(OWW_RELEASE.starts_with("https://github.com/dscripka/openWakeWord/"));
     }
 
     #[tokio::test]

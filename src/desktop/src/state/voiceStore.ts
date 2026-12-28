@@ -12,6 +12,7 @@ import {
   type VoiceSettings,
   type VoiceSource,
   type VoiceStateInfo,
+  type WakeOutcome,
 } from "@/lib/voice";
 import type { Language } from "@/lib/language";
 import type { UiStore } from "./uiStore";
@@ -46,6 +47,26 @@ export interface FinalTurn {
   language: Language;
 }
 
+export interface WakeTestState {
+  active: boolean;
+  scores: number[];
+  low: number;
+  high: number;
+  last: { score: number; outcome: WakeOutcome; heard: string | null; at: number } | null;
+  peak: number;
+}
+
+export const WAKE_SCORE_HISTORY = 60;
+
+export const IDLE_WAKE_TEST: WakeTestState = {
+  active: false,
+  scores: [],
+  low: 0.18,
+  high: 0.55,
+  last: null,
+  peak: 0,
+};
+
 export interface VoiceState {
   settings: VoiceSettings;
   loaded: boolean;
@@ -60,6 +81,7 @@ export interface VoiceState {
   models: VoiceModel[];
   gpu: GpuStatus;
   progress: Record<string, ModelProgress>;
+  wakeTest: WakeTestState;
   testing: boolean;
   testResult: string | null;
   error: string | null;
@@ -76,6 +98,9 @@ export interface VoiceState {
   cancelModel(id: string): Promise<void>;
   removeModel(id: string): Promise<void>;
   meter(on: boolean): Promise<void>;
+  startWakeTest(): Promise<void>;
+  stopWakeTest(): Promise<void>;
+  resetWakePeak(): void;
   testListen(): Promise<void>;
   listen(): void;
   finish(): void;
@@ -159,6 +184,25 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
         case "spoke":
           set({ lastSpoke: { firstAudioMs: event.firstAudioMs, location: event.location } });
           break;
+        case "wakeScore":
+          set((state) => ({
+            wakeTest: {
+              ...state.wakeTest,
+              scores: [...state.wakeTest.scores, event.score].slice(-WAKE_SCORE_HISTORY),
+              low: event.low,
+              high: event.high,
+              peak: Math.max(state.wakeTest.peak, event.score),
+            },
+          }));
+          break;
+        case "wakeHeard":
+          set((state) => ({
+            wakeTest: {
+              ...state.wakeTest,
+              last: { score: event.score, outcome: event.outcome, heard: event.heard, at: now() },
+            },
+          }));
+          break;
       }
     };
 
@@ -193,6 +237,7 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
       models: [],
       gpu: NO_GPU,
       progress: {},
+      wakeTest: IDLE_WAKE_TEST,
       testing: false,
       testResult: null,
       error: null,
@@ -314,6 +359,27 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
         } catch (error) {
           fail(error);
         }
+      },
+      async startWakeTest() {
+        set({ wakeTest: { ...IDLE_WAKE_TEST, active: true } });
+        try {
+          await api.wakeTest(true);
+        } catch (error) {
+          set({ wakeTest: IDLE_WAKE_TEST });
+          fail(error);
+        }
+      },
+      async stopWakeTest() {
+        if (!get().wakeTest.active) return;
+        set((state) => ({ wakeTest: { ...state.wakeTest, active: false } }));
+        try {
+          await api.wakeTest(false);
+        } catch (error) {
+          fail(error);
+        }
+      },
+      resetWakePeak() {
+        set((state) => ({ wakeTest: { ...state.wakeTest, peak: 0, last: null } }));
       },
       async testListen() {
         set({ testing: true, testResult: null, notice: null, partial: "" });
