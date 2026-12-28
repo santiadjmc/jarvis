@@ -164,6 +164,7 @@ export const ENV_SPECS: EnvSpec[] = [
     b("JARVIS_AWARENESS", G.awareness, "Run the watcher engine and deliver alerts (0 turns it off)", "1"),
     { key: "JARVIS_LANGUAGE", group: G.awareness, type: "enum", options: ["en", "es"], description: "Language of spoken and written alert text; also picks the honorific (sir / señor)", default: "en" },
     { key: "JARVIS_QUIET_HOURS", group: G.awareness, type: "string", description: "Local quiet hours as HH:MM-HH:MM, or off. Notifications are held; only a critical watcher may break through", default: "23:00-07:30" },
+    { key: "JARVIS_FCM_CREDENTIALS", group: G.awareness, type: "path", description: "Firebase service-account JSON (chmod 600) used for the critical phone push rung; the rung is skipped while unset", optional: true },
     { key: "JARVIS_VOICEMONKEY_TOKEN", group: G.awareness, type: "secret", secret: true, description: "Voice Monkey token for the Echo announce rung; the rung is skipped while unset", optional: true },
     { key: "JARVIS_VOICEMONKEY_DEVICE", group: G.awareness, type: "string", description: "Voice Monkey device name for Echo announcements", default: "echo" },
     { key: "JARVIS_GITHUB_TOKEN", group: G.awareness, type: "secret", secret: true, description: "Classic personal access token for the GitHub CI watcher (repo scope)", optional: true },

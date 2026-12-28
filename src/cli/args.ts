@@ -23,6 +23,7 @@ export const OPTIONS = {
     interval: { type: "string" }, urgency: { type: "string" }, "max-urgency": { type: "string" }, cooldown: { type: "string" }, expires: { type: "string" },
     spec: { type: "string" }, rules: { type: "string" }, metric: { type: "string" }, path: { type: "string" }, warn: { type: "string" }, crit: { type: "string" },
     senders: { type: "string" }, repos: { type: "string" }, lead: { type: "string" }, critical: { type: "boolean" }, "one-shot": { type: "boolean" }, action: { type: "string" },
+    minutes: { type: "string" }, time: { type: "string" }, summary: { type: "string" }, enable: { type: "boolean" }, disable: { type: "boolean" }, send: { type: "boolean" }, kind: { type: "string" }, params: { type: "string" }, watcher: { type: "string" },
 } as const;
 
 export interface ParsedArgs {
