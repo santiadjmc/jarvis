@@ -3,6 +3,8 @@ import test from "node:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { AlertAckMessageSchema, AlertMessageSchema, AlertStateSchema, DevicePushTokenMessageSchema, DigestMessageSchema, DigestRequestMessageSchema, ERROR_CODES } from "../../shared/protocol";
+import { ChatMessageSchema } from "../../shared/protocol/client.schemas";
+import type { ChatMessage } from "../../shared/protocol/types";
 
 function sources(dir: string): string[] {
     const out: string[] = [];
@@ -76,4 +78,19 @@ test("the push token, digest request and digest frames validate and every backen
         if (key === "summary" || key === "type" || key === "id") continue;
         assert.match(built, new RegExp(`\\b${key}\\b`), key);
     }
+});
+
+test("the chat message carries an optional language that the schema bounds", () => {
+    const base = { type: "chat", id: crypto.randomUUID(), content: "hola", timestamp: 1 };
+    assert.equal(ChatMessageSchema.parse({ ...base, language: "es" }).language, "es");
+    assert.equal(ChatMessageSchema.parse(base).language, undefined);
+    assert.equal(ChatMessageSchema.safeParse({ ...base, language: "e" }).success, false);
+    assert.equal(ChatMessageSchema.safeParse({ ...base, language: "x".repeat(17) }).success, false);
+    const typed: ChatMessage = { ...base, language: "en" } as ChatMessage;
+    assert.equal(typed.language, "en");
+});
+
+test("the server reads the chat language from the shared schema field", () => {
+    const handler = readFileSync(join(__dirname, "..", "ai", "index.ts"), "utf8");
+    assert.match(handler, /chatLanguage\(message\.language\)/);
 });

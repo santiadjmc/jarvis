@@ -34,6 +34,7 @@ export const ChatMessageSchema = z.object({
     systemPrompt: z.string().max(8000).optional(),
     tier: z.enum(["auto", "fast", "deep"]).optional(),
     thinking: z.boolean().optional(),
+    language: z.string().min(2).max(16).optional(),
     attachments: z.array(AttachmentSchema).max(MAX_CHAT_ATTACHMENTS).optional(),
     stream: z.boolean().optional().default(true),
     voice: z.boolean().optional().default(false),

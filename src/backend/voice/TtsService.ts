@@ -72,12 +72,12 @@ class TtsService {
         return { pcm: Buffer.concat(parts), sampleRate: stream.sampleRate };
     }
 
-    async synthesize(text: string, { cache = true }: { cache?: boolean } = {}): Promise<SynthesizedAudio | null> {
+    async synthesize(text: string, { cache = true, language: forced, fallbackLanguage }: { cache?: boolean; language?: string; fallbackLanguage?: string } = {}): Promise<SynthesizedAudio | null> {
         const engine = this.ready ? voiceRegistry.getTtsEngine() : null;
         if (!engine) return null;
         const cleaned = cleanForSpeech(text);
         if (!cleaned) return null;
-        const language = detectLanguage(cleaned);
+        const language = forced ?? detectLanguage(cleaned) ?? fallbackLanguage;
         const voice = await this.voiceFor(engine, language);
 
         if (cache) {
@@ -90,7 +90,7 @@ class TtsService {
         const pcmParts: Buffer[] = [];
         let sampleRate = 22050;
         for (const chunk of splitChunks(cleaned)) {
-            const chunkLanguage = detectLanguage(chunk) ?? language;
+            const chunkLanguage = forced ?? detectLanguage(chunk) ?? language;
             const chunkVoice = await this.voiceFor(engine, chunkLanguage);
             const file = this.cacheFile(engine.id, chunk, chunkVoice);
             let pcm: Buffer | null = null;

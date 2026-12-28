@@ -41,7 +41,8 @@ export function buildTtsModelConfig(dir: string, lang?: string): Record<string, 
     const base = { model, tokens, ...(existsSync(dataDir) ? { dataDir } : {}) };
     if (family === "vits") return { vits: base };
     const british = lang === "en-gb-x-rp";
-    const lexicons = readdirSync(dir).filter(n => /^lexicon-.*\.txt$/.test(n) && n !== (british ? "lexicon-us-en.txt" : "lexicon-gb-en.txt")).sort().map(n => join(dir, n));
+    const english = lang === undefined || lang.startsWith("en");
+    const lexicons = english ? readdirSync(dir).filter(n => /^lexicon-.*\.txt$/.test(n) && n !== (british ? "lexicon-us-en.txt" : "lexicon-gb-en.txt")).sort().map(n => join(dir, n)) : [];
     return { kokoro: { ...base, voices: join(dir, "voices.bin"), ...(lexicons.length ? { lexicon: lexicons.join(",") } : {}), ...(lang ? { lang } : {}) } };
 }
 

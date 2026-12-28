@@ -1,4 +1,4 @@
-import { detectLanguage } from "../voice/language";
+import { detectLanguage, normalizeLanguage } from "../voice/language";
 
 type Env = Record<string, string | undefined>;
 
@@ -27,6 +27,20 @@ export function userName(env: Env = process.env): string {
 
 export function replyLanguage(userText: string | undefined | null): "en" | "es" {
     return userText && detectLanguage(userText) === "es" ? "es" : "en";
+}
+
+export type ReplyLanguage = "en" | "es";
+
+export function chatLanguage(value: string | undefined | null): ReplyLanguage | undefined {
+    const language = normalizeLanguage(value);
+    return language === "en" || language === "es" ? language : undefined;
+}
+
+export function languageHint(language: ReplyLanguage, env: Env = process.env): string {
+    const title = honorific(language, env);
+    const target = language === "es" ? "Spanish (neutral Latin American)" : "English";
+    const address = title ? `Address the owner as "${title}".` : "Do not use an honorific.";
+    return `Reply in ${target}. ${address} Keep the whole reply in that language even if the request mixes languages, unless the owner asks for a translation.`;
 }
 
 export function honorific(language: string | undefined, env: Env = process.env): string {

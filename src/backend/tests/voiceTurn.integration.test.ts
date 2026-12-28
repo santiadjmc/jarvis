@@ -40,10 +40,12 @@ class FakeTts implements TtsEngine {
     readonly languages = ["en"];
     readonly formats = ["pcm_s16le" as const];
     requests: string[] = [];
+    requestLanguages: Array<string | undefined> = [];
     async status() { return { available: true, reason: "fake" }; }
     async voices() { return []; }
     async synthesize(request: SynthesisRequest): Promise<SynthesisStream> {
         this.requests.push(request.text);
+        this.requestLanguages.push(request.language);
         const words = request.text.split(/\s+/).length;
         return {
             format: "pcm_s16le",
@@ -224,6 +226,35 @@ test("a spoken turn in Spanish gets señor in its spoken instructions", async ()
     const requestId = await speakTurn(s, "hola, ¿puedes decirme qué tal estás hoy?", { sessionId: `es-${crypto.randomUUID()}` });
     await s.waitFor("tts_end", m => m.requestId === requestId);
     assert.match(systems.at(-1)!, /"Revisando tu agenda, señor\."/);
+    s.close();
+});
+
+test("a chat message that names its language gets a per-turn reply hint with the matching honorific", async () => {
+    await reset();
+    const s = await open();
+    await s.client.request({ type: "chat", content: "ok", language: "es", sessionId: `hint-es-${crypto.randomUUID()}` });
+    assert.match(systems.at(-1)!, /Reply in Spanish \(neutral Latin American\)\. Address the owner as "señor"\./);
+    await s.client.request({ type: "chat", content: "ok", language: "en-GB", sessionId: `hint-en-${crypto.randomUUID()}` });
+    assert.match(systems.at(-1)!, /Reply in English\. Address the owner as "sir"\./);
+    assert.doesNotMatch(systems.at(-1)!, /neutral Latin American/);
+    await s.client.request({ type: "chat", content: "ok", language: "fr", sessionId: `hint-fr-${crypto.randomUUID()}` });
+    assert.doesNotMatch(systems.at(-1)!, /Reply in (English|Spanish)/);
+    await s.client.request({ type: "chat", content: "hola, ¿puedes ayudarme?", sessionId: `hint-none-${crypto.randomUUID()}` });
+    assert.doesNotMatch(systems.at(-1)!, /Reply in (English|Spanish)/);
+    s.close();
+});
+
+test("the language of a spoken chat turn picks the reply voice language and the spoken honorific", async () => {
+    await reset();
+    const s = await open();
+    tts.requestLanguages.length = 0;
+    const requestId = crypto.randomUUID();
+    s.client.send({ type: "chat", id: requestId, content: "ok", language: "es", sessionId: `speak-es-${crypto.randomUUID()}`, voice: true, speak: true, speech: { format: "pcm_s16le" } } as any);
+    await s.waitFor("tts_end", m => m.requestId === requestId);
+    assert.ok(tts.requestLanguages.length > 0);
+    assert.ok(tts.requestLanguages.every(language => language === "es"));
+    assert.match(systems.at(-1)!, /"Revisando tu agenda, señor\."/);
+    assert.match(systems.at(-1)!, /Reply in Spanish/);
     s.close();
 });
 
