@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'alerts/alert_bridge.dart';
+import 'alerts/push_service.dart';
 import 'chat/chat_controller.dart';
 import 'chat/draft_controller.dart';
 import 'chat/proactive_controller.dart';
@@ -14,6 +16,7 @@ import 'core/app_config.dart';
 import 'services/automation/system_assistant_service.dart';
 import 'services/background/background_connection_service.dart';
 import 'services/ws/connection_controller.dart';
+import 'ui/alerts/alert_screen.dart';
 import 'ui/shell/app_shell.dart';
 import 'ui/setup_screen.dart';
 import 'ui/theme/jarvis_theme.dart';
@@ -33,6 +36,7 @@ class JarvisApp extends StatelessWidget {
       title: 'Jarvis',
       debugShowCheckedModeBanner: false,
       theme: buildJarvisTheme(),
+      builder: (context, child) => AlertOverlay(child: child ?? const SizedBox.shrink()),
       home: const HomeRouter(),
     );
   }
@@ -55,6 +59,8 @@ class _HomeRouterState extends ConsumerState<HomeRouter> with WidgetsBindingObse
     WidgetsBinding.instance.addObserver(this);
     ref.read(sessionsControllerProvider);
     ref.read(proactiveControllerProvider);
+    ref.read(alertBridgeProvider);
+    ref.read(pushControllerProvider);
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAutoConnect());
     unawaited(_checkAssistantTrigger());
     unawaited(_checkShared());

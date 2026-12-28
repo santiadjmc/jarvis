@@ -18,6 +18,7 @@ import '../../protocol/jarvis_protocol.dart' show Autonomy, ProviderHealthState;
 import '../../services/ws/connection_controller.dart';
 import '../../subagents/subagent_controller.dart';
 import '../autonomy/autonomy_control.dart';
+import '../alerts/alerts_card.dart';
 import '../briefing/briefing_card_view.dart';
 import '../briefing/briefing_settings_screen.dart';
 import '../chat/connection_badge.dart';
@@ -157,6 +158,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   const SizedBox(height: JarvisSpace.lg),
                   const BriefingCardView(),
                   if (ref.watch(briefingControllerProvider.select((b) => b.card != null))) const SizedBox(height: JarvisSpace.lg),
+                  const AlertsCard(),
+                  const SizedBox(height: JarvisSpace.lg),
                   ComingUpCard(now: now),
                   const SizedBox(height: JarvisSpace.lg),
                   const WeatherCard(),

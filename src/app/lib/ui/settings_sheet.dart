@@ -9,6 +9,7 @@ import '../core/app_config.dart';
 import '../core/app_info.dart';
 import '../services/automation/system_assistant_service.dart';
 import '../services/ws/connection_controller.dart';
+import 'alerts/alert_health_card.dart';
 import 'autonomy/autonomy_control.dart';
 import 'chat/connection_badge.dart';
 import 'models/models_section.dart';
@@ -241,6 +242,11 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                   title: 'Safety',
                   icon: Icons.shield_outlined,
                   children: [AutonomyControl()],
+                ),
+                const SettingsSection(
+                  title: 'Critical alerts',
+                  icon: Icons.notification_important_outlined,
+                  children: [AlertHealthCard()],
                 ),
                 SettingsSection(
                   title: 'Integrations',

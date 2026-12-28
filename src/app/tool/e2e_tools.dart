@@ -62,7 +62,7 @@ Future<void> main(List<String> args) async {
           if (!completer.isCompleted) completer.completeError(Exception(msg.message));
         case StatusMessage() || ConnectedMessage() || PongMessage():
           break;
-        case VoiceResponseMessage() || ConfigResponseMessage() || GoogleAccountStatusMessage() || UnknownMessage() || ModelsProvidersResponse() || ModelsListResponse() || ModelsRolesResponse() || ModelSelectResponse() || ModelsSetRoleResponse() || SubagentListResponse() || SubagentEvent() || SessionsListResponse() || HistoryResponse() || SessionRenameResponse() || SessionDeleteResponse() || SessionUpdatedMessage() || SessionDeletedMessage() || ProactivePendingMessage() || ProactiveMessage() || DataStatsResponse() || MemoriesListResponse() || MemoryDeleteResponse() || AgendaResponse() || WeatherResponse():
+        case VoiceResponseMessage() || ConfigResponseMessage() || GoogleAccountStatusMessage() || UnknownMessage() || AlertFrame() || AlertPendingFrame() || AlertUpdateFrame() || DigestFrame() || ModelsProvidersResponse() || ModelsListResponse() || ModelsRolesResponse() || ModelSelectResponse() || ModelsSetRoleResponse() || SubagentListResponse() || SubagentEvent() || SessionsListResponse() || HistoryResponse() || SessionRenameResponse() || SessionDeleteResponse() || SessionUpdatedMessage() || SessionDeletedMessage() || ProactivePendingMessage() || ProactiveMessage() || DataStatsResponse() || MemoriesListResponse() || MemoryDeleteResponse() || AgendaResponse() || WeatherResponse():
           break;
       }
     },
