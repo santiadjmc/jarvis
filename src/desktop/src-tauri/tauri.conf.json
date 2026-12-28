@@ -76,7 +76,9 @@
           "gnome-keyring | kwalletmanager | keepassxc"
         ],
         "files": {
-          "/usr/share/doc/jarvis/70-jarvis-input.rules": "packaging/linux/70-jarvis-input.rules"
+          "/usr/share/doc/jarvis/70-jarvis-input.rules": "packaging/linux/70-jarvis-input.rules",
+          "/usr/lib/jarvis/libsherpa-onnx-c-api.so": "target/release/libsherpa-onnx-c-api.so",
+          "/usr/lib/jarvis/libonnxruntime.so": "target/release/libonnxruntime.so"
         }
       },
       "rpm": {
@@ -85,11 +87,17 @@
           "libsecret"
         ],
         "files": {
-          "/usr/share/doc/jarvis/70-jarvis-input.rules": "packaging/linux/70-jarvis-input.rules"
+          "/usr/share/doc/jarvis/70-jarvis-input.rules": "packaging/linux/70-jarvis-input.rules",
+          "/usr/lib/jarvis/libsherpa-onnx-c-api.so": "target/release/libsherpa-onnx-c-api.so",
+          "/usr/lib/jarvis/libonnxruntime.so": "target/release/libonnxruntime.so"
         }
       },
       "appimage": {
-        "bundleMediaFramework": false
+        "bundleMediaFramework": false,
+        "files": {
+          "/usr/lib/jarvis/libsherpa-onnx-c-api.so": "target/release/libsherpa-onnx-c-api.so",
+          "/usr/lib/jarvis/libonnxruntime.so": "target/release/libonnxruntime.so"
+        }
       }
     },
     "windows": {

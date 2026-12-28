@@ -37,7 +37,6 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "nat
 tauri-plugin-opener = "2"
 tauri-plugin-notification = "2.4.0"
 cpal = "0.18.2"
-sherpa-onnx = "=1.13.8"
 bzip2 = "0.6.1"
 sha2 = "0.11"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
@@ -50,9 +49,13 @@ tauri-plugin-autostart = "2"
 tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "zip"] }
 
 [target."cfg(target_os = \"linux\")".dependencies]
+sherpa-onnx = { version = "=1.13.8", default-features = false, features = ["shared"] }
 evdev = "0.12"
 libc = "0.2"
 zbus = "5.9"
+
+[target."cfg(not(target_os = \"linux\"))".dependencies]
+sherpa-onnx = { version = "=1.13.8", default-features = false, features = ["static"] }
 
 [dev-dependencies]
 chrono-tz = "0.10"

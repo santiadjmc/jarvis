@@ -23,6 +23,15 @@ pub enum SpeakMode {
     Never,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum SpeechDevice {
+    #[default]
+    Auto,
+    Gpu,
+    Cpu,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VoiceSettings {
@@ -39,6 +48,7 @@ pub struct VoiceSettings {
     pub local_stt: String,
     pub local_tts: String,
     pub local_tts_voice: i32,
+    pub speech_device: SpeechDevice,
     pub server_stt_engine: Option<String>,
     pub server_tts_engine: Option<String>,
     pub server_tts_voice: Option<String>,
@@ -65,6 +75,7 @@ impl Default for VoiceSettings {
             local_stt: DEFAULT_LOCAL_STT.into(),
             local_tts: DEFAULT_LOCAL_TTS.into(),
             local_tts_voice: 0,
+            speech_device: SpeechDevice::Auto,
             server_stt_engine: None,
             server_tts_engine: None,
             server_tts_voice: None,

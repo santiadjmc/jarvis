@@ -20,13 +20,14 @@ use super::controller::{
     Controller, Deps, Engines, Event, Hardware, Mic, Msg, Out, Speaker, StateInfo, TransportSource,
     WakeDetector,
 };
+use super::gpu::{self, Choice};
 use super::local::{self, SttEngine, Transcribe, TtsEngine, Wake};
 use super::models::{self, ModelStore};
 use super::pcm::wav_bytes;
 use super::playback::{DrainSink, Player};
 use super::router::{Armed, PressAction, SummonRouter, TalkRouter};
 use super::server::{self, ServerMsg, Transport};
-use super::settings::{self, VoiceSettings};
+use super::settings::{self, SpeechDevice, VoiceSettings};
 
 pub const EVENT: &str = "jarvis://voice";
 pub const MODEL_EVENT: &str = "jarvis://voice-model";
@@ -101,6 +102,7 @@ struct Caches {
     tts: Slot<Arc<TtsEngine>>,
     wake: Mutex<Option<Arc<Wake>>>,
     warming: AtomicBool,
+    note: Mutex<Option<String>>,
 }
 
 pub struct RealEngines(Arc<Caches>);
@@ -119,17 +121,61 @@ impl Caches {
         Ok(engine)
     }
 
-    fn tts_engine(&self, id: &str) -> Result<Arc<TtsEngine>, String> {
+    fn say(&self, note: impl Into<String>) {
+        *self.note.lock().unwrap_or_else(|e| e.into_inner()) = Some(note.into());
+    }
+
+    fn tts_engine(&self, id: &str, device: SpeechDevice) -> Result<Arc<TtsEngine>, String> {
         let mut slot = self.tts.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((loaded, engine)) = slot.as_ref() {
-            if loaded == id {
+            if loaded == id && engine.device == device {
                 return Ok(engine.clone());
             }
         }
         let spec = models::spec(id).ok_or("unknown voice")?;
-        let engine = Arc::new(local::load_tts(spec, &self.store.dir(id))?);
+        let dir = self.store.dir(id);
+        let started = std::time::Instant::now();
+        let engine = match gpu::choose(device, self.store.root()) {
+            Choice::Cpu(note) => {
+                if let Some(note) = note {
+                    self.say(note);
+                }
+                local::load_tts(spec, &dir, "cpu", device)?
+            }
+            Choice::Gpu => self.load_on_gpu(spec, &dir, device)?,
+        };
+        log::info!(
+            "voice: speech runs on {} for {id}, loaded in {} ms",
+            engine.provider,
+            started.elapsed().as_millis()
+        );
+        let engine = Arc::new(engine);
         *slot = Some((id.to_string(), engine.clone()));
         Ok(engine)
+    }
+
+    fn load_on_gpu(
+        &self,
+        spec: &models::Spec,
+        dir: &std::path::Path,
+        device: SpeechDevice,
+    ) -> Result<TtsEngine, String> {
+        gpu::mark_pending(self.store.root());
+        let loaded = local::load_tts(spec, dir, "cuda", device).and_then(|engine| {
+            engine
+                .synth("Ready.", 0, 1.0)
+                .map(|_| engine)
+                .ok_or_else(|| "the GPU could not run the voice".to_string())
+        });
+        gpu::clear_pending(self.store.root());
+        match loaded {
+            Ok(engine) => Ok(engine),
+            Err(error) => {
+                log::warn!("voice: GPU speech failed ({error}), using the CPU");
+                self.say("GPU speech could not start, so the CPU is speaking.");
+                local::load_tts(spec, dir, "cpu", device)
+            }
+        }
     }
 
     fn wake_engine(&self) -> Result<Arc<Wake>, String> {
@@ -151,6 +197,7 @@ impl RealEngines {
             tts: Mutex::new(None),
             wake: Mutex::new(None),
             warming: AtomicBool::new(false),
+            note: Mutex::new(None),
         }))
     }
 
@@ -191,8 +238,18 @@ impl Engines for RealEngines {
         self.0.store.is_installed(id)
     }
 
-    fn synth(&self, id: &str, text: &str, voice: i32) -> Result<(Vec<f32>, u32), String> {
-        let engine = self.0.tts_engine(id)?;
+    fn take_note(&self) -> Option<String> {
+        self.0.note.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    fn synth(
+        &self,
+        id: &str,
+        text: &str,
+        voice: i32,
+        device: SpeechDevice,
+    ) -> Result<(Vec<f32>, u32), String> {
+        let engine = self.0.tts_engine(id, device)?;
         engine
             .synth(text, voice, 1.0)
             .map(|samples| (samples, engine.sample_rate))
@@ -223,6 +280,7 @@ impl Engines for RealEngines {
         let caches = self.0.clone();
         let stt = settings.local_stt.clone();
         let tts = settings.local_tts.clone();
+        let device = settings.speech_device;
         let language = settings.language.clone();
         std::thread::spawn(move || {
             let started = std::time::Instant::now();
@@ -232,7 +290,7 @@ impl Engines for RealEngines {
                 }
             }
             if caches.store.is_installed(&tts) {
-                if let Err(error) = caches.tts_engine(&tts) {
+                if let Err(error) = caches.tts_engine(&tts, device) {
                     log::warn!("voice: could not load {tts}: {error}");
                 }
             }

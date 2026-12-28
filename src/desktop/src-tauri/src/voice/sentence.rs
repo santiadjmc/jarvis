@@ -21,6 +21,51 @@ pub fn split(text: &str, max: usize) -> Vec<String> {
     out
 }
 
+const LEAD_MIN: usize = 20;
+const LEAD_TAIL_MIN: usize = 12;
+
+pub fn pieces(text: &str, max: usize) -> Vec<String> {
+    let mut all = split(text, max);
+    if all.is_empty() {
+        return all;
+    }
+    let first = all.remove(0);
+    let mut out = Vec::with_capacity(all.len() + 2);
+    match lead(&first) {
+        Some((head, tail)) => {
+            out.push(head);
+            out.push(tail);
+        }
+        None => out.push(first),
+    }
+    out.extend(all);
+    out
+}
+
+fn lead(sentence: &str) -> Option<(String, String)> {
+    let chars: Vec<char> = sentence.chars().collect();
+    for index in (LEAD_MIN - 1)..chars.len() {
+        if !matches!(chars[index], ',' | ';' | ':' | '—' | '、' | '，') {
+            continue;
+        }
+        let spaced = chars
+            .get(index + 1)
+            .map(|next| next.is_whitespace())
+            .unwrap_or(false);
+        if !spaced {
+            continue;
+        }
+        let head: String = chars[..=index].iter().collect();
+        let tail: String = chars[index + 1..].iter().collect();
+        let tail = tail.trim();
+        if tail.chars().filter(|c| c.is_alphanumeric()).count() >= LEAD_TAIL_MIN {
+            return Some((head.trim().to_string(), tail.to_string()));
+        }
+        return None;
+    }
+    None
+}
+
 fn push(out: &mut Vec<String>, current: &mut String) {
     let trimmed = current.trim();
     if trimmed.chars().any(|c| c.is_alphanumeric()) {
@@ -41,7 +86,7 @@ pub fn spoken(text: &str) -> String {
             continue;
         }
         let line = line.trim_start_matches(['#', '>', '-', '*', ' ']);
-        out.push_str(&strip_links(line));
+        out.push_str(&drop_urls(&strip_links(line)));
         out.push('\n');
     }
     out.chars()
@@ -49,6 +94,20 @@ pub fn spoken(text: &str) -> String {
         .collect::<String>()
         .trim()
         .to_string()
+}
+
+fn drop_urls(line: &str) -> String {
+    line.split(' ')
+        .filter(|word| {
+            let lower = word
+                .trim_start_matches(['(', '<', '"', '\''])
+                .to_lowercase();
+            !(lower.starts_with("http://")
+                || lower.starts_with("https://")
+                || lower.starts_with("www."))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn find(chars: &[char], target: char, from: usize) -> Option<usize> {
@@ -83,6 +142,63 @@ fn strip_links(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_sentence_is_cut_at_its_first_comma_past_twenty_characters() {
+        assert_eq!(
+            pieces(
+                "Good evening, sir, I have checked your calendar, and you have two meetings. Shall I read them?",
+                220
+            ),
+            vec![
+                "Good evening, sir, I have checked your calendar,",
+                "and you have two meetings.",
+                "Shall I read them?"
+            ]
+        );
+    }
+
+    #[test]
+    fn short_leads_and_decimal_commas_are_left_whole() {
+        assert_eq!(pieces("Yes, sir. Done.", 220), vec!["Yes, sir.", "Done."]);
+        assert_eq!(
+            pieces("The total is 1,000 euros today.", 220),
+            vec!["The total is 1,000 euros today."]
+        );
+        assert_eq!(
+            pieces("Checking that for you now, ok.", 220),
+            vec!["Checking that for you now, ok."]
+        );
+        assert!(pieces("   ", 220).is_empty());
+    }
+
+    #[test]
+    fn later_pieces_stay_sentence_sized() {
+        let pieces = pieces(
+            "One short. Two is a bit longer, with a comma in it. Three.",
+            220,
+        );
+        assert_eq!(
+            pieces,
+            vec![
+                "One short.",
+                "Two is a bit longer, with a comma in it.",
+                "Three."
+            ]
+        );
+    }
+
+    #[test]
+    fn bare_links_are_not_read_out() {
+        assert_eq!(
+            spoken("See https://example.com/a?b=1 for more, or www.example.org now."),
+            "See for more, or now."
+        );
+        assert_eq!(
+            spoken("Docs: [the guide](https://x.test/g) here"),
+            "Docs: the guide here"
+        );
+    }
 
     #[test]
     fn splits_on_sentence_ends() {

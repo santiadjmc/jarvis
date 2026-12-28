@@ -2,7 +2,9 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import { toBridgeError } from "@/lib/bridgeError";
 import {
   DEFAULT_VOICE_SETTINGS,
+  NO_GPU,
   type AudioDevices,
+  type GpuStatus,
   type ModelProgress,
   type VoiceApi,
   type VoiceEvent,
@@ -50,9 +52,11 @@ export interface VoiceState {
   partial: string;
   notice: VoiceNotice | null;
   lastFinal: FinalTurn | null;
+  handledTurn: number | null;
   lastSpoke: { firstAudioMs: number; location: string } | null;
   devices: AudioDevices;
   models: VoiceModel[];
+  gpu: GpuStatus;
   progress: Record<string, ModelProgress>;
   testing: boolean;
   testResult: string | null;
@@ -63,6 +67,9 @@ export interface VoiceState {
   pause(paused: boolean): Promise<void>;
   refreshDevices(): Promise<void>;
   refreshModels(): Promise<void>;
+  refreshGpu(): Promise<void>;
+  restart(): void;
+  claimFinal(): FinalTurn | null;
   downloadModel(id: string): Promise<void>;
   cancelModel(id: string): Promise<void>;
   removeModel(id: string): Promise<void>;
@@ -75,6 +82,7 @@ export interface VoiceState {
   playSample(): Promise<void>;
   wakeSupports(phrase: string): Promise<boolean | null>;
   speak(text: string): void;
+  speakMore(text: string): void;
   stopSpeaking(): void;
   cancel(): void;
   plan(spoken: boolean, speak?: boolean): VoicePlan;
@@ -161,6 +169,7 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
           progress.state === "failed";
         if (finished) {
           void get().refreshModels();
+          void get().refreshGpu();
           if (progress.state !== "failed") delete next[progress.id];
         }
         return { progress: next };
@@ -175,9 +184,11 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
       partial: "",
       notice: null,
       lastFinal: null,
+      handledTurn: null,
       lastSpoke: null,
       devices: { inputs: [], outputs: [] },
       models: [],
+      gpu: NO_GPU,
       progress: {},
       testing: false,
       testResult: null,
@@ -205,7 +216,7 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
               speaking: info.phase === "speaking",
             });
           }
-          await Promise.all([get().refreshModels(), get().refreshDevices()]);
+          await Promise.all([get().refreshModels(), get().refreshGpu(), get().refreshDevices()]);
         } catch (error) {
           set({ loaded: true });
           fail(error);
@@ -216,6 +227,7 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
         set({ settings: { ...previous, ...patch }, error: null });
         try {
           set({ settings: await api.setSettings(patch) });
+          if (patch.speechDevice) void get().refreshGpu();
           return true;
         } catch (error) {
           set({ settings: previous });
@@ -243,6 +255,22 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
         } catch (error) {
           fail(error);
         }
+      },
+      async refreshGpu() {
+        try {
+          set({ gpu: await api.gpuStatus() });
+        } catch (error) {
+          fail(error);
+        }
+      },
+      claimFinal() {
+        const { lastFinal, handledTurn } = get();
+        if (!lastFinal || lastFinal.turn === handledTurn) return null;
+        set({ handledTurn: lastFinal.turn });
+        return lastFinal;
+      },
+      restart() {
+        void api.restart().catch(fail);
       },
       async downloadModel(id) {
         set((state) => ({
@@ -325,6 +353,9 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
       },
       speak(text) {
         api.speak(text).catch(() => undefined);
+      },
+      speakMore(text) {
+        api.speakMore(text).catch(() => undefined);
       },
       stopSpeaking() {
         api.stopSpeaking().catch(() => undefined);

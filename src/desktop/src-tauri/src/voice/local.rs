@@ -12,6 +12,7 @@ use sherpa_onnx::{
 
 use super::models::{find_file, Family, Spec};
 use super::pcm::{i16_to_f32, TARGET_RATE};
+use super::settings::SpeechDevice;
 
 fn path_string(path: &Path) -> Option<String> {
     path.to_str().map(str::to_string)
@@ -186,14 +187,22 @@ pub struct TtsEngine {
     tts: OfflineTts,
     pub sample_rate: u32,
     pub speakers: i32,
+    pub provider: &'static str,
+    pub device: SpeechDevice,
 }
 
-pub fn load_tts(spec: &Spec, dir: &Path) -> Result<TtsEngine, String> {
+pub fn load_tts(
+    spec: &Spec,
+    dir: &Path,
+    provider: &'static str,
+    device: SpeechDevice,
+) -> Result<TtsEngine, String> {
     let tokens = need(dir, "tokens", "txt", false)?;
     let data_dir = dir.join("espeak-ng-data");
     let data = path_string(&data_dir).ok_or("the voice folder has an unreadable name")?;
     let mut model = OfflineTtsModelConfig {
         num_threads: threads(),
+        provider: Some(provider.to_string()),
         ..OfflineTtsModelConfig::default()
     };
     match spec.family {
@@ -236,6 +245,8 @@ pub fn load_tts(spec: &Spec, dir: &Path) -> Result<TtsEngine, String> {
         tts,
         sample_rate,
         speakers,
+        provider,
+        device,
     })
 }
 

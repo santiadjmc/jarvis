@@ -1,6 +1,7 @@
 pub mod capture;
 pub mod commands;
 pub mod controller;
+pub mod gpu;
 pub mod local;
 pub mod models;
 pub mod pcm;

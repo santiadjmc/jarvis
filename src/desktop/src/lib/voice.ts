@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { toBridgeError } from "./bridgeError";
 
 export type VoiceLocation = "local" | "server";
+export type SpeechDevice = "auto" | "gpu" | "cpu";
 export type SpeakMode = "always" | "voice" | "never";
 export type VoicePhase = "off" | "armed" | "listening" | "transcribing" | "speaking";
 export type VoiceSource = "wake" | "talk" | "mic" | "test";
@@ -21,6 +22,7 @@ export interface VoiceSettings {
   localStt: string;
   localTts: string;
   localTtsVoice: number;
+  speechDevice: SpeechDevice;
   serverSttEngine: string | null;
   serverTtsEngine: string | null;
   serverTtsVoice: string | null;
@@ -41,6 +43,7 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   localStt: "zipformer-en-20m",
   localTts: "piper-lessac",
   localTtsVoice: 0,
+  speechDevice: "auto",
   serverSttEngine: null,
   serverTtsEngine: null,
   serverTtsVoice: null,
@@ -76,7 +79,25 @@ export interface AudioDevices {
   outputs: AudioDevice[];
 }
 
-export type ModelKind = "stt" | "tts" | "wake";
+export type ModelKind = "stt" | "tts" | "wake" | "runtime";
+
+export interface GpuStatus {
+  supported: boolean;
+  runtimeInstalled: boolean;
+  missingSystem: string[];
+  hint: string;
+  active: boolean;
+  failed: boolean;
+}
+
+export const NO_GPU: GpuStatus = {
+  supported: false,
+  runtimeInstalled: false,
+  missingSystem: [],
+  hint: "",
+  active: false,
+  failed: false,
+};
 
 export interface VoiceModel {
   id: string;
@@ -112,6 +133,8 @@ export interface VoiceApi {
   setSettings(patch: Partial<VoiceSettings>): Promise<VoiceSettings>;
   devices(): Promise<AudioDevices>;
   models(): Promise<VoiceModel[]>;
+  gpuStatus(): Promise<GpuStatus>;
+  restart(): Promise<void>;
   downloadModel(id: string): Promise<void>;
   cancelModel(id: string): Promise<void>;
   removeModel(id: string): Promise<void>;
@@ -122,6 +145,7 @@ export interface VoiceApi {
   finish(): Promise<void>;
   presence(active: boolean): Promise<void>;
   speak(text: string): Promise<void>;
+  speakMore(text: string): Promise<void>;
   stopSpeaking(): Promise<void>;
   cancel(): Promise<void>;
   pause(paused: boolean): Promise<void>;
@@ -144,6 +168,8 @@ export function createTauriVoice(): VoiceApi {
     setSettings: (patch) => call("voice_settings_set", { patch }),
     devices: () => call("voice_devices"),
     models: () => call("voice_models"),
+    gpuStatus: () => call("voice_gpu_status"),
+    restart: () => call("voice_restart"),
     downloadModel: (id) => call("voice_model_download", { id }),
     cancelModel: (id) => call("voice_model_cancel", { id }),
     removeModel: (id) => call("voice_model_remove", { id }),
@@ -154,6 +180,7 @@ export function createTauriVoice(): VoiceApi {
     finish: () => call("voice_finish"),
     presence: (active) => call("voice_presence", { active }),
     speak: (text) => call("voice_speak", { text }),
+    speakMore: (text) => call("voice_speak_more", { text }),
     stopSpeaking: () => call("voice_stop_speaking"),
     cancel: () => call("voice_cancel"),
     pause: (paused) => call("voice_pause", { paused }),
@@ -176,6 +203,8 @@ export function createBrowserVoice(): VoiceApi {
     },
     devices: async () => ({ inputs: [], outputs: [] }),
     models: async () => [],
+    gpuStatus: async () => NO_GPU,
+    restart: async () => undefined,
     downloadModel: async () => undefined,
     cancelModel: async () => undefined,
     removeModel: async () => undefined,
@@ -186,6 +215,7 @@ export function createBrowserVoice(): VoiceApi {
     finish: async () => undefined,
     presence: async () => undefined,
     speak: async () => undefined,
+    speakMore: async () => undefined,
     stopSpeaking: async () => undefined,
     cancel: async () => undefined,
     pause: async () => undefined,

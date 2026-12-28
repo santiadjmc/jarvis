@@ -31,7 +31,6 @@ import {
   mergeTail,
   newAssistant,
   type AssistantItem,
-  assistantText,
   type AttachmentView,
   type ChatItem,
   type RequestSnapshot,
@@ -117,11 +116,13 @@ export interface ChatState {
 
 export type ChatStore = StoreApi<ChatState>;
 
+import { newCursor, speakableEnd, type SpeechCursor } from "./spokenStream";
 import type { ServerSpeech } from "./voiceStore";
 
 export interface VoiceHooks {
   plan(spoken: boolean, speak?: boolean): { serverSpeech: ServerSpeech | null; local: boolean };
   speak(text: string): void;
+  speakMore(text: string): void;
   interrupt(): void;
 }
 
@@ -195,7 +196,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
   const deviceOwner = deps.deviceOwner ?? true;
   const remoteCalls = new Set<string>();
   const requestSession = new Map<string, string>();
-  const speakOnEnd = new Set<string>();
+  const speechCursors = new Map<string, SpeechCursor>();
   const deviceCalls = new Map<
     string,
     { requestId: string; tool: string; params: Record<string, unknown> }
@@ -286,6 +287,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
         }
         return { chats };
       });
+      for (const [requestId] of pending) drainSpeech(requestId);
     };
 
     const bufferToken = (requestId: string, kind: "assistant" | "thinking", text: string) => {
@@ -353,7 +355,8 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           for (const [callId, call] of deviceCalls) {
             if (call.requestId === frame.requestId) deviceCalls.delete(callId);
           }
-          speakReply(frame.requestId);
+          drainSpeech(frame.requestId);
+          speechCursors.delete(frame.requestId);
         }),
         client.on("tool_call", (frame) => {
           flushTokens();
@@ -361,6 +364,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           if (!sessionId && frame.executor !== "device") return;
           if (frame.executor === "device" && answeredCalls.has(frame.callId)) return;
           if (sessionId) updateTurn(frame.requestId, (item) => applyToolCall(item, frame));
+          drainSpeech(frame.requestId);
           if (frame.executor === "device" && !deviceOwner) {
             remoteCalls.add(frame.callId);
           } else if (frame.executor === "device") {
@@ -408,7 +412,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           flushTokens();
           if (!frame.requestId || !requestSession.has(frame.requestId)) return;
           const requestId = frame.requestId;
-          speakOnEnd.delete(requestId);
+          speechCursors.delete(requestId);
           updateTurn(requestId, (item) => applyError(item, frame));
           dropApprovals(requestId);
           const sessionId = requestSession.get(requestId);
@@ -575,6 +579,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
       const client = liveClient(connection);
       const plan = deps.voice?.plan(spoken, speak) ?? null;
       deps.voice?.interrupt();
+      speechCursors.clear();
       const requestId = uuid();
       const created = now();
       const user: UserItem = {
@@ -633,20 +638,50 @@ export function createChatStore(deps: ChatDeps): ChatStore {
         );
         return false;
       }
-      if (plan?.local) speakOnEnd.add(requestId);
+      if (plan?.local) speechCursors.set(requestId, newCursor());
       return true;
     };
 
-    const speakReply = (requestId: string) => {
-      if (!speakOnEnd.delete(requestId)) return;
+    const drainSpeech = (requestId: string) => {
+      const cursor = speechCursors.get(requestId);
+      if (!cursor) return;
       const sessionId = requestSession.get(requestId);
       const chat = sessionId ? get().chats[sessionId] : undefined;
       const reply = chat?.items.find(
         (item): item is AssistantItem => item.kind === "assistant" && item.requestId === requestId,
       );
-      if (!reply || reply.status !== "done") return;
-      const text = assistantText(reply).trim();
-      if (text !== "") deps.voice?.speak(text);
+      if (!reply) return;
+      if (reply.status === "error" || reply.status === "cancelled") {
+        speechCursors.delete(requestId);
+        return;
+      }
+      const ended = reply.status === "done";
+      const parts: string[] = [];
+      while (cursor.segment < reply.segments.length) {
+        const segment = reply.segments[cursor.segment];
+        if (segment.kind !== "text") {
+          cursor.segment += 1;
+          cursor.offset = 0;
+          continue;
+        }
+        const pending = segment.text.slice(cursor.offset);
+        if (ended || cursor.segment < reply.segments.length - 1) {
+          parts.push(pending);
+          cursor.segment += 1;
+          cursor.offset = 0;
+          continue;
+        }
+        const end = speakableEnd(pending, !cursor.spoken && parts.length === 0, false);
+        if (end > 0) {
+          parts.push(pending.slice(0, end));
+          cursor.offset += end;
+        }
+        break;
+      }
+      const text = parts.join(" ").trim();
+      if (text === "") return;
+      cursor.spoken = true;
+      deps.voice?.speakMore(text);
     };
 
     const thinkingSupported = () => {
@@ -900,7 +935,8 @@ export function createChatStore(deps: ChatDeps): ChatStore {
       },
 
       cancel(requestId) {
-        speakOnEnd.delete(requestId);
+        if (speechCursors.get(requestId)?.spoken) deps.voice?.interrupt();
+        speechCursors.delete(requestId);
         flushTokens();
         const client = liveClient(connection);
         try {

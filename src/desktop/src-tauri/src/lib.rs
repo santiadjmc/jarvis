@@ -149,6 +149,10 @@ fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     }
 }
 
+pub fn prepare() {
+    voice::gpu::boot();
+}
+
 pub fn run() {
     let builder = plugins::register(tauri::Builder::default());
     builder
@@ -213,6 +217,8 @@ pub fn run() {
             voice::commands::voice_model_download,
             voice::commands::voice_model_cancel,
             voice::commands::voice_model_remove,
+            voice::commands::voice_gpu_status,
+            voice::commands::voice_restart,
             voice::commands::voice_wake_supports,
             voice::commands::voice_meter,
             voice::commands::voice_listen,
@@ -221,6 +227,7 @@ pub fn run() {
             desktop_commands::overlay_visible,
             voice::commands::voice_test_listen,
             voice::commands::voice_speak,
+            voice::commands::voice_speak_more,
             voice::commands::voice_stop_speaking,
             voice::commands::voice_cancel,
             voice::commands::voice_pause,
