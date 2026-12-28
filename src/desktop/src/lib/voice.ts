@@ -5,7 +5,7 @@ import { toBridgeError } from "./bridgeError";
 export type VoiceLocation = "local" | "server";
 export type SpeakMode = "always" | "voice" | "never";
 export type VoicePhase = "off" | "armed" | "listening" | "transcribing" | "speaking";
-export type VoiceSource = "wake" | "talk" | "test";
+export type VoiceSource = "wake" | "talk" | "mic" | "test";
 
 export interface VoiceSettings {
   location: VoiceLocation;
@@ -118,6 +118,9 @@ export interface VoiceApi {
   wakeSupports(phrase: string): Promise<boolean | null>;
   meter(on: boolean): Promise<void>;
   testListen(): Promise<void>;
+  listen(): Promise<void>;
+  finish(): Promise<void>;
+  presence(active: boolean): Promise<void>;
   speak(text: string): Promise<void>;
   stopSpeaking(): Promise<void>;
   cancel(): Promise<void>;
@@ -147,6 +150,9 @@ export function createTauriVoice(): VoiceApi {
     wakeSupports: (phrase) => call("voice_wake_supports", { phrase }),
     meter: (on) => call("voice_meter", { on }),
     testListen: () => call("voice_test_listen"),
+    listen: () => call("voice_listen"),
+    finish: () => call("voice_finish"),
+    presence: (active) => call("voice_presence", { active }),
     speak: (text) => call("voice_speak", { text }),
     stopSpeaking: () => call("voice_stop_speaking"),
     cancel: () => call("voice_cancel"),
@@ -176,6 +182,9 @@ export function createBrowserVoice(): VoiceApi {
     wakeSupports: async () => null,
     meter: async () => undefined,
     testListen: async () => undefined,
+    listen: async () => undefined,
+    finish: async () => undefined,
+    presence: async () => undefined,
     speak: async () => undefined,
     stopSpeaking: async () => undefined,
     cancel: async () => undefined,

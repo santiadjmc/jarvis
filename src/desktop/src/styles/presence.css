@@ -412,6 +412,35 @@
   white-space: nowrap;
 }
 
+.presence-mic {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  height: 44px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--primary-line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.presence-mic__label {
+  text-transform: capitalize;
+}
+
+.presence-mic[data-state="listening"] {
+  background: var(--primary);
+  color: var(--ground);
+}
+
+.presence-mic[data-state="thinking"],
+.presence-mic[data-state="speaking"] {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
 .presence__exit {
   border: 0;
   background: transparent;

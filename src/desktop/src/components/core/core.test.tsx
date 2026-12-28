@@ -1,6 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CORE_LOOKS } from "@/lib/coreState";
+import { CORE_STATES } from "@/lib/coreState";
+import { resolveCoreIntensity, resolvePerformance } from "@/lib/platform";
 import { HoloCore } from "./HoloCore";
 import { frameRateFor } from "./frameRate";
 import { mix, parseHex, rgba } from "./renderer";
@@ -116,13 +117,35 @@ describe("HoloCore", () => {
 });
 
 describe("frame rate", () => {
-  it("keeps idle cheap and raises it for activity or audio", () => {
-    expect(frameRateFor("idle", "full", 0)).toBe(8);
+  it("runs every animated state at full rate", () => {
+    expect(frameRateFor("idle", "full", 0)).toBe(60);
+    expect(frameRateFor("approval", "full", 0)).toBe(60);
+    expect(frameRateFor("error", "full", 0)).toBe(60);
+    expect(frameRateFor("offline", "full", 0)).toBe(30);
     expect(frameRateFor("thinking", "full", 0)).toBe(60);
     expect(frameRateFor("idle", "full", 0.4)).toBe(60);
-    expect(frameRateFor("thinking", "reduced", 0)).toBe(24);
-    expect(frameRateFor("idle", "reduced", 0)).toBe(5);
-    expect(CORE_LOOKS.offline.fps).toBeLessThan(CORE_LOOKS.idle.fps);
+  });
+
+  it("keeps every animated state at 30 fps or more when reduced", () => {
+    for (const state of CORE_STATES) {
+      expect(frameRateFor(state, "reduced", 0)).toBeGreaterThanOrEqual(30);
+    }
+    expect(frameRateFor("idle", "reduced", 0)).toBe(30);
+    expect(frameRateFor("thinking", "reduced", 0)).toBe(30);
+    expect(frameRateFor("offline", "reduced", 0)).toBe(30);
+  });
+
+  it("gives Performance Full on Linux 60 fps at idle", () => {
+    const performance = resolvePerformance("full", "linux");
+    const intensity = resolveCoreIntensity("full", performance, false);
+    expect(intensity).toBe("full");
+    expect(frameRateFor("idle", intensity, 0)).toBe(60);
+  });
+
+  it("gives Linux auto at least 30 fps at idle", () => {
+    const performance = resolvePerformance("auto", "linux");
+    const intensity = resolveCoreIntensity("full", performance, false);
+    expect(frameRateFor("idle", intensity, 0)).toBeGreaterThanOrEqual(30);
   });
 });
 

@@ -28,6 +28,7 @@ import {
   useVoiceStore,
 } from "@/state/context";
 import { StoresProvider } from "@/state/StoresProvider";
+import { useSpokenTurns } from "@/state/useSpokenTurns";
 import { createStores } from "@/state/createStores";
 import type { ConnectionStore } from "@/state/connectionStore";
 import type { UiStore } from "@/state/uiStore";
@@ -127,17 +128,6 @@ function VoiceNotice() {
   );
 }
 
-function useVoiceTurns(onFailed: () => void) {
-  const chat = useChatStore();
-  const turn = useVoice((state) => state.lastFinal);
-  const handled = useRef<number | null>(null);
-  useEffect(() => {
-    if (!turn || turn.source === "test" || handled.current === turn.turn) return;
-    handled.current = turn.turn;
-    if (!chat.getState().sendSpoken(turn.text)) onFailed();
-  }, [turn, chat, onFailed]);
-}
-
 export function OverlayView() {
   const bridge = useBridge();
   const voice = useVoiceStore();
@@ -147,7 +137,7 @@ export function OverlayView() {
   const wakeEnabled = useVoice((state) => state.settings.wakeEnabled);
   const pttEnabled = useVoice((state) => state.settings.pttEnabled);
   const [sendFailed, setSendFailed] = useState(false);
-  useVoiceTurns(() => setSendFailed(true));
+  useSpokenTurns(true, () => setSendFailed(true));
   const chat = useChatStore();
   const connection = useConnectionStore();
   const presence = usePresence();

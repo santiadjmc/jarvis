@@ -414,6 +414,117 @@ fn hold_to_talk_records_from_the_press_and_sends_on_release() {
 }
 
 #[test]
+fn a_mic_button_turn_ends_on_its_own_after_the_user_stops_talking() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Listen);
+    assert_eq!(rig.controller.phase(), Phase::Listening);
+    assert_eq!(rig.out.last_state().source, Some(Source::Mic));
+    rig.frames(&loud(), 30);
+    assert_eq!(rig.controller.phase(), Phase::Listening);
+    rig.frames(&quiet(), 50);
+    assert_eq!(rig.controller.phase(), Phase::Transcribing);
+    rig.pump();
+    assert_eq!(rig.out.finals()[0].1, Source::Mic);
+    assert_eq!(rig.controller.phase(), Phase::Off);
+    assert_eq!(rig.mic_live(), 0);
+}
+
+#[test]
+fn a_mic_button_turn_ends_in_a_noisy_room() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Listen);
+    rig.frames(&loud(), 30);
+    let hum: Vec<i16> = (0..320)
+        .map(|i| if i % 2 == 0 { 1500 } else { -1500 })
+        .collect();
+    rig.frames(&hum, 60);
+    assert_eq!(rig.controller.phase(), Phase::Transcribing);
+}
+
+fn hot_frame(seed: &mut u64, level: f32) -> Vec<i16> {
+    let peak = level * 3.0_f32.sqrt() * 32768.0;
+    (0..320)
+        .map(|_| {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 7;
+            *seed ^= *seed << 17;
+            let unit = (*seed >> 40) as f32 / (1u64 << 24) as f32;
+            ((unit * 2.0 - 1.0) * peak) as i16
+        })
+        .collect()
+}
+
+#[test]
+fn a_mic_button_turn_ends_on_a_hot_noisy_microphone() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+    rig.controller.handle(Msg::Listen);
+    for _ in 0..40 {
+        let level = 0.03 + 0.08 * (seed % 100) as f32 / 100.0;
+        let frame = hot_frame(&mut seed, level);
+        rig.controller.handle(Msg::Frame(frame));
+    }
+    for _ in 0..80 {
+        let frame = hot_frame(&mut seed, 0.2);
+        rig.controller.handle(Msg::Frame(frame));
+    }
+    assert_eq!(rig.controller.phase(), Phase::Listening);
+    for _ in 0..100 {
+        let frame = hot_frame(&mut seed, 0.05);
+        rig.controller.handle(Msg::Frame(frame));
+    }
+    assert_eq!(rig.controller.phase(), Phase::Transcribing);
+}
+
+#[test]
+fn a_mic_button_turn_in_a_hot_room_with_no_speech_gives_up_quickly() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+    rig.controller.handle(Msg::Listen);
+    for _ in 0..215 {
+        let frame = hot_frame(&mut seed, 0.07);
+        rig.controller.handle(Msg::Frame(frame));
+    }
+    assert_eq!(rig.controller.phase(), Phase::Off);
+    assert!(rig.out.notices().iter().any(|code| code == "no_speech"));
+}
+
+#[test]
+fn a_mic_button_turn_that_hears_nothing_gives_up() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Listen);
+    rig.frames(&quiet(), 400);
+    assert_eq!(rig.controller.phase(), Phase::Off);
+    assert!(rig.out.notices().iter().any(|code| code == "no_speech"));
+}
+
+#[test]
+fn finishing_sends_whatever_was_heard_so_far() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Listen);
+    rig.frames(&loud(), 20);
+    rig.controller.handle(Msg::Finish);
+    assert_eq!(rig.controller.phase(), Phase::Transcribing);
+    rig.pump();
+    assert_eq!(rig.out.finals().len(), 1);
+}
+
+#[test]
+fn a_held_key_turn_still_stops_at_the_hard_cap() {
+    let mut rig = rig();
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::Press(PressAction::BeginTalk));
+    rig.frames(&quiet(), 1_600);
+    assert_eq!(rig.controller.phase(), Phase::Transcribing);
+}
+
+#[test]
 fn a_tap_opens_the_mic_briefly_and_then_lets_go_without_a_turn() {
     let mut rig = rig();
     rig.settings(|_| {});

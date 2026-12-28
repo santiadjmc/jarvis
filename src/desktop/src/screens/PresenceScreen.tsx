@@ -9,12 +9,22 @@ import { WidgetStrip } from "@/components/widgets/WidgetStrip";
 import { ApprovalCard } from "@/components/presence/ApprovalCard";
 import { PresenceClock } from "@/components/presence/Clock";
 import { useNow } from "@/components/presence/useNow";
+import { PresenceMic } from "@/components/presence/PresenceMic";
 import { QuickInput } from "@/components/presence/QuickInput";
 import { usePresence } from "@/components/presence/usePresence";
 import { Icon } from "@/components/ui";
 import { CORE_LOOKS } from "@/lib/coreState";
 import { hostLabel, relativeTime } from "@/lib/format";
-import { useChatStore, useConnection, useProactiveStore, useUi, useUiStore } from "@/state/context";
+import {
+  useChatStore,
+  useConnection,
+  useProactiveStore,
+  useUi,
+  useUiStore,
+  useVoice,
+  useVoiceStore,
+} from "@/state/context";
+import { useSpokenTurns } from "@/state/useSpokenTurns";
 
 function Activity({ presence }: { presence: ReturnType<typeof usePresence> }) {
   const offline = !presence.online;
@@ -128,8 +138,18 @@ export function PresenceScreen() {
   const chat = useChatStore();
   const url = useConnection((state) => state.url);
   const showFps = useUi((state) => state.showFrameRate);
+  const voice = useVoiceStore();
+  const notice = useVoice((state) => state.notice);
   const [fps, setFps] = useState(0);
+  const [sendFailed, setSendFailed] = useState(false);
   const look = CORE_LOOKS[presence.core];
+
+  useSpokenTurns(false, () => setSendFailed(true));
+
+  useEffect(() => {
+    voice.getState().setPresence(true);
+    return () => voice.getState().setPresence(false);
+  }, [voice]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -188,7 +208,17 @@ export function PresenceScreen() {
       </div>
       <WidgetStrip className="presence__strip" />
       <footer className="presence__bottom">
-        <QuickInput />
+        <PresenceMic />
+        <QuickInput speakReplies />
+        {sendFailed ? (
+          <span className="presence-input__error" role="alert">
+            Could not send what you said.
+          </span>
+        ) : notice && notice.source !== "test" && notice.code !== "cancelled" ? (
+          <span className="presence-input__error" role="alert">
+            {notice.message}
+          </span>
+        ) : null}
         <button
           type="button"
           className="presence__exit"

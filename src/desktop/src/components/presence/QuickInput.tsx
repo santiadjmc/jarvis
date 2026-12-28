@@ -6,9 +6,15 @@ export interface QuickInputProps {
   blurOnSend?: boolean;
   autoFocus?: boolean;
   placeholder?: string;
+  speakReplies?: boolean;
 }
 
-export function QuickInput({ blurOnSend = true, autoFocus = false, placeholder }: QuickInputProps) {
+export function QuickInput({
+  blurOnSend = true,
+  autoFocus = false,
+  placeholder,
+  speakReplies = false,
+}: QuickInputProps) {
   const chat = useChatStore();
   const online = useChat((state) => state.online);
   const [text, setText] = useState("");
@@ -22,7 +28,7 @@ export function QuickInput({ blurOnSend = true, autoFocus = false, placeholder }
     const state = chat.getState();
     const previous = state.drafts[state.activeId]?.text ?? "";
     state.setDraftText(value);
-    const sent = chat.getState().send();
+    const sent = chat.getState().send({ speak: speakReplies });
     if (sent) {
       setText("");
       setFailed(false);

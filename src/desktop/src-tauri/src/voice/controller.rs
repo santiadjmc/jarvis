@@ -35,6 +35,7 @@ const WAKE_SEED_MS: u32 = 1800;
 pub enum Source {
     Wake,
     Talk,
+    Mic,
     Test,
 }
 
@@ -157,6 +158,8 @@ pub enum Msg {
     Disarm,
     Press(PressAction),
     StartTest,
+    Listen,
+    Finish,
     Cancel,
     Settings(Box<VoiceSettings>),
     Paused(bool),
@@ -318,6 +321,8 @@ impl Controller {
             Msg::Press(PressAction::EndTalk) => self.end_talk(),
             Msg::Press(PressAction::Toggle) => self.disarm(),
             Msg::StartTest => self.begin_turn(Source::Test),
+            Msg::Listen => self.begin_turn(Source::Mic),
+            Msg::Finish => self.end_turn(),
             Msg::Cancel => self.cancel(),
             Msg::Settings(settings) => self.apply_settings(*settings),
             Msg::Paused(paused) => self.set_paused(paused),
@@ -676,6 +681,11 @@ impl Controller {
         let total = seed.len();
         for (index, frame) in seed.iter().enumerate() {
             let endpoint = source != Source::Talk && index + lag_frames >= total;
+            if !endpoint {
+                if let Some(endpointer) = self.turn.as_mut().and_then(|t| t.endpointer.as_mut()) {
+                    endpointer.calibrate(frame);
+                }
+            }
             self.feed_turn(frame, endpoint);
         }
         self.phase = Phase::Listening;
@@ -712,7 +722,11 @@ impl Controller {
             }
         }
         let (id, source) = (turn.id, turn.source);
-        let verdict = if endpoint {
+        let held_too_long = turn.source == Source::Talk
+            && turn.frames as u32 * FRAME_MS >= EndpointConfig::default().max_ms;
+        let verdict = if held_too_long {
+            Some(Endpoint::TooLong)
+        } else if endpoint {
             turn.endpointer.as_mut().map(|e| e.feed(frame))
         } else {
             None

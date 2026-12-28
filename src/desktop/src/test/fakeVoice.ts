@@ -123,6 +123,9 @@ export function createFakeVoice(options: FakeVoiceOptions = {}) {
       meter.push(on);
     }),
     testListen: vi.fn(async () => undefined),
+    listen: vi.fn(async () => undefined),
+    finish: vi.fn(async () => undefined),
+    presence: vi.fn(async () => undefined),
     speak: vi.fn(async (text: string) => {
       spoken.push(text);
     }),

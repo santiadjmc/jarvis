@@ -73,6 +73,7 @@ export interface DesktopApi {
   resetHotkey(): Promise<HotkeyStatus>;
   showOverlay(): Promise<void>;
   hideOverlay(): Promise<void>;
+  overlayVisible(): Promise<boolean>;
   showMain(view?: MainView): Promise<void>;
   setTrayState(state: TrayState): Promise<void>;
   setTrayAutonomy(level: TrayAutonomy | null): Promise<void>;
@@ -119,6 +120,7 @@ export function createTauriDesktop(): DesktopApi {
     resetHotkey: () => call("hotkey_reset"),
     showOverlay: () => call("overlay_show"),
     hideOverlay: () => call("overlay_hide"),
+    overlayVisible: () => call("overlay_visible"),
     showMain: (view) => call("window_show_main", { view: view ?? null }),
     setTrayState: (state) => call("tray_set_state", { state }),
     setTrayAutonomy: (level) => call("tray_set_autonomy", { level }),
@@ -168,6 +170,7 @@ export function createBrowserDesktop(): DesktopApi {
     resetHotkey: async () => status(),
     showOverlay: async () => undefined,
     hideOverlay: async () => undefined,
+    overlayVisible: async () => false,
     showMain: async () => undefined,
     setTrayState: async () => undefined,
     setTrayAutonomy: async () => undefined,
