@@ -14,6 +14,7 @@ import { mcpCommand } from "./commands/mcp";
 import { auditCommand, autonomyCommand } from "./commands/autonomy";
 import { statusCommand } from "./commands/status";
 import { watchCommand } from "./commands/watch";
+import { alertCommand } from "./commands/alert";
 import { setupCommand } from "./commands/setup";
 import { mainMenu } from "./commands/menu";
 
@@ -35,6 +36,7 @@ Commands:
   autonomy  [status|ask|on|full|off]   how freely Jarvis may act (off = ask); takes effect on a running server within seconds
   audit     [--limit N] [--tool NAME] [--auto]   recent tool calls recorded in the audit log
   watch     [list|add|edit|remove|enable|disable|test|events]   background watchers that raise alerts (server health, disk, mail, calendar, CI)
+  alert     [test|list|show|ack|snooze|critical]   test the escalation ladder, inspect and acknowledge alerts, edit the critical classes
 
 Global options:
   --json            machine-readable output
@@ -52,7 +54,7 @@ Examples:
 `;
 
 const COMMANDS: Record<string, (ctx: Ctx) => Promise<number>> = {
-    setup: setupCommand, providers: providersCommand, models: modelsCommand, config: configCommand, data: dataCommand, doctor: doctorCommand, status: statusCommand, voice: voiceCommand, agents: agentsCommand, subagents: agentsCommand, mcp: mcpCommand, autonomy: autonomyCommand, audit: auditCommand, watch: watchCommand,
+    setup: setupCommand, providers: providersCommand, models: modelsCommand, config: configCommand, data: dataCommand, doctor: doctorCommand, status: statusCommand, voice: voiceCommand, agents: agentsCommand, subagents: agentsCommand, mcp: mcpCommand, autonomy: autonomyCommand, audit: auditCommand, watch: watchCommand, alert: alertCommand,
 };
 
 export interface MainOptions { ui?: Prompter | null; base?: Partial<Ctx>; stdout?: (s: string) => void; stderr?: (s: string) => void }
