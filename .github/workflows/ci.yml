@@ -120,6 +120,7 @@ jobs:
           curl -fsSL --retry 5 --retry-all-errors "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${version}/${name}.tar.bz2" | tar -xjC "$dest"
           test -n "$(ls "$dest/$name/lib"/libsherpa-onnx-c-api.so*)"
           echo "SHERPA_ONNX_LIB_DIR=$dest/$name/lib" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$dest/$name/lib" >> "$GITHUB_ENV"
         working-directory: .
       - run: npm ci
         working-directory: .
