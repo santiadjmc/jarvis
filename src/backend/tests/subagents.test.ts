@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import aiOrchestrator from "../ai";
 import llmClient from "../ai/LLMClient";
+import modelManager from "../ai/ModelManager";
 import toolRegistry from "../tools/registry";
 import approvalBroker from "../tools/ApprovalBroker";
 import connectionManager from "../server/ws/ConnectionManager";
@@ -16,6 +17,8 @@ import * as admin from "../agent/Subagent/agentAdmin";
 import { createProvenance, noteToolResult } from "../utils/provenance";
 
 void aiOrchestrator;
+const realValidate = modelManager.validate.bind(modelManager);
+modelManager.validate = (input: string) => input.startsWith("local/") ? { id: input } : realValidate(input);
 const tool = (n: string) => subagentTools.find(t => t.name === n)!;
 const ctx = { clientId: "c", requestId: "r", provenance: { tainted: false, sources: [] as string[] } };
 
@@ -52,7 +55,8 @@ test("the bundled agents.json (old 4-field shape) loads unchanged with new defau
     assert.deepEqual(ids, ["developer", "researcher"]);
     const r = getAgent("Researcher")!;
     assert.equal(r.source, "bundled");
-    assert.equal(r.model, "nvidia/nemotron-3-super-120b-a12b");
+    assert.equal(r.model, undefined);
+    assert.equal(getAgent("developer")!.model, undefined);
     assert.equal(r.canSpawn, false);
     assert.equal(r.tools, undefined);
 });
