@@ -409,6 +409,16 @@ html.widgets-window #root {
   display: none;
 }
 
+.digest__label {
+  margin: var(--space-2) 0 0;
+  font-weight: 600;
+}
+
+.digest__list {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
 .alerts__list {
   display: flex;
   flex-direction: column;
