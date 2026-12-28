@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use super::capture::{AudioError, ErrorSink, FrameSink};
+use super::choice::{self, Pick};
+use super::lang::{self, Lang};
 use super::local::Transcribe;
 use super::pcm::{i16_to_f32, meter, pcm_from_bytes, rms};
 use super::playback::DrainSink;
@@ -29,6 +31,7 @@ const FRAME_MS: u32 = 20;
 const WAKE_LAG_MS: u32 = 400;
 const MAX_SPEAK_RETRIES: u8 = 2;
 const WAKE_SEED_MS: u32 = 1800;
+const LANGUAGE_NOTICE: &str = "language_model_missing";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,6 +85,7 @@ pub enum Event {
         text: String,
         source: Source,
         latency_ms: u64,
+        language: Lang,
     },
     #[serde(rename_all = "camelCase")]
     Notice {
@@ -134,15 +138,14 @@ pub trait WakeDetector: Send {
 
 pub trait Engines: Send + Sync {
     fn stt_installed(&self, id: &str) -> bool;
-    fn stt_session(&self, id: &str, language: Option<&str>) -> Result<Box<dyn Transcribe>, String>;
-    fn tts_installed(&self, id: &str) -> bool;
-    fn synth(
+    fn stt_session(
         &self,
         id: &str,
-        text: &str,
-        voice: i32,
-        device: SpeechDevice,
-    ) -> Result<(Vec<f32>, u32), String>;
+        language: Option<&str>,
+        previous: Lang,
+    ) -> Result<Box<dyn Transcribe>, String>;
+    fn tts_installed(&self, id: &str) -> bool;
+    fn synth(&self, job: &SynthJob<'_>) -> Result<(Vec<f32>, u32), String>;
     fn take_note(&self) -> Option<String> {
         None
     }
@@ -150,6 +153,14 @@ pub trait Engines: Send + Sync {
     fn wake_session(&self, phrase: &str, sensitivity: f32)
         -> Result<Box<dyn WakeDetector>, String>;
     fn prewarm(&self, settings: &VoiceSettings);
+}
+
+pub struct SynthJob<'a> {
+    pub id: &'a str,
+    pub text: &'a str,
+    pub voice: i32,
+    pub device: SpeechDevice,
+    pub lang: Lang,
 }
 
 pub type TransportSource = Arc<dyn Fn() -> Option<Arc<dyn Transport>> + Send + Sync>;
@@ -180,15 +191,18 @@ pub enum Msg {
     },
     Speak {
         text: String,
+        language: Option<Lang>,
     },
     SpeakMore {
         text: String,
+        language: Option<Lang>,
     },
     EngineNote(String),
     StopSpeaking,
     Transcribed {
         turn: u64,
         result: Result<String, String>,
+        language: Option<Lang>,
     },
     PlaybackDone(u64),
     FirstAudio {
@@ -300,6 +314,9 @@ pub struct Controller {
     speech: Option<Speech>,
     queue: Option<Arc<SpeechQueue>>,
     later: Vec<String>,
+    language: Lang,
+    reply_lang: Lang,
+    language_notified: bool,
     last_text: Option<String>,
     speak_retries: u8,
     generation: Arc<AtomicU64>,
@@ -337,6 +354,9 @@ impl Controller {
             speech: None,
             queue: None,
             later: Vec::new(),
+            language: Lang::default(),
+            reply_lang: Lang::default(),
+            language_notified: false,
             last_text: None,
             speak_retries: 0,
             generation: Arc::new(AtomicU64::new(0)),
@@ -376,17 +396,33 @@ impl Controller {
             Msg::Meter(on) => self.meter(on),
             Msg::Server(message) => self.on_server(message),
             Msg::ServerAudio { request_id, pcm } => self.on_server_audio(&request_id, &pcm),
-            Msg::Speak { text } => self.speak(&text),
-            Msg::SpeakMore { text } => self.speak_more(&text),
+            Msg::Speak { text, language } => self.speak(&text, language),
+            Msg::SpeakMore { text, language } => self.speak_more(&text, language),
             Msg::EngineNote(note) => self.notice("speech_device", note, None),
             Msg::StopSpeaking => self.stop_speaking(),
-            Msg::Transcribed { turn, result } => self.on_transcribed(turn, result),
+            Msg::Transcribed {
+                turn,
+                result,
+                language,
+            } => self.on_transcribed(turn, result, language),
             Msg::PlaybackDone(generation) => self.on_playback_done(generation),
             Msg::FirstAudio { generation, ms } => self.on_first_audio(generation, ms),
             Msg::MicFailed { generation, error } => self.on_mic_failed(generation, error),
             Msg::SpeakerFailed { generation, error } => self.on_speaker_failed(generation, error),
             Msg::Tick => self.tick(),
         }
+    }
+
+    fn language_model_notice(&mut self) {
+        if self.language_notified {
+            return;
+        }
+        self.language_notified = true;
+        self.notice(
+            LANGUAGE_NOTICE,
+            "Jarvis is answering in Spanish, but the multilingual voice is not installed, so the English voice is reading it.",
+            None,
+        );
     }
 
     fn notice(&self, code: &str, message: impl Into<String>, source: Option<Source>) {
@@ -535,7 +571,7 @@ impl Controller {
                 log::warn!("voice: speaker failed ({error}), trying again");
                 self.speech = None;
                 self.later.clear();
-                self.speak_local(text);
+                self.speak_local(text, self.reply_lang);
                 return;
             }
         }
@@ -638,11 +674,11 @@ impl Controller {
                     );
                     return None;
                 }
-                match self
-                    .deps
-                    .engines
-                    .stt_session(&id, self.settings.language.as_deref())
-                {
+                match self.deps.engines.stt_session(
+                    &id,
+                    self.settings.language.as_deref(),
+                    self.language,
+                ) {
                     Ok(session) => Some(Recognizer::Local(Some(session))),
                     Err(error) => {
                         self.notice("stt_failed", error, Some(source));
@@ -906,7 +942,12 @@ impl Controller {
                     let id = turn.id;
                     std::thread::spawn(move || {
                         let result = session.finish();
-                        let _ = tx.send(Msg::Transcribed { turn: id, result });
+                        let language = session.language();
+                        let _ = tx.send(Msg::Transcribed {
+                            turn: id,
+                            result,
+                            language,
+                        });
                     });
                 }
             }
@@ -923,12 +964,17 @@ impl Controller {
         self.settle();
     }
 
-    fn on_transcribed(&mut self, turn: u64, result: Result<String, String>) {
+    fn on_transcribed(
+        &mut self,
+        turn: u64,
+        result: Result<String, String>,
+        language: Option<Lang>,
+    ) {
         if self.pending.as_ref().map(|p| p.id) != Some(turn) {
             return;
         }
         match result {
-            Ok(text) => self.deliver(text),
+            Ok(text) => self.deliver(text, language),
             Err(error) => {
                 let source = self.pending.take().map(|p| p.source);
                 self.notice("stt_failed", error, source);
@@ -945,7 +991,7 @@ impl Controller {
         }
     }
 
-    fn deliver(&mut self, text: String) {
+    fn deliver(&mut self, text: String, heard: Option<Lang>) {
         let Some(pending) = self.pending.take() else {
             return;
         };
@@ -954,16 +1000,20 @@ impl Controller {
             self.notice("no_speech", "I did not catch that.", Some(pending.source));
         } else {
             let latency_ms = pending.ended.elapsed().as_millis() as u64;
+            let language = lang::resolve(heard.or_else(|| lang::detect(&text)), self.language);
+            self.language = language;
             log::info!(
-                "voice: end of speech to text {latency_ms} ms ({:?}, {:?})",
+                "voice: end of speech to text {latency_ms} ms ({:?}, {:?}, {})",
                 self.settings.location,
-                pending.source
+                pending.source,
+                language.code()
             );
             self.deps.out.event(Event::Final {
                 turn: pending.id,
                 text,
                 source: pending.source,
                 latency_ms,
+                language,
             });
         }
         self.settle();
@@ -1011,7 +1061,7 @@ impl Controller {
                     .as_ref()
                     .is_some_and(|p| p.request_id.as_deref() == Some(request_id.as_str()))
                 {
-                    self.deliver(text);
+                    self.deliver(text, None);
                 }
             }
             ServerMsg::TtsStart {
@@ -1191,7 +1241,7 @@ impl Controller {
         });
     }
 
-    fn speak(&mut self, text: &str) {
+    fn speak(&mut self, text: &str, language: Option<Lang>) {
         let spoken = sentence::spoken(text);
         log::info!(
             "voice: speak request, {} chars, {:?}, listening: {}",
@@ -1209,13 +1259,21 @@ impl Controller {
             self.stop_speaking();
         }
         self.speak_retries = 0;
+        let lang = match language {
+            Some(lang) => {
+                self.language = lang;
+                lang
+            }
+            None => lang::resolve(lang::detect(&spoken), self.language),
+        };
+        self.reply_lang = lang;
         match self.settings.location {
-            Location::Local => self.speak_local(spoken),
-            Location::Server => self.speak_server(spoken),
+            Location::Local => self.speak_local(spoken, lang),
+            Location::Server => self.speak_server(spoken, lang),
         }
     }
 
-    fn speak_more(&mut self, text: &str) {
+    fn speak_more(&mut self, text: &str, language: Option<Lang>) {
         let spoken = sentence::spoken(text);
         if spoken.trim().is_empty() || self.turn.is_some() {
             return;
@@ -1225,7 +1283,7 @@ impl Controller {
             Some(SpeakKind::Local)
         );
         if self.speech.is_none() {
-            self.speak(text);
+            self.speak(text, language);
             return;
         }
         log::info!("voice: speak more, {} chars", spoken.len());
@@ -1238,9 +1296,16 @@ impl Controller {
         self.later.push(spoken);
     }
 
-    fn speak_local(&mut self, text: String) {
+    fn speak_local(&mut self, text: String, lang: Lang) {
         self.last_text = Some(text.clone());
-        let id = self.settings.local_tts.clone();
+        let engines = self.deps.engines.clone();
+        let (id, voice) = match choice::pick(&self.settings, lang, |id| engines.tts_installed(id)) {
+            Pick::Ready(chosen) => (chosen.model, chosen.voice),
+            Pick::Missing(fallback) => {
+                self.language_model_notice();
+                (fallback.model, fallback.voice)
+            }
+        };
         if !self.deps.engines.tts_installed(&id) {
             self.notice(
                 "model_missing",
@@ -1267,8 +1332,6 @@ impl Controller {
             first_audio: false,
         });
         self.speaker_last_used = started;
-        let engines = self.deps.engines.clone();
-        let voice = self.settings.local_tts_voice;
         let device = self.settings.speech_device;
         let current = self.generation.clone();
         let tx = self.tx.clone();
@@ -1278,7 +1341,13 @@ impl Controller {
                 if current.load(Ordering::SeqCst) != generation {
                     return;
                 }
-                let produced = engines.synth(&id, &piece, voice, device);
+                let produced = engines.synth(&SynthJob {
+                    id: &id,
+                    text: &piece,
+                    voice,
+                    device,
+                    lang,
+                });
                 if let Some(note) = engines.take_note() {
                     let _ = tx.send(Msg::EngineNote(note));
                 }
@@ -1306,7 +1375,7 @@ impl Controller {
         self.settle();
     }
 
-    fn speak_server(&mut self, text: String) {
+    fn speak_server(&mut self, text: String, lang: Lang) {
         let Some(transport) = (self.deps.transport)() else {
             self.notice("offline", "Jarvis is not connected to the server.", None);
             return;
@@ -1314,7 +1383,7 @@ impl Controller {
         let options = TtsOptions {
             engine: self.settings.server_tts_engine.clone(),
             voice: self.settings.server_tts_voice.clone(),
-            language: self.settings.language.clone(),
+            language: Some(lang.code().to_string()),
         };
         match server::tts_request(transport.as_ref(), &text, &options) {
             Ok(request_id) => {
@@ -1371,7 +1440,7 @@ impl Controller {
         });
         if !self.later.is_empty() {
             let next = std::mem::take(&mut self.later).join(" ");
-            self.speak(&next);
+            self.speak(&next, Some(self.reply_lang));
             return;
         }
         self.settle();

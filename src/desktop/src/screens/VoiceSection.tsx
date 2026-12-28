@@ -3,7 +3,16 @@ import { Button, Icon, Note, Panel, Switch } from "@/components/ui";
 import { formatBytes, formatSize } from "@/lib/format";
 import { captureChord, displayChord } from "@/lib/hotkey";
 import type { Validation } from "@/lib/desktop";
-import type { GpuStatus, ModelProgress, SpeakMode, SpeechDevice, VoiceModel } from "@/lib/voice";
+import {
+  ENGLISH_VOICES,
+  MULTILINGUAL_VOICE_MODEL,
+  SPANISH_VOICES,
+  type GpuStatus,
+  type ModelProgress,
+  type SpeakMode,
+  type SpeechDevice,
+  type VoiceModel,
+} from "@/lib/voice";
 import {
   useConnection,
   useDesktop,
@@ -228,6 +237,50 @@ function ModelRow({
           </Button>
         )}
       </div>
+    </div>
+  );
+}
+
+function LanguageVoices({ multilingual }: { multilingual?: VoiceModel }) {
+  const voice = useVoiceStore();
+  const settings = useVoice((state) => state.settings);
+  const installed = multilingual?.installed ?? false;
+  const english = settings.localTts === MULTILINGUAL_VOICE_MODEL;
+  return (
+    <div className="voice-grid">
+      <span className="switch-row__label">English voice</span>
+      <Select
+        label="English voice"
+        value={settings.englishVoice}
+        disabled={!english}
+        onChange={(englishVoice) => void voice.getState().update({ englishVoice })}
+      >
+        {ENGLISH_VOICES.map((item) => (
+          <option key={item.id} value={item.id}>
+            {item.label}
+          </option>
+        ))}
+      </Select>
+      <span className="switch-row__label">Spanish voice</span>
+      <Select
+        label="Spanish voice"
+        value={settings.spanishVoice}
+        disabled={!installed}
+        onChange={(spanishVoice) => void voice.getState().update({ spanishVoice })}
+      >
+        {SPANISH_VOICES.map((item) => (
+          <option key={item.id} value={item.id}>
+            {item.label}
+          </option>
+        ))}
+      </Select>
+      <p className="settings-block__hint">
+        {installed
+          ? english
+            ? "Each reply is spoken in the voice for its language."
+            : "Replies in Spanish use the Spanish voice. Pick the multilingual voice above to choose the English one here."
+          : "Download the multilingual voice to hear replies in Spanish with a Spanish voice."}
+      </p>
     </div>
   );
 }
@@ -751,6 +804,9 @@ export function VoiceSection() {
                 </Select>
               </div>
             ) : null}
+            <LanguageVoices
+              multilingual={ttsModels.find((model) => model.id === MULTILINGUAL_VOICE_MODEL)}
+            />
             {runtimeModel ? (
               <SpeechDevicePanel
                 runtime={runtimeModel}

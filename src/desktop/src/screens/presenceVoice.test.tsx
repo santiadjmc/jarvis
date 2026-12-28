@@ -74,15 +74,60 @@ describe("presence voice", () => {
   it("sends a wake word turn to the chat when the overlay is not showing", async () => {
     const { h, voice } = await mount(false);
     act(() =>
-      voice.emit({ type: "final", turn: 1, text: "what time is it", source: "wake", latencyMs: 5 }),
+      voice.emit({
+        type: "final",
+        turn: 1,
+        text: "what time is it",
+        source: "wake",
+        latencyMs: 5,
+        language: "en",
+      }),
     );
     await waitFor(() => expect(h.lastChat()).toMatchObject({ content: "what time is it" }));
+  });
+
+  it("sends the language that was heard with the turn", async () => {
+    const { h, voice } = await mount(false);
+    act(() =>
+      voice.emit({
+        type: "final",
+        turn: 1,
+        text: "ok",
+        source: "wake",
+        latencyMs: 5,
+        language: "es",
+      }),
+    );
+    await waitFor(() => expect(h.lastChat()).toMatchObject({ content: "ok", language: "es" }));
+  });
+
+  it("offers to download the multilingual voice from the notice", async () => {
+    const { voice } = await mount(false);
+    act(() =>
+      voice.emit({
+        type: "notice",
+        code: "language_model_missing",
+        message: "Jarvis is answering in Spanish, but the multilingual voice is not installed.",
+        source: null,
+      }),
+    );
+    expect(screen.getByText(/answering in Spanish/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    expect(voice.api.downloadModel).toHaveBeenCalledWith("kokoro-multi-fp32");
+    expect(screen.queryByText(/answering in Spanish/)).not.toBeInTheDocument();
   });
 
   it("handles a finished turn once across remounts", async () => {
     const { h, voice, remount } = await mount(false);
     act(() =>
-      voice.emit({ type: "final", turn: 1, text: "what time is it", source: "wake", latencyMs: 5 }),
+      voice.emit({
+        type: "final",
+        turn: 1,
+        text: "what time is it",
+        source: "wake",
+        latencyMs: 5,
+        language: "en",
+      }),
     );
     await waitFor(() => expect(h.lastChat()).toBeDefined());
     const sent = h.fake.sentFrames().filter((frame) => frame.type === "chat").length;
@@ -94,7 +139,14 @@ describe("presence voice", () => {
     expect(h.fake.sentFrames().filter((frame) => frame.type === "chat")).toHaveLength(sent);
     expect(voice.spoken).toHaveLength(spoken);
     act(() =>
-      voice.emit({ type: "final", turn: 2, text: "and now", source: "wake", latencyMs: 5 }),
+      voice.emit({
+        type: "final",
+        turn: 2,
+        text: "and now",
+        source: "wake",
+        latencyMs: 5,
+        language: "en",
+      }),
     );
     await waitFor(() =>
       expect(h.fake.sentFrames().filter((frame) => frame.type === "chat")).toHaveLength(sent + 1),
@@ -104,7 +156,14 @@ describe("presence voice", () => {
   it("leaves the turn to the overlay when it is showing", async () => {
     const { h, voice } = await mount(true);
     act(() =>
-      voice.emit({ type: "final", turn: 1, text: "what time is it", source: "wake", latencyMs: 5 }),
+      voice.emit({
+        type: "final",
+        turn: 1,
+        text: "what time is it",
+        source: "wake",
+        latencyMs: 5,
+        language: "en",
+      }),
     );
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(h.lastChat()).toBeUndefined();

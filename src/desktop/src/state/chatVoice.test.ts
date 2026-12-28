@@ -353,3 +353,91 @@ describe("replies spoken while they stream", () => {
     expect(voice.spoken).toEqual([]);
   });
 });
+
+describe("the language of a turn", () => {
+  it("sends the language heard by the recognizer with a spoken turn", async () => {
+    const { h } = await mount();
+    h.chat().sendSpoken("ok", "es");
+    expect(h.lastChat()).toMatchObject({ content: "ok", voice: true, language: "es" });
+  });
+
+  it("detects the language of typed text", async () => {
+    const { h } = await mount();
+    h.chat().setDraftText("Apaga las luces de la sala");
+    h.chat().send();
+    expect(h.lastChat().language).toBe("es");
+    h.chat().setDraftText("Turn off the lights");
+    h.chat().send();
+    expect(h.lastChat().language).toBe("en");
+  });
+
+  it("keeps the previous language for short ambiguous text", async () => {
+    const { h } = await mount();
+    h.chat().sendSpoken("hola, ¿qué hora es?", "es");
+    h.chat().setDraftText("ok");
+    h.chat().send();
+    expect(h.lastChat().language).toBe("es");
+    h.chat().sendSpoken("what time is it", "en");
+    h.chat().setDraftText("ok");
+    h.chat().send();
+    expect(h.lastChat().language).toBe("en");
+  });
+
+  it("starts in English when nothing came before", async () => {
+    const { h } = await mount();
+    h.chat().setDraftText("ok");
+    h.chat().send();
+    expect(h.lastChat().language).toBe("en");
+  });
+
+  it("speaks the reply in the language of the message it answers", async () => {
+    const { h, voice } = await mount();
+    h.chat().sendSpoken("¿qué hora es?", "es");
+    finish(h, h.lastChat().id, "Son las nueve, señor.");
+    expect(voice.spoken).toEqual(["Son las nueve, señor."]);
+    expect(voice.spokenLanguages).toEqual(["es"]);
+  });
+
+  it("follows the language of each new turn, even when the reply mixes languages", async () => {
+    const { h, voice } = await mount();
+    h.chat().sendSpoken("what is the spanish word for window", "en");
+    finish(h, h.lastChat().id, "It is ventana, sir.");
+    h.chat().sendSpoken("abre el calendario", "es");
+    finish(h, h.lastChat().id, "Abriendo el calendario, señor.");
+    expect(voice.spokenLanguages[0]).toBe("en");
+    expect(voice.spokenLanguages.slice(1)).toContain("es");
+    expect(voice.spokenLanguages.slice(1)).not.toContain("en");
+  });
+
+  it("asks the server for speech in the language of the turn", async () => {
+    const { h } = await mount({
+      settings: { location: "server", serverTtsEngine: "piper" },
+    });
+    h.stores.server.setState({
+      voice: {
+        stt: undefined,
+        tts: {
+          enabled: true,
+          default: "piper",
+          engines: [
+            {
+              id: "piper",
+              label: "Piper",
+              kind: "local",
+              streaming: true,
+              available: true,
+              reason: "",
+              default: true,
+              languages: ["en", "es"],
+              formats: ["pcm_s16le"],
+              voices: [],
+            },
+          ],
+        },
+        limits: {} as never,
+      },
+    });
+    h.chat().sendSpoken("ok", "es");
+    expect(h.lastChat()).toMatchObject({ language: "es", speak: true, speech: { language: "es" } });
+  });
+});

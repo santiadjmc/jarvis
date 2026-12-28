@@ -19,7 +19,7 @@ export function useSpokenTurns(overlayOwnsTurns: boolean, onFailed: () => void) 
       .catch(() => overlayOwnsTurns)
       .then((visible) => {
         if (visible !== overlayOwnsTurns) return;
-        if (!chat.getState().sendSpoken(claimed.text)) failed.current();
+        if (!chat.getState().sendSpoken(claimed.text, claimed.language)) failed.current();
       });
   }, [turn, voice, chat, bridge, overlayOwnsTurns]);
 }

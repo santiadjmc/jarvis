@@ -15,6 +15,7 @@ import { QuickInput } from "@/components/presence/QuickInput";
 import { usePresence } from "@/components/presence/usePresence";
 import { Icon } from "@/components/ui";
 import { CORE_LOOKS } from "@/lib/coreState";
+import { LANGUAGE_NOTICE, MULTILINGUAL_VOICE_MODEL } from "@/lib/voice";
 import { hostLabel, relativeTime } from "@/lib/format";
 import {
   useChatStore,
@@ -219,6 +220,21 @@ export function PresenceScreen() {
         ) : notice && notice.source !== "test" && notice.code !== "cancelled" ? (
           <span className="presence-input__error" role="alert">
             {notice.message}
+            {notice.code === LANGUAGE_NOTICE ? (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  className="presence-input__link"
+                  onClick={() => {
+                    void voice.getState().downloadModel(MULTILINGUAL_VOICE_MODEL);
+                    voice.getState().dismissNotice();
+                  }}
+                >
+                  Download
+                </button>
+              </>
+            ) : null}
           </span>
         ) : null}
         <button
