@@ -66,6 +66,16 @@ describe("presence voice", () => {
     expect(voice.api.stopSpeaking).toHaveBeenCalledTimes(1);
   });
 
+  it("shows the follow-up window on the mic", async () => {
+    const { voice } = await mount();
+    act(() => voice.emitState({ phase: "followUp", micLive: true }));
+    const button = screen.getByRole("button", { name: /follow-up/i });
+    expect(button).toHaveAttribute("data-state", "followup");
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(button);
+    expect(voice.api.listen).toHaveBeenCalledTimes(1);
+  });
+
   it("tells the desktop side while it is open", async () => {
     const { voice } = await mount();
     expect(voice.api.presence).toHaveBeenCalledWith(true);

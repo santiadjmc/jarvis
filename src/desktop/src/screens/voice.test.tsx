@@ -567,4 +567,18 @@ describe("voice settings", () => {
       vi.useRealTimers();
     }
   });
+
+  it("changes the follow-up window and turns it off", async () => {
+    const { voice } = await mount();
+    expect(
+      screen.getByRole("switch", { name: /Keep listening after Jarvis answers/ }),
+    ).toHaveAttribute("aria-checked", "true");
+    fireEvent.change(screen.getByLabelText(/Wait 6 s/), { target: { value: "10" } });
+    await waitFor(() => expect(voice.api.setSettings).toHaveBeenCalledWith({ followUpSecs: 10 }));
+    fireEvent.change(screen.getByLabelText(/In a row 3/), { target: { value: "5" } });
+    await waitFor(() => expect(voice.api.setSettings).toHaveBeenCalledWith({ followUpChain: 5 }));
+    fireEvent.click(screen.getByRole("switch", { name: /Keep listening after Jarvis answers/ }));
+    await waitFor(() => expect(voice.api.setSettings).toHaveBeenCalledWith({ followUp: false }));
+    await waitFor(() => expect(screen.queryByLabelText(/Wait \d+ s/)).not.toBeInTheDocument());
+  });
 });

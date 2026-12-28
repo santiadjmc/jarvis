@@ -1,19 +1,21 @@
 import { Icon } from "@/components/ui";
 import { useVoice, useVoiceStore } from "@/state/context";
 
-type MicState = "idle" | "listening" | "thinking" | "speaking";
+type MicState = "idle" | "listening" | "thinking" | "speaking" | "followup";
 
 const LABELS: Record<MicState, string> = {
   idle: "Tap to talk",
   listening: "Listening, tap to send",
   thinking: "Thinking, tap to cancel",
   speaking: "Speaking, tap to stop",
+  followup: "Listening for a follow-up…",
 };
 
 function micState(phase: string): MicState {
   if (phase === "listening") return "listening";
   if (phase === "transcribing") return "thinking";
   if (phase === "speaking") return "speaking";
+  if (phase === "followUp") return "followup";
   return "idle";
 }
 
@@ -31,7 +33,7 @@ export function PresenceMic() {
       className="presence-mic"
       data-state={state}
       aria-label={LABELS[state]}
-      aria-pressed={state === "listening"}
+      aria-pressed={state === "listening" || state === "followup"}
       title={hint}
       onClick={() => voice.getState().tapMic()}
     >

@@ -353,14 +353,26 @@ describe("wake word test", () => {
   });
 });
 
-describe("wake defaults", () => {
-  it("ships the neural detector with verification and no calibration", async () => {
+describe("follow-up", () => {
+  it("ships on, six seconds and three in a row", async () => {
     const { store } = setup();
     await store.getState().load();
     expect(store.getState().settings).toMatchObject({
+      followUp: true,
+      followUpSecs: 6,
+      followUpChain: 3,
       wakeEngine: "neural",
       wakeVerify: true,
       wakeOwnerPeak: null,
     });
+  });
+
+  it("shows the core as listening during the window", async () => {
+    const { store, fake, ui } = setup();
+    await store.getState().load();
+    const stop = store.getState().start();
+    fake.emitState({ phase: "followUp", micLive: true });
+    expect(ui.getState().coreInput.listening).toBe(true);
+    stop();
   });
 });

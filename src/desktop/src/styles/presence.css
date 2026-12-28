@@ -436,7 +436,8 @@
 }
 
 .presence-mic[data-state="thinking"],
-.presence-mic[data-state="speaking"] {
+.presence-mic[data-state="speaking"],
+.presence-mic[data-state="followup"] {
   border-color: var(--primary);
   color: var(--primary);
 }

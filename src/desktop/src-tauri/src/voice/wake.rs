@@ -97,6 +97,13 @@ impl Trigger {
         Grade::None
     }
 
+    pub fn reset(&mut self) {
+        self.tracking = false;
+        self.peak = 0.0;
+        self.age = 0;
+        self.cooldown = 0;
+    }
+
     fn finish(&mut self, grade: Grade) -> Grade {
         self.tracking = false;
         self.peak = 0.0;
@@ -245,6 +252,14 @@ mod tests {
         assert_eq!(Thresholds::calibrated(0.5, Some(0.99)), base);
         assert_eq!(Thresholds::calibrated(0.5, None), base);
         assert_eq!(Thresholds::calibrated(0.5, Some(f32::NAN)), base);
+    }
+
+    #[test]
+    fn a_reset_trigger_starts_clean() {
+        let mut t = trigger(0.5);
+        assert!(matches!(t.push(0.99), Grade::Confident(_)));
+        t.reset();
+        assert!(matches!(t.push(0.99), Grade::Confident(_)));
     }
 
     #[test]

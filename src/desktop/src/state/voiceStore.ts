@@ -101,6 +101,7 @@ export interface VoiceState {
   startWakeTest(): Promise<void>;
   stopWakeTest(): Promise<void>;
   resetWakePeak(): void;
+  noteTurn(spoken: boolean): void;
   testListen(): Promise<void>;
   listen(): void;
   finish(): void;
@@ -147,7 +148,7 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
           void _type;
           set({ info });
           ui.getState().setCoreInput({
-            listening: info.phase === "listening",
+            listening: info.phase === "listening" || info.phase === "followUp",
             speaking: info.phase === "speaking",
             ...(info.phase === "listening" || info.phase === "speaking" ? {} : { level: 0 }),
           });
@@ -380,6 +381,9 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
       },
       resetWakePeak() {
         set((state) => ({ wakeTest: { ...state.wakeTest, peak: 0, last: null } }));
+      },
+      noteTurn(spoken) {
+        api.turnOrigin(spoken).catch(() => undefined);
       },
       async testListen() {
         set({ testing: true, testResult: null, notice: null, partial: "" });

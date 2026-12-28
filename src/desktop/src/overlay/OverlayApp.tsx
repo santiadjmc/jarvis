@@ -68,6 +68,7 @@ const LISTENING_LABEL: Record<string, string> = {
   listening: "Listening",
   transcribing: "Transcribing",
   speaking: "Speaking",
+  followUp: "Listening for a follow-up",
 };
 
 function VoiceStrip() {
@@ -75,7 +76,7 @@ function VoiceStrip() {
   const phase = useVoice((state) => state.info?.phase ?? "off");
   const partial = useVoice((state) => state.partial);
   const level = useVoice((state) => state.level);
-  if (phase !== "listening" && phase !== "transcribing") return null;
+  if (phase !== "listening" && phase !== "transcribing" && phase !== "followUp") return null;
   return (
     <div className="overlay__voice" role="status" aria-live="polite">
       <span className="overlay__meter" aria-hidden="true">
@@ -84,9 +85,11 @@ function VoiceStrip() {
       <p className="overlay__partial">
         {partial !== ""
           ? partial
-          : phase === "listening"
-            ? "Listening. Speak now."
-            : "Turning your speech into text."}
+          : phase === "followUp"
+            ? "Listening for a follow-up…"
+            : phase === "listening"
+              ? "Listening. Speak now."
+              : "Turning your speech into text."}
       </p>
       <button
         type="button"
@@ -180,7 +183,12 @@ export function OverlayView() {
       if (event.key === "Escape" && !event.ctrlKey && !event.metaKey && !event.altKey) {
         event.preventDefault();
         const phase = voice.getState().info?.phase;
-        if (phase === "listening" || phase === "transcribing" || phase === "speaking") {
+        if (
+          phase === "listening" ||
+          phase === "transcribing" ||
+          phase === "speaking" ||
+          phase === "followUp"
+        ) {
           voice.getState().cancel();
           return;
         }

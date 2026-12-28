@@ -6,7 +6,7 @@ import type { Language } from "./language";
 export type VoiceLocation = "local" | "server";
 export type SpeechDevice = "auto" | "gpu" | "cpu";
 export type SpeakMode = "always" | "voice" | "never";
-export type VoicePhase = "off" | "armed" | "listening" | "transcribing" | "speaking";
+export type VoicePhase = "off" | "armed" | "listening" | "transcribing" | "speaking" | "followUp";
 export type WakeEngine = "neural" | "keywords";
 export type WakeOutcome = "confident" | "verified" | "unverified" | "rejected";
 export type VoiceSource = "wake" | "talk" | "mic" | "test";
@@ -19,6 +19,9 @@ export interface VoiceSettings {
   wakeEngine: WakeEngine;
   wakeVerify: boolean;
   wakeOwnerPeak: number | null;
+  followUp: boolean;
+  followUpSecs: number;
+  followUpChain: number;
   pttEnabled: boolean;
   talkShortcut: string | null;
   inputDevice: string | null;
@@ -45,6 +48,9 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   wakeEngine: "neural",
   wakeVerify: true,
   wakeOwnerPeak: null,
+  followUp: true,
+  followUpSecs: 6,
+  followUpChain: 3,
   pttEnabled: true,
   talkShortcut: null,
   inputDevice: null,
@@ -194,6 +200,7 @@ export interface VoiceApi {
   wakeSupports(phrase: string): Promise<boolean | null>;
   meter(on: boolean): Promise<void>;
   wakeTest(on: boolean): Promise<void>;
+  turnOrigin(spoken: boolean): Promise<void>;
   testListen(): Promise<void>;
   listen(): Promise<void>;
   finish(): Promise<void>;
@@ -230,6 +237,7 @@ export function createTauriVoice(): VoiceApi {
     wakeSupports: (phrase) => call("voice_wake_supports", { phrase }),
     meter: (on) => call("voice_meter", { on }),
     wakeTest: (on) => call("voice_wake_test", { on }),
+    turnOrigin: (spoken) => call("voice_turn_origin", { spoken }),
     testListen: () => call("voice_test_listen"),
     listen: () => call("voice_listen"),
     finish: () => call("voice_finish"),
@@ -266,6 +274,7 @@ export function createBrowserVoice(): VoiceApi {
     wakeSupports: async () => null,
     meter: async () => undefined,
     wakeTest: async () => undefined,
+    turnOrigin: async () => undefined,
     testListen: async () => undefined,
     listen: async () => undefined,
     finish: async () => undefined,

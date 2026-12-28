@@ -3,6 +3,7 @@ pub mod choice;
 pub mod commands;
 pub mod controller;
 pub mod espeak;
+pub mod followup;
 pub mod gpu;
 pub mod lang;
 pub mod local;

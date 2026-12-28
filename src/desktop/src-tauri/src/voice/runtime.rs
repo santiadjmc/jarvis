@@ -132,6 +132,11 @@ impl WakeDetector for NeuralWake {
     fn thresholds(&self) -> Option<Thresholds> {
         Some(self.trigger.thresholds())
     }
+
+    fn reset(&mut self) {
+        self.pipeline.reset();
+        self.trigger.reset();
+    }
 }
 
 type Slot<T> = Mutex<Option<(String, T)>>;
@@ -491,6 +496,14 @@ impl Transport for ConnTransport {
     }
 }
 
+fn quiet_source(app: &AppHandle) -> Arc<dyn Fn() -> bool + Send + Sync> {
+    let app = app.clone();
+    Arc::new(move || {
+        let settings = crate::briefing::service::load_settings(&app);
+        crate::briefing::schedule::is_quiet_now(&settings.quiet, &chrono::Local::now())
+    })
+}
+
 fn transport_source(app: &AppHandle) -> TransportSource {
     let app = app.clone();
     Arc::new(move || {
@@ -653,6 +666,7 @@ impl VoiceService {
             hw: Arc::new(RealHardware),
             engines: engines.clone(),
             transport: transport_source(app),
+            quiet: quiet_source(app),
         };
         let mut controller = Controller::new(deps, tx.clone());
         let _ = tx.send(Msg::Settings(Box::new(initial.clone())));

@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use super::capture::{AudioError, ErrorSink, FrameSink};
 use super::choice::{self, Pick};
+use super::followup::{self, FollowUp};
 use super::lang::{self, Lang};
 use super::local::Transcribe;
 use super::pcm::{i16_to_f32, meter, pcm_from_bytes, rms, FRAME_SAMPLES};
@@ -32,6 +33,7 @@ const FRAME_MS: u32 = 20;
 const WAKE_LAG_MS: u32 = 400;
 const MAX_SPEAK_RETRIES: u8 = 2;
 const WAKE_SEED_MS: u32 = 1800;
+const FOLLOW_UP_SEED_FRAMES: usize = 40;
 const WAKE_CHECK_TIMEOUT: Duration = Duration::from_secs(4);
 const LANGUAGE_NOTICE: &str = "language_model_missing";
 
@@ -52,6 +54,7 @@ pub enum Phase {
     Listening,
     Transcribing,
     Speaking,
+    FollowUp,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -164,6 +167,7 @@ pub trait WakeDetector: Send {
     fn thresholds(&self) -> Option<Thresholds> {
         None
     }
+    fn reset(&mut self) {}
 }
 
 pub trait Engines: Send + Sync {
@@ -204,6 +208,7 @@ pub struct Deps {
     pub hw: Arc<dyn Hardware>,
     pub engines: Arc<dyn Engines>,
     pub transport: TransportSource,
+    pub quiet: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 pub enum Msg {
@@ -219,6 +224,9 @@ pub enum Msg {
     Paused(bool),
     Meter(bool),
     WakeTest(bool),
+    TurnOrigin {
+        spoken: bool,
+    },
     WakeChecked {
         id: u64,
         score: f32,
@@ -272,6 +280,7 @@ struct Turn {
     endpointer: Option<Endpointer>,
     samples: Vec<i16>,
     frames: usize,
+    follow_up: bool,
 }
 
 struct WakeCheck {
@@ -282,6 +291,7 @@ struct WakeCheck {
 struct Pending {
     id: u64,
     source: Source,
+    follow_up: bool,
     request_id: Option<String>,
     ended: Instant,
     deadline: Instant,
@@ -348,6 +358,10 @@ pub struct Controller {
     wake_test: u32,
     wake_check: Option<WakeCheck>,
     next_check: u64,
+    follow: FollowUp,
+    follow_holdoff: Duration,
+    follow_window: Option<Duration>,
+    reply_question: bool,
     gate: Gate,
     lookback: VecDeque<Vec<i16>>,
     history: VecDeque<Vec<i16>>,
@@ -391,6 +405,10 @@ impl Controller {
             wake_test: 0,
             wake_check: None,
             next_check: 1,
+            follow: FollowUp::default(),
+            follow_holdoff: followup::ECHO_HOLDOFF,
+            follow_window: None,
+            reply_question: false,
             gate: Gate::default(),
             lookback: VecDeque::new(),
             history: VecDeque::new(),
@@ -418,6 +436,12 @@ impl Controller {
     }
 
     #[cfg(test)]
+    pub fn tune_follow_up(&mut self, holdoff: Duration, window: Option<Duration>) {
+        self.follow_holdoff = holdoff;
+        self.follow_window = window;
+    }
+
+    #[cfg(test)]
     pub fn phase(&self) -> Phase {
         self.phase
     }
@@ -428,6 +452,7 @@ impl Controller {
             || self.speech.is_some()
             || self.meter_users > 0
             || self.armed_for_talk
+            || self.follow.is_open()
     }
 
     pub fn handle(&mut self, msg: Msg) {
@@ -446,13 +471,19 @@ impl Controller {
             Msg::Paused(paused) => self.set_paused(paused),
             Msg::Meter(on) => self.meter(on),
             Msg::WakeTest(on) => self.wake_test(on),
+            Msg::TurnOrigin { spoken } => self.turn_origin(spoken),
             Msg::WakeChecked { id, score, result } => self.on_wake_checked(id, score, result),
             Msg::Server(message) => self.on_server(message),
             Msg::ServerAudio { request_id, pcm } => self.on_server_audio(&request_id, &pcm),
             Msg::Speak { text, language } => self.speak(&text, language),
             Msg::SpeakMore { text, language } => self.speak_more(&text, language),
             Msg::EngineNote(note) => self.notice("speech_device", note, None),
-            Msg::StopSpeaking => self.stop_speaking(),
+            Msg::StopSpeaking => {
+                if self.speech.is_some() {
+                    self.follow.close();
+                }
+                self.stop_speaking();
+            }
             Msg::Transcribed {
                 turn,
                 result,
@@ -517,11 +548,17 @@ impl Controller {
     }
 
     fn want_mic(&self) -> bool {
-        self.turn.is_some() || self.armed_for_talk || self.meter_users > 0 || self.wake_active()
+        self.turn.is_some()
+            || self.armed_for_talk
+            || self.meter_users > 0
+            || self.follow.is_open()
+            || self.wake_active()
     }
 
     fn resting_phase(&self) -> Phase {
-        if self.wake_active() {
+        if self.follow.is_open() {
+            Phase::FollowUp
+        } else if self.wake_active() {
             Phase::Armed
         } else {
             Phase::Off
@@ -665,6 +702,7 @@ impl Controller {
             || next.wake_sensitivity != self.settings.wake_sensitivity
             || next.wake_engine != self.settings.wake_engine
             || next.wake_owner_peak != self.settings.wake_owner_peak;
+        let follow_off = !next.follow_up && self.settings.follow_up;
         let output_changed = next.output_device != self.settings.output_device;
         self.settings = next;
         self.mic_error = None;
@@ -673,6 +711,9 @@ impl Controller {
         }
         if output_changed && self.speech.is_none() {
             self.speaker = None;
+        }
+        if follow_off {
+            self.follow.close();
         }
         if wake_changed || self.wake.is_none() {
             self.build_wake();
@@ -704,6 +745,7 @@ impl Controller {
         }
         self.paused = paused;
         if paused {
+            self.follow.close();
             self.wake_check = None;
         }
         self.mic_error = None;
@@ -733,6 +775,11 @@ impl Controller {
         if self.wake.is_none() || (self.wake_test == 0 && !self.settings.wake_enabled) {
             self.build_wake();
         }
+        self.settle();
+    }
+
+    fn turn_origin(&mut self, spoken: bool) {
+        self.follow.note_turn(spoken, Instant::now());
         self.settle();
     }
 
@@ -815,6 +862,8 @@ impl Controller {
         if self.speech.is_some() {
             self.stop_speaking();
         }
+        let follow_up = self.follow.take_start();
+        self.follow.pause();
         let Some(recognizer) = self.make_recognizer(source) else {
             self.armed_for_talk = false;
             self.settle();
@@ -840,6 +889,7 @@ impl Controller {
             endpointer,
             samples: Vec::new(),
             frames: 0,
+            follow_up,
         });
         self.source = Some(source);
         self.armed_for_talk = false;
@@ -941,8 +991,13 @@ impl Controller {
                     Endpoint::Ended | Endpoint::TooLong => self.end_turn(),
                     Endpoint::NoSpeech => {
                         let source = self.turn.as_ref().map(|t| t.source);
+                        let follow_up = self.turn.as_ref().is_some_and(|t| t.follow_up);
                         self.drop_turn();
-                        self.notice("no_speech", "I did not hear anything.", source);
+                        if follow_up {
+                            self.follow.close();
+                        } else {
+                            self.notice("no_speech", "I did not hear anything.", source);
+                        }
                         self.settle();
                     }
                     _ => {}
@@ -958,6 +1013,10 @@ impl Controller {
             return;
         }
         if self.pending.is_some() {
+            return;
+        }
+        if self.follow.is_open() {
+            self.feed_follow_up(frame);
             return;
         }
         self.feed_wake(frame);
@@ -1140,6 +1199,60 @@ impl Controller {
         self.begin_turn(Source::Wake);
     }
 
+    fn feed_follow_up(&mut self, frame: Vec<i16>) {
+        let now = Instant::now();
+        if !self.follow.listening(now) {
+            return;
+        }
+        self.history.push_back(frame.clone());
+        while self.history.len() > HISTORY_FRAMES {
+            self.history.pop_front();
+        }
+        let loud = self.gate.above(&frame);
+        if !self.follow.hear(now, loud) {
+            return;
+        }
+        let keep = FOLLOW_UP_SEED_FRAMES.min(self.history.len());
+        let skip = self.history.len() - keep;
+        self.preroll = self.history.iter().skip(skip).cloned().collect();
+        self.follow.begin();
+        self.gate = Gate::default();
+        log::info!("voice: follow-up heard");
+        self.begin_turn(Source::Wake);
+    }
+
+    fn follow_config(&self) -> followup::Config {
+        followup::Config {
+            enabled: self.settings.follow_up,
+            window: self
+                .follow_window
+                .unwrap_or_else(|| Duration::from_secs_f32(self.settings.follow_up_secs)),
+            holdoff: self.follow_holdoff,
+            chain: self.settings.follow_up_chain,
+        }
+    }
+
+    fn open_follow_up(&mut self) {
+        if self.speech.is_some() || self.turn.is_some() || self.pending.is_some() || self.paused {
+            return;
+        }
+        let quiet = (self.deps.quiet)();
+        let config = self.follow_config();
+        if self
+            .follow
+            .open(Instant::now(), &config, self.reply_question, quiet)
+        {
+            self.gate = Gate::default();
+            self.lookback.clear();
+            self.history.clear();
+            self.preroll.clear();
+            if let Some(wake) = self.wake.as_mut() {
+                wake.reset();
+            }
+            log::info!("voice: listening for a follow-up");
+        }
+    }
+
     fn end_talk(&mut self) {
         let talking = self
             .turn
@@ -1169,6 +1282,7 @@ impl Controller {
         let mut pending = Pending {
             id: turn.id,
             source: turn.source,
+            follow_up: turn.follow_up,
             request_id: None,
             ended: now,
             deadline: now + FINAL_TIMEOUT,
@@ -1235,7 +1349,11 @@ impl Controller {
         };
         let text = self.spoken_text(pending.source, &text);
         if text.is_empty() {
-            self.notice("no_speech", "I did not catch that.", Some(pending.source));
+            if pending.follow_up {
+                self.follow.close();
+            } else {
+                self.notice("no_speech", "I did not catch that.", Some(pending.source));
+            }
         } else {
             let latency_ms = pending.ended.elapsed().as_millis() as u64;
             let language = lang::resolve(heard.or_else(|| lang::detect(&text)), self.language);
@@ -1259,6 +1377,7 @@ impl Controller {
     }
 
     fn cancel(&mut self) {
+        self.follow.close();
         self.wake_check = None;
         let had = self.turn.is_some() || self.pending.is_some() || self.speech.is_some();
         self.drop_turn();
@@ -1416,6 +1535,7 @@ impl Controller {
         let Some(speaker) = self.open_speaker() else {
             return;
         };
+        self.follow.pause();
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let tx = self.tx.clone();
         speaker.begin(Arc::new(move || {
@@ -1499,6 +1619,8 @@ impl Controller {
             self.stop_speaking();
         }
         self.speak_retries = 0;
+        self.follow.pause();
+        self.reply_question = followup::ends_with_question(&spoken);
         let lang = match language {
             Some(lang) => {
                 self.language = lang;
@@ -1527,6 +1649,7 @@ impl Controller {
             return;
         }
         log::info!("voice: speak more, {} chars", spoken.len());
+        self.reply_question = followup::ends_with_question(&spoken);
         if local {
             let pieces = sentence::pieces(&spoken, SPEAK_CHARS);
             if self.queue.as_ref().is_some_and(|queue| queue.push(pieces)) {
@@ -1683,6 +1806,7 @@ impl Controller {
             self.speak(&next, Some(self.reply_lang));
             return;
         }
+        self.open_follow_up();
         self.settle();
     }
 
@@ -1699,6 +1823,14 @@ impl Controller {
             && now.duration_since(self.speaker_last_used) > SPEAKER_IDLE
         {
             self.speaker = None;
+        }
+        if self.follow.expired(now) {
+            log::info!("voice: follow-up window closed");
+            self.follow.close();
+            if let Some(wake) = self.wake.as_mut() {
+                wake.reset();
+            }
+            self.settle();
         }
         let stale = self
             .wake_check

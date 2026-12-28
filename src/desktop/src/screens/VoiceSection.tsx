@@ -839,6 +839,54 @@ export function VoiceSection() {
       </div>
 
       <div className="settings-block">
+        <h3 className="settings-block__title">Follow-up</h3>
+        <Switch
+          label="Keep listening after Jarvis answers"
+          description="After a spoken reply to a voice request, speech starts a new request without the wake word. Typed requests never open it."
+          checked={settings.followUp}
+          onChange={(followUp) => void voice.getState().update({ followUp })}
+        />
+        {settings.followUp ? (
+          <div className="voice-grid">
+            <label className="switch-row__label" htmlFor="follow-up-secs">
+              Wait {settings.followUpSecs} s
+            </label>
+            <input
+              id="follow-up-secs"
+              className="voice-range"
+              type="range"
+              min={2}
+              max={20}
+              step={1}
+              value={settings.followUpSecs}
+              onChange={(event) =>
+                void voice.getState().update({ followUpSecs: Number(event.target.value) })
+              }
+            />
+            <label className="switch-row__label" htmlFor="follow-up-chain">
+              In a row {settings.followUpChain}
+            </label>
+            <input
+              id="follow-up-chain"
+              className="voice-range"
+              type="range"
+              min={1}
+              max={10}
+              step={1}
+              value={settings.followUpChain}
+              onChange={(event) =>
+                void voice.getState().update({ followUpChain: Number(event.target.value) })
+              }
+            />
+          </div>
+        ) : null}
+        <p className="settings-block__hint">
+          The window is longer when the reply ends with a question, stays shut during quiet hours
+          and closes when you stop or cancel.
+        </p>
+      </div>
+
+      <div className="settings-block">
         <h3 className="settings-block__title">Push to talk</h3>
         <Switch
           label="Hold the summon shortcut to talk"

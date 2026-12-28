@@ -167,7 +167,11 @@ export function VoiceWidget() {
   const micLive = useVoice((state) => state.info?.micLive ?? false);
   const wake = useVoice((state) => state.settings.wakeEnabled);
   const ptt = useVoice((state) => state.settings.pttEnabled);
-  const live = phase === "listening" || phase === "speaking" || phase === "transcribing";
+  const live =
+    phase === "listening" ||
+    phase === "speaking" ||
+    phase === "transcribing" ||
+    phase === "followUp";
   return (
     <Tile kind="voice" tone={live ? "live" : undefined}>
       <p className="wg__big wg__big--small">{voiceSummary(phase, paused, wake, ptt)}</p>

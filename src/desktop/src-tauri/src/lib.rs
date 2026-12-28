@@ -222,6 +222,7 @@ pub fn run() {
             voice::commands::voice_wake_supports,
             voice::commands::voice_meter,
             voice::commands::voice_wake_test,
+            voice::commands::voice_turn_origin,
             voice::commands::voice_listen,
             voice::commands::voice_finish,
             voice::commands::voice_presence,

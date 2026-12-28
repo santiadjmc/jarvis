@@ -34,6 +34,14 @@ describe("chat turns started by voice", () => {
     expect(h.lastChat().speak).toBeUndefined();
   });
 
+  it("tells the voice side whether each message was spoken or typed", async () => {
+    const { h, voice } = await mount();
+    h.chat().sendSpoken("hello");
+    h.chat().setDraftText("typed");
+    h.chat().send();
+    expect(voice.origins).toEqual([true, false]);
+  });
+
   it("ignores empty speech and an offline chat", async () => {
     const { h } = await mount();
     expect(h.chat().sendSpoken("   ")).toBe(false);
