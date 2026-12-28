@@ -81,7 +81,7 @@ function alertFromRow(r: Row): AlertRow {
         spoken: r.spoken ?? null,
         eventIds: json(r.event_ids, []),
         eventCount: r.event_count,
-        state: r.state as AlertState,
+        state: (r.state === "expired" && r.expired_unacked === 1 ? "expired_unacked" : r.state) as AlertState,
         createdAt: r.created_at,
         updatedAt: r.updated_at,
         deliverAfter: r.deliver_after ?? null,
@@ -90,6 +90,8 @@ function alertFromRow(r: Row): AlertRow {
         nextEscalationAt: r.next_escalation_at ?? null,
         expiresAt: r.expires_at ?? null,
         cooldownUntil: r.cooldown_until ?? null,
+        ladderStartedAt: r.ladder_started_at ?? null,
+        ackToken: r.ack_token ?? null,
     };
 }
 
@@ -115,12 +117,12 @@ export interface NewWatcher {
 
 export type WatcherPatch = Partial<Pick<WatcherRow, "name" | "spec" | "rules" | "defaultUrgency" | "maxUrgency" | "breakQuiet" | "intervalMs" | "cooldownMs" | "oneShot" | "expiresAt" | "actions" | "enabled">>;
 
-export type AlertPatch = Partial<Pick<AlertRow, "urgency" | "title" | "body" | "spoken" | "eventIds" | "eventCount" | "state" | "deliverAfter" | "held" | "escalationStep" | "nextEscalationAt" | "expiresAt" | "cooldownUntil" | "breakQuiet">>;
+export type AlertPatch = Partial<Pick<AlertRow, "urgency" | "title" | "body" | "spoken" | "eventIds" | "eventCount" | "state" | "deliverAfter" | "held" | "escalationStep" | "nextEscalationAt" | "expiresAt" | "cooldownUntil" | "breakQuiet" | "ladderStartedAt" | "ackToken">>;
 
 const ALERT_COLUMNS: Record<keyof AlertPatch, string> = {
     urgency: "urgency", title: "title", body: "body", spoken: "spoken", eventIds: "event_ids", eventCount: "event_count", state: "state",
     deliverAfter: "deliver_after", held: "held", escalationStep: "escalation_step", nextEscalationAt: "next_escalation_at", expiresAt: "expires_at",
-    cooldownUntil: "cooldown_until", breakQuiet: "break_quiet",
+    cooldownUntil: "cooldown_until", breakQuiet: "break_quiet", ladderStartedAt: "ladder_started_at", ackToken: "ack_token",
 };
 
 export class AwarenessStore {
@@ -248,10 +250,11 @@ export class AwarenessStore {
 
     insertAlert(alert: Omit<AlertRow, "id"> & { id?: string }): AlertRow {
         const id = alert.id ?? randomUUID();
-        this.db.prepare(`INSERT INTO alerts (id, owner, watcher_id, alert_key, urgency, break_quiet, title, body, spoken, event_ids, event_count, state, created_at, updated_at, deliver_after, held, escalation_step, next_escalation_at, expires_at, cooldown_until)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        this.db.prepare(`INSERT INTO alerts (id, owner, watcher_id, alert_key, urgency, break_quiet, title, body, spoken, event_ids, event_count, state, created_at, updated_at, deliver_after, held, escalation_step, next_escalation_at, expires_at, cooldown_until, ladder_started_at, ack_token)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
             id, alert.owner, alert.watcherId, alert.alertKey, alert.urgency, alert.breakQuiet ? 1 : 0, alert.title, alert.body, alert.spoken, JSON.stringify(alert.eventIds),
             alert.eventCount, alert.state, alert.createdAt, alert.updatedAt, alert.deliverAfter, alert.held ? 1 : 0, alert.escalationStep, alert.nextEscalationAt, alert.expiresAt, alert.cooldownUntil,
+            alert.ladderStartedAt, alert.ackToken,
         );
         return this.getAlert(id)!;
     }
@@ -267,6 +270,12 @@ export class AwarenessStore {
         for (const key of Object.keys(patch) as Array<keyof AlertPatch>) {
             const value = patch[key];
             if (value === undefined) continue;
+            if (key === "state") {
+                const unacked = value === "expired_unacked";
+                sets.push("state = ?", "expired_unacked = ?");
+                args.push(unacked ? "expired" : (value as string), unacked ? 1 : 0);
+                continue;
+            }
             sets.push(`${ALERT_COLUMNS[key]} = ?`);
             if (key === "eventIds") args.push(JSON.stringify(value));
             else if (typeof value === "boolean") args.push(value ? 1 : 0);
@@ -329,6 +338,10 @@ export class AwarenessStore {
         return (this.db.prepare("SELECT * FROM alert_deliveries WHERE alert_id = ? ORDER BY sent_at, rowid").all(alertId) as Row[]).map(r => ({
             id: r.id, channel: r.channel, deviceId: r.device_id ?? null, step: r.step, sentAt: r.sent_at, shownAt: r.shown_at ?? null, result: r.result ?? null, error: r.error ?? null,
         }));
+    }
+
+    listAcksSince(at: number, via: string): Array<{ alertId: string; action: string; at: number }> {
+        return (this.db.prepare("SELECT alert_id, action, at FROM alert_acks WHERE at > ? AND via = ? ORDER BY at, rowid").all(at, via) as Row[]).map(r => ({ alertId: r.alert_id, action: r.action, at: r.at }));
     }
 
     insertAck(row: { alertId: string; deviceId: string | null; via: string; action: AckAction; snoozeUntil?: number | null; at: number }): void {

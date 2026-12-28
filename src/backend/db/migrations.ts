@@ -396,6 +396,16 @@ CREATE TABLE alert_acks (
 CREATE INDEX idx_alert_acks_alert ON alert_acks(alert_id);
 `,
     },
+    {
+        version: 12,
+        name: "alert escalation ladder",
+        sql: `
+ALTER TABLE alerts ADD COLUMN ladder_started_at INTEGER;
+ALTER TABLE alerts ADD COLUMN ack_token TEXT;
+ALTER TABLE alerts ADD COLUMN expired_unacked INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX idx_alert_acks_at ON alert_acks(at);
+`,
+    },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

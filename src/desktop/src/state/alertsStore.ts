@@ -48,7 +48,7 @@ export interface AlertsDeps {
   now?(): number;
 }
 
-const CLOSED = new Set(["acked", "resolved", "expired", "suppressed"]);
+const CLOSED = new Set(["acked", "resolved", "expired", "expired_unacked", "suppressed"]);
 
 function sorted(items: AlertItem[]): AlertItem[] {
   return [...items]

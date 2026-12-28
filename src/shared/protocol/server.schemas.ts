@@ -541,7 +541,7 @@ export const VoiceLatencyMessageSchema = z.object({
     filler: z.boolean().optional(),
 });
 
-export const AlertStateSchema = z.enum(["pending", "delivered", "acked", "snoozed", "expired", "suppressed", "resolved"]);
+export const AlertStateSchema = z.enum(["pending", "delivered", "acked", "snoozed", "expired", "expired_unacked", "suppressed", "resolved"]);
 
 export const AlertActionSchema = z.enum(["ack", "snooze", "open"]);
 
@@ -566,6 +566,7 @@ export const AlertPayloadSchema = z.object({
     state: AlertStateSchema,
     critical: z.boolean().optional(),
     requireAck: z.boolean(),
+    ackToken: z.string().optional(),
     actions: z.array(AlertActionSchema),
     route: AlertRouteSchema,
 });

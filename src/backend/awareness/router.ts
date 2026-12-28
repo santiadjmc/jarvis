@@ -17,7 +17,7 @@ export interface AlertTransport {
 export interface AlertChannel {
     name: string;
     ready(): boolean;
-    send(alert: AlertRow): void;
+    send(alert: AlertRow): void | Promise<boolean>;
 }
 
 export interface Presence {
@@ -94,6 +94,7 @@ export function alertPayload(alert: AlertRow, route: { speak: boolean; overlay: 
         state: alert.state,
         ...(alert.breakQuiet ? { critical: true } : {}),
         requireAck: alert.urgency >= 3,
+        ...(alert.ackToken ? { ackToken: alert.ackToken } : {}),
         actions: ["ack", "snooze", "open"],
         route,
     };
@@ -129,6 +130,17 @@ export class AlertRouter {
             reached.push(channel.name);
         }
         return reached;
+    }
+
+    async deliverChannel(name: string, alert: AlertRow): Promise<boolean> {
+        const channel = this.channels.get(name);
+        if (!channel || !channel.ready()) return false;
+        const sent = await channel.send(alert);
+        return sent !== false;
+    }
+
+    channelReady(name: string): boolean {
+        return this.channels.get(name)?.ready() === true;
     }
 
     presenceOf(device: DeviceInfo): Presence | undefined {

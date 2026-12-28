@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { ERROR_CODES } from "../../shared/protocol";
+import { AlertAckMessageSchema, AlertMessageSchema, AlertStateSchema, ERROR_CODES } from "../../shared/protocol";
 
 function sources(dir: string): string[] {
     const out: string[] = [];
@@ -39,4 +39,22 @@ test("every WebSocket close code the server uses is declared in the shared const
     }
     const constants = readFileSync(join(__dirname, "..", "..", "shared", "protocol", "constants.ts"), "utf8");
     for (const code of [4001, 4002, 4003, 4008]) assert.match(constants, new RegExp(`: ${code},`));
+});
+
+test("the alert states the backend can store match the shared AlertState schema", () => {
+    const types = readFileSync(join(__dirname, "..", "awareness", "types.ts"), "utf8");
+    const union = /export type AlertState =([^;]+);/.exec(types)![1];
+    const backend = [...union.matchAll(/"([a-z_]+)"/g)].map(m => m[1]).sort();
+    assert.deepEqual([...AlertStateSchema.options].sort(), backend);
+});
+
+test("alert frames carry the ack token and an ack may present it", () => {
+    const frame = AlertMessageSchema.parse({
+        type: "alert", id: "a1", alertKey: "k", urgency: 3, title: "t", body: "b", eventCount: 1, createdAt: 1, state: "expired_unacked",
+        critical: true, requireAck: true, ackToken: "abc123", actions: ["ack", "snooze", "open"], route: { speak: false, overlay: true, fullScreen: false },
+    });
+    assert.equal(frame.ackToken, "abc123");
+    const ack = AlertAckMessageSchema.parse({ type: "alert_ack", id: crypto.randomUUID(), ids: ["a1"], action: "ack", ackToken: "abc123" });
+    assert.equal(ack.ackToken, "abc123");
+    assert.equal(AlertAckMessageSchema.safeParse({ type: "alert_ack", id: crypto.randomUUID(), ids: ["a1"], action: "ack", ackToken: "" }).success, false);
 });
