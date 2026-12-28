@@ -278,6 +278,7 @@ export const AlertAckMessageSchema = z.object({
     ids: z.array(z.string().min(1).max(100)).min(1).max(50),
     action: AlertAckActionSchema,
     snoozeMs: z.number().int().min(60_000).max(7 * 24 * 60 * 60 * 1000).optional(),
+    ackToken: z.string().min(1).max(100).optional(),
 });
 
 export const AlertShownMessageSchema = z.object({

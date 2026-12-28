@@ -87,7 +87,7 @@ test("escalation sends the alert to every device, and an ack stops it", async ()
     await desktop.client.request({ type: "ping" });
     const { engine, alertId } = raise(3);
     await desktop.waitFor("alert");
-    engine.store.updateAlert(alertId, { nextEscalationAt: Date.now() - 1 }, Date.now());
+    engine.store.updateAlert(alertId, { ladderStartedAt: Date.now() - 31_000, nextEscalationAt: Date.now() - 1 }, Date.now());
     engine.manager.tick();
     const escalated = await phone.waitFor("alert", m => m.id === alertId);
     assert.equal(escalated.route.speak, true);

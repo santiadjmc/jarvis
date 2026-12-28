@@ -12,9 +12,9 @@ import { openDatabase } from "../db/connection";
 
 const ctx = { language: "en" as const, honorific: "sir", watcherName: "Atlas", speakContent: true };
 
-test("migration 11 creates the awareness tables and is the latest version", () => {
-    assert.equal(LATEST_VERSION, 11);
-    assert.equal(MIGRATIONS[MIGRATIONS.length - 1].name, "awareness watchers, events and alerts");
+test("migrations 11 and 12 create the awareness tables and the escalation columns", () => {
+    assert.equal(LATEST_VERSION, 12);
+    assert.equal(MIGRATIONS[MIGRATIONS.length - 1].name, "alert escalation ladder");
     const db = openDatabase(":memory:");
     const names = (db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{ name: string }>).map(r => r.name);
     for (const t of ["watchers", "events", "alerts", "alert_deliveries", "alert_acks"]) assert.ok(names.includes(t), t);
@@ -218,7 +218,7 @@ function quietEndOf(h: ReturnType<typeof harness>): number {
     return quietEnd(TWO_AM, h.settings.quietHours) + 1000;
 }
 
-test("interrupts escalate: best device first, every device after 60 s, then fold into the digest", () => {
+test("interrupts escalate: best device first, every device after the first rung, then expire unacknowledged", () => {
     const h = harness();
     h.transport.add("c-desktop", "desktop");
     h.transport.add("c-phone", "android");
@@ -227,10 +227,10 @@ test("interrupts escalate: best device first, every device after 60 s, then fold
     const id = h.manager.ingest(w, [event()]).alerts[0];
     assert.equal(h.transport.to("c-desktop", "alert").length, 1);
     assert.equal(h.transport.to("c-phone", "alert").length, 0);
-    h.clock.now += 30_000;
+    h.clock.now += 29_000;
     h.manager.tick();
     assert.equal(h.transport.to("c-phone", "alert").length, 0);
-    h.clock.now += 31_000;
+    h.clock.now += 2_000;
     h.manager.tick();
     assert.equal(h.transport.to("c-phone", "alert").length, 1);
     const all = h.transport.to("c-phone", "alert")[0].frame;
@@ -238,17 +238,12 @@ test("interrupts escalate: best device first, every device after 60 s, then fold
     assert.equal(all.route.fullScreen, true);
     assert.equal(h.transport.to("c-desktop", "alert").length, 2);
     assert.equal(h.store.getAlert(id)!.escalationStep, 1);
-    h.clock.now += 3 * MIN;
+    h.clock.now += 10 * MIN;
     h.manager.tick();
-    assert.equal(h.store.getAlert(id)!.escalationStep, 2);
-    h.clock.now += 7 * MIN;
-    h.manager.tick();
-    const folded = h.store.getAlert(id)!;
-    assert.equal(folded.urgency, 1);
-    assert.equal(folded.state, "delivered");
-    assert.equal(folded.nextEscalationAt, null);
-    const last = h.transport.to("c-phone", "alert_update").pop()!.frame;
-    assert.equal(last.action, "expired");
+    const last = h.store.getAlert(id)!;
+    assert.equal(last.state, "expired_unacked");
+    assert.equal(last.nextEscalationAt, null);
+    assert.equal(h.transport.to("c-phone", "alert_update").pop()!.frame.action, "expired");
 });
 
 test("an ack from another device cancels the escalation everywhere and tells every device", () => {

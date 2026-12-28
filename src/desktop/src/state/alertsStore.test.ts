@@ -154,6 +154,14 @@ describe("alerts", () => {
     expect(h.stores.alerts.getState().pendingCount()).toBe(0);
   });
 
+  it("closes an interrupt that expired without an acknowledgement", async () => {
+    const { h } = await mount();
+    h.emit(interrupt("a1"));
+    h.emit({ type: "alert_update", id: "a1", state: "expired_unacked", action: "expired" });
+    expect(h.stores.alerts.getState().alerts).toHaveLength(0);
+    expect(h.stores.alerts.getState().interrupts()).toHaveLength(0);
+  });
+
   it("restores open alerts from alert_pending without toasting, and reopens the overlay for unacknowledged interrupts", async () => {
     const { h, desktop, voice } = await mount();
     h.emit({

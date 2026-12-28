@@ -154,7 +154,7 @@ test("turning alerts off or disabling the channel stops delivery", async () => {
 });
 
 test("alerts held for quiet hours reach the channel only once they are released", () => {
-    const h = harness({ now: TWO_AM });
+    const h = harness({ now: TWO_AM, stored: { digest: { enabled: false } } });
     const delivered: string[] = [];
     h.router.addChannel({ name: "telegram", ready: () => true, send: alert => void delivered.push(alert.title) });
     const watcher = h.watcher();
@@ -173,14 +173,15 @@ test("outside quiet hours the channel gets the alert immediately, and an unready
     let ready = true;
     h.router.addChannel({ name: "telegram", ready: () => ready, send: alert => void delivered.push(alert.title) });
     const w = h.watcher();
-    h.manager.ingest(w, [event()]);
+    const note = () => event({ kind: "service.recovered", severityHint: 2 });
+    h.manager.ingest(w, [note()]);
     assert.equal(delivered.length, 1);
     ready = false;
-    h.manager.ingest(w, [event({ alertKey: "svc:other" })]);
+    h.manager.ingest(w, [{ ...note(), alertKey: "svc:other" }]);
     assert.equal(delivered.length, 1);
     h.router.removeChannel("telegram");
     ready = true;
-    h.manager.ingest(w, [event({ alertKey: "svc:third" })]);
+    h.manager.ingest(w, [{ ...note(), alertKey: "svc:third" }]);
     assert.equal(delivered.length, 1);
 });
 

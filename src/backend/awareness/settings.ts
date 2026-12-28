@@ -8,13 +8,31 @@ export interface QuietHours {
     end: string;
 }
 
+export interface LadderSettings {
+    fcmAfterMs: number;
+    telegramAfterMs: number;
+    echoAfterMs: number;
+    smsAfterMs: number;
+    callAfterMs: number;
+    expireAfterMs: number;
+}
+
+export interface TelephonySettings {
+    smsEnabled: boolean;
+    callEnabled: boolean;
+}
+
+export const DEFAULT_CRITICAL_CLASSES = ["service.down", "security.unusual_login", "sensor.smoke", "sensor.leak", "sensor.co"];
+
 export interface AwarenessSettings {
     enabled: boolean;
     language: Language;
     honorific: string;
     quietHours: QuietHours;
     caps: { interruptsPerHour: number; notifiesPerHour: number };
-    ladder: { allDevicesAfterMs: number; extraChannelsAfterMs: number; expireAfterMs: number };
+    ladder: LadderSettings;
+    criticalClasses: string[];
+    telephony: TelephonySettings;
     notifyTtlMs: number;
     maxWatchers: number;
     presenceTtlMs: number;
@@ -53,6 +71,12 @@ function positive(value: unknown, fallback: number): number {
     return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
 }
 
+function parseClasses(value: unknown): string[] {
+    if (!Array.isArray(value)) return [...DEFAULT_CRITICAL_CLASSES];
+    const out = value.filter((v): v is string => typeof v === "string" && /^[a-z0-9_.:-]{1,64}$/i.test(v.trim())).map(v => v.trim().toLowerCase());
+    return [...new Set(out)];
+}
+
 export function loadSettings(env: NodeJS.ProcessEnv = process.env, stored?: Record<string, any>): AwarenessSettings {
     let saved = stored;
     if (!saved) {
@@ -82,9 +106,17 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env, stored?: Reco
             notifiesPerHour: positive(caps.notifiesPerHour, 10),
         },
         ladder: {
-            allDevicesAfterMs: positive(ladder.allDevicesAfterMs, 60_000),
-            extraChannelsAfterMs: positive(ladder.extraChannelsAfterMs, 180_000),
+            fcmAfterMs: positive(ladder.fcmAfterMs, 30_000),
+            telegramAfterMs: positive(ladder.telegramAfterMs, 60_000),
+            echoAfterMs: positive(ladder.echoAfterMs, 120_000),
+            smsAfterMs: positive(ladder.smsAfterMs, 180_000),
+            callAfterMs: positive(ladder.callAfterMs, 300_000),
             expireAfterMs: positive(ladder.expireAfterMs, 600_000),
+        },
+        criticalClasses: parseClasses(saved.criticalClasses),
+        telephony: {
+            smsEnabled: saved.telephony?.smsEnabled === true,
+            callEnabled: saved.telephony?.callEnabled === true,
         },
         notifyTtlMs: positive(saved.notifyTtlMs, 30 * 60_000),
         maxWatchers: positive(saved.maxWatchers, 50),

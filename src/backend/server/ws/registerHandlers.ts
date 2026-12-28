@@ -282,7 +282,7 @@ function registerAlertHandlers(): void {
 
     messageRouter.register("alert_ack", (client, message) => {
         if (message.type !== "alert_ack" || !owned(client, message.id)) return;
-        awareness().onAck(client, message.ids, message.action, message.snoozeMs);
+        awareness().onAck(client, message.ids, message.action, message.snoozeMs, message.ackToken);
     });
 
     messageRouter.register("alert_shown", (client, message) => {

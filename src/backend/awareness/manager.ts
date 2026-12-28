@@ -1,5 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import Log from "../Log";
+import { ladderPlan, type RungHandler, type RungId } from "./escalation";
 import { evaluate } from "./rules";
 import { AlertRouter, type DeviceInfo } from "./router";
 import { inQuietHours, quietEnd, type AwarenessSettings } from "./settings";
@@ -24,6 +25,7 @@ export interface ManagerDeps {
     now?: () => number;
     runAction?: ActionRunner;
     onWatcherDone?: (watcherId: string) => void;
+    rungs?: RungHandler[];
 }
 
 export interface IngestResult {
@@ -48,6 +50,7 @@ export interface AckContext {
     deviceId?: string | null;
     via: string;
     snoozeMs?: number;
+    ackToken?: string;
 }
 
 function ctxFor(watcher: WatcherRow, settings: AwarenessSettings): RenderContext {
@@ -66,6 +69,8 @@ export class AlertManager {
     private readonly now: () => number;
     private readonly runAction?: ActionRunner;
     private readonly onWatcherDone?: (id: string) => void;
+    private readonly rungs = new Map<RungId, RungHandler>();
+    private ackCursor: number;
 
     constructor(deps: ManagerDeps) {
         this.store = deps.store;
@@ -74,10 +79,17 @@ export class AlertManager {
         this.now = deps.now ?? Date.now;
         this.runAction = deps.runAction;
         this.onWatcherDone = deps.onWatcherDone;
+        for (const handler of deps.rungs ?? []) this.rungs.set(handler.id, handler);
+        this.ackCursor = this.now();
     }
 
-    private mayBreakQuiet(watcher: WatcherRow | undefined, urgency: number): boolean {
-        return !!watcher && watcher.breakQuiet && watcher.origin !== "external" && urgency >= 3;
+    setRung(handler: RungHandler): void {
+        this.rungs.set(handler.id, handler);
+    }
+
+    isCritical(watcher: WatcherRow | undefined, event: Pick<NewEvent, "kind" | "untrusted">, urgency: number): boolean {
+        if (!watcher || urgency < 3 || watcher.origin === "external" || event.untrusted) return false;
+        return watcher.breakQuiet || this.settings().criticalClasses.includes(event.kind.toLowerCase());
     }
 
     preview(watcher: WatcherRow, events: NewEvent[]): Preview[] {
@@ -90,7 +102,7 @@ export class AlertManager {
             if (verdict.pass) {
                 if (verdict.urgency === 0 && !verdict.resolves) delivery = "logged only";
                 else if (verdict.urgency === 1) delivery = "digest";
-                else if (verdict.urgency >= 2 && inQuietHours(now, settings.quietHours) && !this.mayBreakQuiet(watcher, verdict.urgency)) delivery = "held until quiet hours end";
+                else if (verdict.urgency >= 2 && inQuietHours(now, settings.quietHours) && !this.isCritical(watcher, event, verdict.urgency)) delivery = "held until quiet hours end";
                 else delivery = verdict.urgency >= 3 ? "interrupt" : "notify";
                 if (verdict.resolves) delivery = `resolves the open alert, then ${delivery}`;
             }
@@ -162,7 +174,7 @@ export class AlertManager {
             const updated = this.store.updateAlert(open.id, {
                 eventIds: ids,
                 eventCount: open.eventCount + 1,
-                ...(raised ? { urgency, title: rendered.title, body: rendered.body, spoken: rendered.spoken, breakQuiet: this.mayBreakQuiet(watcher, urgency) } : {}),
+                ...(raised ? { urgency, title: rendered.title, body: rendered.body, spoken: rendered.spoken, breakQuiet: this.isCritical(watcher, event, urgency) } : {}),
             }, now)!;
             this.store.markEvent(event.id, "merged", `merged into open alert (${reason})`, open.id);
             if (raised && !open.held) {
@@ -200,7 +212,7 @@ export class AlertManager {
     ): AlertRow | null {
         const now = this.now();
         const settings = this.settings();
-        const critical = this.mayBreakQuiet(watcher, wanted);
+        const critical = this.isCritical(watcher, event, wanted);
         let urgency: Urgency = wanted;
         let note = "";
         if (!opts.bypass && !critical) {
@@ -239,6 +251,8 @@ export class AlertManager {
             nextEscalationAt: null,
             expiresAt: null,
             cooldownUntil: opts.cooldown && watcher.cooldownMs > 0 ? now + watcher.cooldownMs : null,
+            ladderStartedAt: null,
+            ackToken: randomBytes(12).toString("hex"),
         });
         const decision = `${held ? "held for quiet hours" : "alert"} u${urgency}${note ? `; ${note}` : ""}`;
         this.store.markEvent(event.id, "alerted", decision, alert.id);
@@ -251,11 +265,18 @@ export class AlertManager {
 
     private startLadder(alert: AlertRow, now: number): AlertRow {
         const s = this.settings();
-        const patch = alert.urgency >= 3
-            ? { nextEscalationAt: now + s.ladder.allDevicesAfterMs, expiresAt: now + s.ladder.expireAfterMs, escalationStep: 0 }
-            : alert.urgency === 2
-                ? { nextEscalationAt: null, expiresAt: now + s.notifyTtlMs, escalationStep: 0 }
-                : { nextEscalationAt: null, expiresAt: now + DIGEST_TTL_MS, escalationStep: 0 };
+        if (alert.urgency >= 3) {
+            const plan = ladderPlan(s.ladder);
+            return this.store.updateAlert(alert.id, {
+                ladderStartedAt: now,
+                nextEscalationAt: plan.length > 0 ? now + plan[0].at : null,
+                expiresAt: now + s.ladder.expireAfterMs,
+                escalationStep: 0,
+            }, now)!;
+        }
+        const patch = alert.urgency === 2
+            ? { nextEscalationAt: null, expiresAt: now + s.notifyTtlMs, escalationStep: 0 }
+            : { nextEscalationAt: null, expiresAt: now + DIGEST_TTL_MS, escalationStep: 0 };
         return this.store.updateAlert(alert.id, patch, now)!;
     }
 
@@ -267,7 +288,7 @@ export class AlertManager {
         }
         let channelCount = 0;
         if (step === 0) {
-            for (const name of this.router.deliverChannels(alert)) {
+            for (const name of alert.urgency >= 3 ? [] : this.router.deliverChannels(alert)) {
                 channelCount++;
                 this.store.insertDelivery({ alertId: alert.id, channel: name, deviceId: null, step, sentAt: now });
             }
@@ -302,6 +323,18 @@ export class AlertManager {
                 this.deliver(alert, 0);
             }
         }
+        this.relayExternalAcks();
+    }
+
+    private relayExternalAcks(): void {
+        const since = this.ackCursor;
+        const rows = this.store.listAcksSince(since, "cli");
+        if (rows.length === 0) return;
+        this.ackCursor = Math.max(...rows.map(r => r.at));
+        for (const row of rows) {
+            const alert = this.store.getAlert(row.alertId);
+            if (alert) this.router.broadcastUpdate({ id: alert.id, state: alert.state, action: row.action });
+        }
     }
 
     private step(alert: AlertRow, now: number): void {
@@ -318,25 +351,64 @@ export class AlertManager {
             return;
         }
         if (alert.nextEscalationAt !== null && alert.nextEscalationAt <= now && (alert.state === "pending" || alert.state === "delivered")) {
-            if (alert.escalationStep === 0) {
-                const next = alert.nextEscalationAt - s.ladder.allDevicesAfterMs + s.ladder.extraChannelsAfterMs;
-                this.deliver(alert, 1);
-                const updated = this.store.updateAlert(alert.id, { escalationStep: 1, nextEscalationAt: next > now ? next : now + 1000 }, now)!;
-                this.router.broadcastUpdate({ id: alert.id, state: updated.state, action: "escalated" });
-            } else {
-                this.store.updateAlert(alert.id, { escalationStep: alert.escalationStep + 1, nextEscalationAt: null }, now);
-            }
+            this.climb(alert, now, ladderPlan(s.ladder));
         }
+    }
+
+    private climb(alert: AlertRow, now: number, plan: ReturnType<typeof ladderPlan>): void {
+        const start = alert.ladderStartedAt ?? alert.createdAt;
+        let step = alert.escalationStep;
+        while (step < plan.length && start + plan[step].at <= now) {
+            if (step === 0) this.deliver(alert, 1);
+            this.fireRung(alert, plan[step].id, step + 1, now);
+            step++;
+        }
+        const updated = this.store.updateAlert(alert.id, { escalationStep: step, nextEscalationAt: step < plan.length ? start + plan[step].at : null }, now)!;
+        this.router.broadcastUpdate({ id: alert.id, state: updated.state, action: "escalated" });
+    }
+
+    private rungEnabled(id: RungId): boolean {
+        const t = this.settings().telephony;
+        if (id === "sms") return t.smsEnabled;
+        if (id === "call") return t.callEnabled;
+        return true;
+    }
+
+    private fireRung(alert: AlertRow, id: RungId, step: number, now: number): void {
+        const handler = this.rungs.get(id);
+        if (!handler || !this.rungEnabled(id) || !handler.available()) {
+            this.store.insertDelivery({ alertId: alert.id, channel: id, deviceId: null, step, sentAt: now, result: "skipped", error: handler && !this.rungEnabled(id) ? "disabled" : "not configured" });
+            return;
+        }
+        const record = (result: string, error?: string) => {
+            try {
+                this.store.insertDelivery({ alertId: alert.id, channel: id, deviceId: null, step, sentAt: now, result, error });
+            } catch (err: any) {
+                Log.warn("Could not record rung delivery", { alert: alert.id, rung: id, error: err?.message ?? String(err) });
+            }
+        };
+        Promise.resolve()
+            .then(() => handler.send(alert))
+            .then(r => record(r.result, r.error))
+            .catch(err => record("failed", String(err?.message ?? err).slice(0, 200)));
     }
 
     private expire(alert: AlertRow, now: number): void {
         if (alert.urgency >= 3) {
-            const folded = this.store.updateAlert(alert.id, { urgency: 1, state: "delivered", nextEscalationAt: null, expiresAt: now + DIGEST_TTL_MS, breakQuiet: false }, now)!;
-            this.router.broadcastUpdate({ id: alert.id, state: folded.state, action: "expired", urgency: 1 });
+            this.store.updateAlert(alert.id, { state: "expired_unacked", nextEscalationAt: null, deliverAfter: null, expiresAt: null }, now);
+            this.router.broadcastUpdate({ id: alert.id, state: "expired_unacked", action: "expired" });
             return;
         }
         this.store.updateAlert(alert.id, { state: "expired", nextEscalationAt: null, deliverAfter: null, expiresAt: null }, now);
         this.router.broadcastUpdate({ id: alert.id, state: "expired", action: "expired" });
+    }
+
+    private tokenMatches(alert: AlertRow, given: string | undefined): boolean {
+        if (given === undefined) return true;
+        if (!alert.ackToken) return false;
+        const a = Buffer.from(alert.ackToken);
+        const b = Buffer.from(given);
+        return a.length === b.length && timingSafeEqual(a, b);
     }
 
     acknowledge(ids: string[], action: AckAction, ctx: AckContext): AlertRow[] {
@@ -345,6 +417,10 @@ export class AlertManager {
         for (const id of ids) {
             const alert = this.store.getAlert(id);
             if (!alert) continue;
+            if (!this.tokenMatches(alert, ctx.ackToken)) {
+                Log.warn("Alert ack rejected: wrong ack token", { alert: id, via: ctx.via });
+                continue;
+            }
             const open = OPEN_STATES.includes(alert.state);
             if (!open) {
                 this.router.broadcastUpdate({ id, state: alert.state, action, ...(ctx.deviceId ? { deviceId: ctx.deviceId } : {}) });

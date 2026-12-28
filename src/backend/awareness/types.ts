@@ -93,7 +93,7 @@ export interface StoredEvent extends NewEvent {
     alertId: string | null;
 }
 
-export type AlertState = "pending" | "delivered" | "acked" | "snoozed" | "expired" | "suppressed" | "resolved";
+export type AlertState = "pending" | "delivered" | "acked" | "snoozed" | "expired" | "expired_unacked" | "suppressed" | "resolved";
 
 export const OPEN_STATES: AlertState[] = ["pending", "delivered", "snoozed"];
 
@@ -118,6 +118,8 @@ export interface AlertRow {
     nextEscalationAt: number | null;
     expiresAt: number | null;
     cooldownUntil: number | null;
+    ladderStartedAt: number | null;
+    ackToken: string | null;
 }
 
 export type AckAction = "ack" | "snooze" | "dismiss" | "open";

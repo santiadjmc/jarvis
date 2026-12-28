@@ -6,11 +6,14 @@ import deviceRegistry from "../server/ws/DeviceRegistry";
 import toolRegistry from "../tools/registry";
 import { defaultDeps, type AdapterDeps } from "./adapters";
 import { seedBuiltins } from "./builtins";
+import { EchoAnnouncer, echoConfig } from "./echo";
 import { AlertManager, type ActionRunner } from "./manager";
+import { buildRungs } from "./rungs";
 import { AlertRouter, PresenceTable, type AlertTransport, type DeviceInfo, type Presence } from "./router";
 import { SourceRunner } from "./runner";
 import { loadSettings } from "./settings";
 import { AwarenessStore, awarenessStore } from "./store";
+import type { TelephonyProvider } from "./telephony";
 import type { AckAction } from "./types";
 import type { AuthenticatedClient } from "../types/ws";
 
@@ -57,6 +60,15 @@ export function ownerActionRunner(): ActionRunner {
     };
 }
 
+export interface EngineOptions {
+    store?: AwarenessStore;
+    transport?: AlertTransport;
+    deps?: AdapterDeps;
+    runAction?: ActionRunner;
+    echo?: EchoAnnouncer;
+    telephony?: TelephonyProvider;
+}
+
 export class AwarenessEngine {
     readonly presence = new PresenceTable();
     readonly router: AlertRouter;
@@ -66,10 +78,16 @@ export class AwarenessEngine {
     private alertTimer: NodeJS.Timeout | null = null;
     private pollBusy = false;
 
-    constructor(readonly store: AwarenessStore = awarenessStore(), transport: AlertTransport = new WsTransport(), deps: AdapterDeps = defaultDeps(), runAction: ActionRunner = ownerActionRunner()) {
+    readonly store: AwarenessStore;
+
+    constructor(opts: EngineOptions = {}) {
+        this.store = opts.store ?? awarenessStore();
+        const transport = opts.transport ?? new WsTransport();
         this.router = new AlertRouter(transport, this.presence, () => loadSettings());
-        this.manager = new AlertManager({ store, router: this.router, settings: () => loadSettings(), runAction });
-        this.runner = new SourceRunner({ store, manager: this.manager, deps });
+        const echo = opts.echo ?? new EchoAnnouncer(echoConfig());
+        const rungs = buildRungs({ router: this.router, echo, telephony: opts.telephony });
+        this.manager = new AlertManager({ store: this.store, router: this.router, settings: () => loadSettings(), runAction: opts.runAction ?? ownerActionRunner(), rungs });
+        this.runner = new SourceRunner({ store: this.store, manager: this.manager, deps: opts.deps ?? defaultDeps() });
     }
 
     start(): void {
@@ -119,9 +137,9 @@ export class AwarenessEngine {
         this.presence.drop(clientId);
     }
 
-    onAck(client: AuthenticatedClient, ids: string[], action: AckAction, snoozeMs?: number): void {
+    onAck(client: AuthenticatedClient, ids: string[], action: AckAction, snoozeMs?: number, ackToken?: string): void {
         const device = connectionDevice(client);
-        this.manager.acknowledge(ids, action, { deviceId: device.deviceId, via: action === "open" ? "open" : "tap", snoozeMs });
+        this.manager.acknowledge(ids, action, { deviceId: device.deviceId, via: action === "open" ? "open" : "tap", snoozeMs, ackToken });
     }
 
     onShown(client: AuthenticatedClient, alertId: string): void {

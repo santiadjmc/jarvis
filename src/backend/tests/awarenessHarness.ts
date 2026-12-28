@@ -67,7 +67,7 @@ export function harness(opts: { now?: number; stored?: Record<string, unknown>; 
     const transport = new FakeTransport();
     const presence = new PresenceTable();
     const clock = { now: opts.now ?? NOON };
-    const settings = loadSettings({}, opts.stored ?? {});
+    const settings = loadSettings({}, { criticalClasses: [], ...(opts.stored ?? {}) });
     const router = new AlertRouter(transport, presence, () => settings, () => clock.now);
     const actions: Harness["actions"] = [];
     const manager = new AlertManager({
