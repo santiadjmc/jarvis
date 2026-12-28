@@ -6,6 +6,15 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val servicesJson = file("google-services.json")
+val externalServicesJson = System.getenv("JARVIS_GOOGLE_SERVICES_JSON")?.let { File(it) }
+if (!servicesJson.exists() && externalServicesJson != null && externalServicesJson.exists()) {
+    externalServicesJson.copyTo(servicesJson)
+}
+if (servicesJson.exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 val keystorePropertiesFile = rootProject.file("key.properties")
 val keystoreProperties = Properties()
 if (keystorePropertiesFile.exists()) {

@@ -1,9 +1,11 @@
 package com.jarvis.jarvis
 
+import android.app.NotificationManager
 import android.app.role.RoleManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
@@ -19,6 +21,7 @@ class MainActivity : FlutterActivity() {
 
     private val channelName = "jarvis/accessibility"
     private val assistantChannelName = "jarvis/assistant"
+    private val alertsChannelName = "jarvis/alerts"
     private val shareChannelName = "jarvis/share"
     private val maxSharedBytes = 21L * 1024 * 1024
     private var pendingShare: Map<String, Any?>? = null
@@ -105,6 +108,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         configureAssistantChannel(flutterEngine)
+        configureAlertsChannel(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, shareChannelName).setMethodCallHandler { call, result ->
             when (call.method) {
                 "consumeShare" -> {
@@ -170,6 +174,50 @@ class MainActivity : FlutterActivity() {
                 "pressBack" -> result.success(service?.pressBack() ?: false)
                 "pressHome" -> result.success(service?.pressHome() ?: false)
                 "pressRecents" -> result.success(service?.pressRecents() ?: false)
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun openSettings(action: String, withPackage: Boolean): Boolean {
+        return try {
+            val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (withPackage) intent.data = Uri.parse("package:$packageName")
+            startActivity(intent)
+            true
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            } catch (e2: Exception) {
+                false
+            }
+        }
+    }
+
+    private fun configureAlertsChannel(flutterEngine: FlutterEngine) {
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, alertsChannelName).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "canUseFullScreenIntent" -> {
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        result.success(getSystemService(NotificationManager::class.java).canUseFullScreenIntent())
+                    } else {
+                        result.success(true)
+                    }
+                }
+                "openFullScreenSettings" -> {
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        result.success(openSettings(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, true))
+                    } else {
+                        result.success(true)
+                    }
+                }
+                "isIgnoringBatteryOptimizations" -> {
+                    result.success(getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName))
+                }
+                "openBatterySettings" -> {
+                    result.success(openSettings(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, true))
+                }
                 else -> result.notImplemented()
             }
         }

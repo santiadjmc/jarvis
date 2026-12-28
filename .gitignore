@@ -28,6 +28,8 @@ src/app/**/generated/
 
 ## Android and local machine configuration
 src/app/android/.gradle/
+src/app/android/app/google-services.json
+src/app/android/app/src/*/google-services.json
 src/app/android/local.properties
 src/app/android/key.properties
 src/app/android/**/key.properties
