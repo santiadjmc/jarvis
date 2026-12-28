@@ -52,14 +52,14 @@ interface Turn {
 }
 
 type PendingAction =
-    | { kind: "approval"; requestId: string; callId: string; clientId: string; apiKeyId: string; tool: string; messageId?: number }
-    | { kind: "alert"; alertId: string; title: string; messageId?: number };
+    | { kind: "approval"; requestId: string; callId: string; clientId: string; apiKeyId: string; tool: string; messageId?: number };
 
 const PARAMS_PREVIEW_CHARS = 700;
 const TYPING_INTERVAL_MS = 4000;
 const MAX_VOICE_SECONDS = 600;
 const MAX_PENDING = 200;
-const SNOOZE_LABEL = "15 minutes";
+const SNOOZE_LABEL = "15m";
+const MAX_ANSWERED = 500;
 
 export function preview(params: unknown): string {
     let text: string;
@@ -73,6 +73,7 @@ export function preview(params: unknown): string {
 
 export class TelegramChannel {
     private readonly pending = new Map<string, PendingAction>();
+    private readonly answered = new Set<string>();
     private readonly turns = new Map<string, Turn>();
     private readonly inflight = new Set<Promise<void>>();
     private active = false;
@@ -308,14 +309,18 @@ export class TelegramChannel {
             this.ignore("callback", chatId, cb.from.id);
             return;
         }
-        const match = /^(ap|al):([0-9a-f]+):(a|d|ack|snooze)$/.exec(cb.data ?? "");
+        const match = /^(ap|al):([0-9a-f-]+):(a|d|ack|snooze)$/.exec(cb.data ?? "");
+        if (match && match[1] === "al" && (match[3] === "ack" || match[3] === "snooze")) {
+            await this.onAlertCallback(cb, match[2], match[3], chatId);
+            return;
+        }
         const action = match ? this.pending.get(match[2]) : undefined;
         if (!match || !action) {
             await this.deps.api.answerCallbackQuery(cb.id, "This request is no longer active.").catch(() => {});
             return;
         }
         const messageId = cb.message?.message_id ?? action.messageId;
-        if (action.kind === "approval" && match[1] === "ap" && (match[3] === "a" || match[3] === "d")) {
+        if (match[1] === "ap" && (match[3] === "a" || match[3] === "d")) {
             const decision = match[3] === "a" ? "approve" : "deny";
             const outcome = this.deps.approve(action.requestId, action.callId, decision, action.clientId, action.apiKeyId);
             this.pending.delete(match[2]);
@@ -324,15 +329,26 @@ export class TelegramChannel {
             if (messageId !== undefined) await this.deps.api.editMessageText(chatId, messageId, `${label}: ${action.tool}`).catch(() => {});
             return;
         }
-        if (action.kind === "alert" && match[1] === "al" && (match[3] === "ack" || match[3] === "snooze")) {
-            this.deps.acknowledge(action.alertId, match[3]);
-            this.pending.delete(match[2]);
-            const label = match[3] === "ack" ? "Acknowledged" : `Snoozed for ${SNOOZE_LABEL}`;
-            await this.deps.api.answerCallbackQuery(cb.id, label).catch(() => {});
-            if (messageId !== undefined) await this.deps.api.editMessageText(chatId, messageId, `${action.title}\n\n${label}`).catch(() => {});
+        await this.deps.api.answerCallbackQuery(cb.id).catch(() => {});
+    }
+
+    private async onAlertCallback(cb: TelegramCallback, alertId: string, action: "ack" | "snooze", chatId: string): Promise<void> {
+        const messageId = cb.message?.message_id;
+        if (this.answered.has(alertId)) {
+            await this.deps.api.answerCallbackQuery(cb.id, "Already handled.").catch(() => {});
             return;
         }
-        await this.deps.api.answerCallbackQuery(cb.id).catch(() => {});
+        this.answered.add(alertId);
+        while (this.answered.size > MAX_ANSWERED) {
+            const oldest = this.answered.values().next().value;
+            if (oldest === undefined) break;
+            this.answered.delete(oldest);
+        }
+        this.deps.acknowledge(alertId, action);
+        const label = action === "ack" ? "Acknowledged" : `Snoozed for ${SNOOZE_LABEL}`;
+        await this.deps.api.answerCallbackQuery(cb.id, label).catch(() => {});
+        const title = (cb.message?.text ?? "").split("\n")[0].trim();
+        if (messageId !== undefined) await this.deps.api.editMessageText(chatId, messageId, `${title ? `${title}\n\n` : ""}${label}`).catch(() => {});
     }
 
     private startTyping(chatId: string): () => void {
@@ -422,21 +438,17 @@ export class TelegramChannel {
     async sendAlert(alert: AlertRow): Promise<boolean> {
         const owner = this.settings().ownerChatId;
         if (!this.alertsReady() || owner === null) return false;
-        const token = this.token();
-        const action: PendingAction = { kind: "alert", alertId: alert.id, title: alert.title };
-        this.remember(token, action);
+        this.answered.delete(alert.id);
         const keyboard: InlineKeyboard = {
             inline_keyboard: [[
-                { text: "Got it", callback_data: `al:${token}:ack` },
-                { text: `Snooze ${SNOOZE_LABEL}`, callback_data: `al:${token}:snooze` },
+                { text: "ACK", callback_data: `al:${alert.id}:ack` },
+                { text: `SNOOZE ${SNOOZE_LABEL}`, callback_data: `al:${alert.id}:snooze` },
             ]],
         };
         try {
-            const sent = await this.deps.api.sendMessage(owner, `${alert.title}\n\n${alert.body}`.trim(), keyboard);
-            action.messageId = sent.message_id;
+            await this.deps.api.sendMessage(owner, `${alert.title}\n\n${alert.body}`.trim(), keyboard);
             return true;
         } catch (err: any) {
-            this.pending.delete(token);
             Log.warn("Telegram alert delivery failed", { alert: alert.id, error: err?.message ?? String(err) });
             return false;
         }

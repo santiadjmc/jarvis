@@ -149,7 +149,7 @@ export class TelegramService {
         awareness().router.addChannel({
             name: "telegram",
             ready: () => this.channel.alertsReady(),
-            send: alert => void this.channel.sendAlert(alert),
+            send: alert => this.channel.sendAlert(alert),
         });
     }
 
