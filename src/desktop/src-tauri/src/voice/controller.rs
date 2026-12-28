@@ -149,6 +149,7 @@ pub trait Engines: Send + Sync {
     fn take_note(&self) -> Option<String> {
         None
     }
+    fn warm(&self, _job: &SynthJob<'_>) {}
     fn wake_installed(&self) -> bool;
     fn wake_session(&self, phrase: &str, sensitivity: f32)
         -> Result<Box<dyn WakeDetector>, String>;
@@ -411,6 +412,28 @@ impl Controller {
             Msg::SpeakerFailed { generation, error } => self.on_speaker_failed(generation, error),
             Msg::Tick => self.tick(),
         }
+    }
+
+    fn warm_voice(&self, lang: Lang) {
+        if self.settings.location != Location::Local || self.speech.is_some() {
+            return;
+        }
+        let engines = self.deps.engines.clone();
+        let Pick::Ready(chosen) =
+            choice::pick(&self.settings, lang, |id| engines.tts_installed(id))
+        else {
+            return;
+        };
+        if !engines.tts_installed(&chosen.model) {
+            return;
+        }
+        engines.warm(&SynthJob {
+            id: &chosen.model,
+            text: "",
+            voice: chosen.voice,
+            device: self.settings.speech_device,
+            lang,
+        });
     }
 
     fn language_model_notice(&mut self) {
@@ -1002,6 +1025,7 @@ impl Controller {
             let latency_ms = pending.ended.elapsed().as_millis() as u64;
             let language = lang::resolve(heard.or_else(|| lang::detect(&text)), self.language);
             self.language = language;
+            self.warm_voice(language);
             log::info!(
                 "voice: end of speech to text {latency_ms} ms ({:?}, {:?}, {})",
                 self.settings.location,

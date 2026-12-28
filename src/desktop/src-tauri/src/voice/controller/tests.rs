@@ -217,6 +217,7 @@ struct FakeEngines {
     sessions: AtomicUsize,
     synths: Mutex<Vec<String>>,
     picks: Mutex<Vec<(String, i32, Lang)>>,
+    warmed: Mutex<Vec<(String, i32, Lang)>>,
     previous: Mutex<Vec<Lang>>,
     heard: Mutex<Option<Lang>>,
     installed: Mutex<Vec<String>>,
@@ -255,6 +256,12 @@ impl Engines for FakeEngines {
             .push((job.id.to_string(), job.voice, job.lang));
         Ok((vec![0.2; 2205], 22050))
     }
+    fn warm(&self, job: &SynthJob<'_>) {
+        self.warmed
+            .lock()
+            .unwrap()
+            .push((job.id.to_string(), job.voice, job.lang));
+    }
     fn wake_installed(&self) -> bool {
         self.wake.load(Ordering::SeqCst)
     }
@@ -290,6 +297,7 @@ fn rig() -> Rig {
         sessions: AtomicUsize::new(0),
         synths: Mutex::new(Vec::new()),
         picks: Mutex::new(Vec::new()),
+        warmed: Mutex::new(Vec::new()),
         previous: Mutex::new(Vec::new()),
         heard: Mutex::new(None),
         installed: Mutex::new(Vec::new()),
@@ -1474,4 +1482,42 @@ fn server_speech_asks_for_the_language_of_the_reply() {
         .find(|m| m["type"] == "tts_request")
         .expect("a tts request");
     assert_eq!(request["language"], "es");
+}
+
+#[test]
+fn hearing_spanish_gets_the_spanish_voice_ready_before_the_reply() {
+    let mut rig = rig();
+    *rig.engines.reply.lock().unwrap() = vec!["apaga", "las", "luces"];
+    *rig.engines.heard.lock().unwrap() = Some(Lang::Es);
+    rig.settings(|_| {});
+    talk_turn(&mut rig);
+    assert_eq!(
+        *rig.engines.warmed.lock().unwrap(),
+        vec![("kokoro-multi-fp32".to_string(), 29, Lang::Es)]
+    );
+}
+
+#[test]
+fn hearing_english_warms_the_chosen_english_voice() {
+    let mut rig = rig();
+    rig.settings(|s| {
+        s.local_tts = "kokoro-en-fp32".into();
+        s.local_tts_voice = 9;
+    });
+    talk_turn(&mut rig);
+    assert_eq!(
+        *rig.engines.warmed.lock().unwrap(),
+        vec![("kokoro-en-fp32".to_string(), 9, Lang::En)]
+    );
+}
+
+#[test]
+fn a_missing_multilingual_voice_is_not_warmed() {
+    let mut rig = rig();
+    *rig.engines.heard.lock().unwrap() = Some(Lang::Es);
+    *rig.engines.reply.lock().unwrap() = vec!["hola", "qué", "hora", "es"];
+    *rig.engines.installed.lock().unwrap() = vec!["piper-lessac".to_string()];
+    rig.settings(|_| {});
+    talk_turn(&mut rig);
+    assert!(rig.engines.warmed.lock().unwrap().is_empty());
 }
