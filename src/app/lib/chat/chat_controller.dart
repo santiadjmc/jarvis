@@ -521,7 +521,7 @@ class ChatController extends Notifier<ChatState> {
             PongMessage() ||
             ConnectedMessage() ||
             GoogleAccountStatusMessage() ||
-            UnknownMessage() ||
+            UnknownMessage() || AlertFrame() || AlertPendingFrame() || AlertUpdateFrame() || DigestFrame() ||
             ModelsProvidersResponse() ||
             ModelsListResponse() ||
             ModelsRolesResponse() ||

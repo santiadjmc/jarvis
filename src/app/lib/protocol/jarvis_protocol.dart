@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../alerts/alert_models.dart';
+
 enum TokenKind { assistant, thinking }
 
 class AttachmentRef {
@@ -1334,6 +1336,50 @@ class ServerRequestError implements Exception {
   String toString() => message;
 }
 
+class AlertFrame extends ServerMessage {
+  const AlertFrame(this.alert);
+
+  final AlertItem alert;
+
+  factory AlertFrame.fromJson(Map<String, dynamic> json) => AlertFrame(AlertItem.fromJson(json));
+}
+
+class AlertPendingFrame extends ServerMessage {
+  const AlertPendingFrame(this.alerts);
+
+  final List<AlertItem> alerts;
+
+  factory AlertPendingFrame.fromJson(Map<String, dynamic> json) => AlertPendingFrame([
+        for (final a in (json['alerts'] as List<dynamic>? ?? const [])) AlertItem.fromJson(a as Map<String, dynamic>),
+      ]);
+}
+
+class AlertUpdateFrame extends ServerMessage {
+  const AlertUpdateFrame({required this.id, required this.status, this.title, this.body, this.urgency});
+
+  final String id;
+  final AlertStatus status;
+  final String? title;
+  final String? body;
+  final int? urgency;
+
+  factory AlertUpdateFrame.fromJson(Map<String, dynamic> json) => AlertUpdateFrame(
+        id: json['id'] as String,
+        status: AlertStatus.parse(json['state'] as String?),
+        title: json['title'] as String?,
+        body: json['body'] as String?,
+        urgency: (json['urgency'] as num?)?.toInt(),
+      );
+}
+
+class DigestFrame extends ServerMessage {
+  const DigestFrame(this.digest);
+
+  final DigestData digest;
+
+  factory DigestFrame.fromJson(Map<String, dynamic> json) => DigestFrame(DigestData.fromJson(json));
+}
+
 /// A frame with a `type` this client does not know (e.g. from a newer server).
 /// Ignored by the app instead of being reported as an error.
 class UnknownMessage extends ServerMessage {
@@ -1393,6 +1439,10 @@ sealed class ServerMessage {
       'memory_delete_response' => MemoryDeleteResponse.fromJson(json),
       'agenda_response' => AgendaResponse.fromJson(json),
       'weather_response' => WeatherResponse.fromJson(json),
+      'alert' => AlertFrame.fromJson(json),
+      'alert_pending' => AlertPendingFrame.fromJson(json),
+      'alert_update' => AlertUpdateFrame.fromJson(json),
+      'digest' => DigestFrame.fromJson(json),
       'proactive_pending' => ProactivePendingMessage.fromJson(json),
       'proactive_message' => ProactiveMessage.fromJson(json),
       'subagent_event' when (json['v'] as num? ?? 1) > 1 => const UnknownMessage(type: 'subagent_event'),
