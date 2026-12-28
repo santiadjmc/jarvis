@@ -214,6 +214,7 @@ export function correlationId(message: ServerMessage): string | undefined {
     switch (message.type) {
         case "pong":
         case "config_response":
+        case "digest":
             return message.id;
         case "connected":
         case "google_account_status":

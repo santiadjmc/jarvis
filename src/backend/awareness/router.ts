@@ -18,6 +18,7 @@ export interface AlertChannel {
     name: string;
     ready(): boolean;
     send(alert: AlertRow): void | Promise<boolean>;
+    sendText?(text: string): Promise<boolean>;
 }
 
 export interface Presence {
@@ -95,6 +96,7 @@ export function alertPayload(alert: AlertRow, route: { speak: boolean; overlay: 
         ...(alert.breakQuiet ? { critical: true } : {}),
         requireAck: alert.urgency >= 3,
         ...(alert.ackToken ? { ackToken: alert.ackToken } : {}),
+        ...(alert.suggestions.length > 0 ? { suggestions: alert.suggestions.map(x => ({ id: x.id, label: x.label })) } : {}),
         actions: ["ack", "snooze", "open"],
         route,
     };
@@ -141,6 +143,23 @@ export class AlertRouter {
 
     channelReady(name: string): boolean {
         return this.channels.get(name)?.ready() === true;
+    }
+
+    deliverDigest(frame: Record<string, unknown>, text: string): { devices: number; channels: string[] } {
+        const best = this.ranked(1).slice(0, 1);
+        let devices = 0;
+        for (const device of best) if (this.transport.send(device.connectionId, frame)) devices++;
+        const channels: string[] = [];
+        for (const channel of this.channels.values()) {
+            if (!channel.ready() || !channel.sendText) continue;
+            void channel.sendText(text);
+            channels.push(channel.name);
+        }
+        return { devices, channels };
+    }
+
+    sendTo(connectionId: string, frame: Record<string, unknown>): boolean {
+        return this.transport.send(connectionId, frame);
     }
 
     presenceOf(device: DeviceInfo): Presence | undefined {

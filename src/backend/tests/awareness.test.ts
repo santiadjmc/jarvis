@@ -12,12 +12,13 @@ import { openDatabase } from "../db/connection";
 
 const ctx = { language: "en" as const, honorific: "sir", watcherName: "Atlas", speakContent: true };
 
-test("migrations 11 and 12 create the awareness tables and the escalation columns", () => {
-    assert.equal(LATEST_VERSION, 12);
-    assert.equal(MIGRATIONS[MIGRATIONS.length - 1].name, "alert escalation ladder");
+test("migrations 11 to 13 create the awareness tables, the escalation columns and the push and action tables", () => {
+    assert.equal(LATEST_VERSION, 13);
+    assert.equal(MIGRATIONS[MIGRATIONS.length - 1].name, "alert push tokens, suggestions and digest");
+    assert.equal(MIGRATIONS.find(m => m.version === 12)!.name, "alert escalation ladder");
     const db = openDatabase(":memory:");
     const names = (db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{ name: string }>).map(r => r.name);
-    for (const t of ["watchers", "events", "alerts", "alert_deliveries", "alert_acks"]) assert.ok(names.includes(t), t);
+    for (const t of ["watchers", "events", "alerts", "alert_deliveries", "alert_acks", "device_push_tokens", "alert_actions"]) assert.ok(names.includes(t), t);
     db.prepare("INSERT INTO watchers (id, name, kind, spec_json, interval_ms, next_run_at, created_at, updated_at) VALUES ('w','n','port','{}',1000,0,0,0)").run();
     db.prepare("INSERT INTO events (id, watcher_id, source, kind, dedupe_key, occurred_at, ingested_at, subject, facts_json) VALUES ('e','w','port','k','d',0,0,'s','{}')").run();
     assert.throws(() => db.prepare("INSERT INTO events (id, watcher_id, source, kind, dedupe_key, occurred_at, ingested_at, subject, facts_json) VALUES ('e2','w','port','k','d',0,0,'s','{}')").run());

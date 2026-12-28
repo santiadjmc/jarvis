@@ -17,6 +17,24 @@ export interface LadderSettings {
     expireAfterMs: number;
 }
 
+export interface DigestSettings {
+    enabled: boolean;
+    time: string;
+    summary: boolean;
+}
+
+export interface AutoActRule {
+    kind: string;
+    tool: string;
+    params: Record<string, unknown>;
+    watcherId?: string;
+}
+
+export interface AutoActSettings {
+    enabled: boolean;
+    allow: AutoActRule[];
+}
+
 export interface TelephonySettings {
     smsEnabled: boolean;
     callEnabled: boolean;
@@ -32,7 +50,10 @@ export interface AwarenessSettings {
     caps: { interruptsPerHour: number; notifiesPerHour: number };
     ladder: LadderSettings;
     criticalClasses: string[];
+    digest: DigestSettings;
+    autoAct: AutoActSettings;
     telephony: TelephonySettings;
+    fcmCredentialsPath?: string;
     notifyTtlMs: number;
     maxWatchers: number;
     presenceTtlMs: number;
@@ -77,6 +98,23 @@ function parseClasses(value: unknown): string[] {
     return [...new Set(out)];
 }
 
+function parseDigest(value: unknown): DigestSettings {
+    const raw = (value && typeof value === "object" ? value : {}) as Partial<DigestSettings>;
+    return {
+        enabled: raw.enabled !== false,
+        time: typeof raw.time === "string" && parseClock(raw.time) !== null ? raw.time.trim().padStart(5, "0") : "08:00",
+        summary: raw.summary === true,
+    };
+}
+
+function parseAutoAct(value: unknown): AutoActSettings {
+    const raw = (value && typeof value === "object" ? value : {}) as Partial<AutoActSettings>;
+    const allow = Array.isArray(raw.allow)
+        ? raw.allow.filter((r): r is AutoActRule => !!r && typeof r.kind === "string" && typeof r.tool === "string" && !!r.params && typeof r.params === "object" && !Array.isArray(r.params))
+        : [];
+    return { enabled: raw.enabled === true, allow };
+}
+
 export function loadSettings(env: NodeJS.ProcessEnv = process.env, stored?: Record<string, any>): AwarenessSettings {
     let saved = stored;
     if (!saved) {
@@ -114,6 +152,9 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env, stored?: Reco
             expireAfterMs: positive(ladder.expireAfterMs, 600_000),
         },
         criticalClasses: parseClasses(saved.criticalClasses),
+        digest: parseDigest(saved.digest),
+        autoAct: parseAutoAct(saved.autoAct),
+        fcmCredentialsPath: typeof saved.fcm?.credentialsPath === "string" && saved.fcm.credentialsPath.trim() ? saved.fcm.credentialsPath.trim() : undefined,
         telephony: {
             smsEnabled: saved.telephony?.smsEnabled === true,
             callEnabled: saved.telephony?.callEnabled === true,

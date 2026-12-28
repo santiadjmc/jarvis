@@ -134,3 +134,49 @@ test("only the admin key can acknowledge alerts", async () => {
     s.client.close();
 });
 
+
+test("a device registers its push token and only the owner key may", async () => {
+    const phone = await open({ type: "android", features: ["alerts"] });
+    phone.client.send({ type: "device_push_token", token: "fcm-token-1" });
+    await phone.client.request({ type: "ping" });
+    const stored = awareness().store.listPushTokens();
+    assert.ok(stored.some(t => t.token === "fcm-token-1" && t.deviceId === phone.deviceId));
+    phone.client.send({ type: "device_push_token", token: "fcm-token-2" });
+    await phone.client.request({ type: "ping" });
+    assert.deepEqual(awareness().store.listPushTokens().filter(t => t.deviceId === phone.deviceId).map(t => t.token), ["fcm-token-2"]);
+    const weak = testKey("push-weak", "user", ["chat:send"]);
+    const s = await open({ key: weak.key, type: "android", features: ["alerts"] });
+    s.client.send({ type: "device_push_token", token: "evil" });
+    assert.equal((await s.waitFor("error")).code, "PERMISSION_DENIED");
+    assert.ok(!awareness().store.listPushTokens().some(t => t.token === "evil"));
+    phone.client.close();
+    s.client.close();
+});
+
+test("digest_request answers the asking device with a digest frame", async () => {
+    const s = await open({ type: "desktop", features: ["alerts"] });
+    s.client.send({ type: "digest_request" });
+    const reply = await s.waitFor("digest");
+    assert.ok(Array.isArray(reply.held));
+    assert.equal(typeof reply.text, "string");
+    s.client.close();
+});
+
+test("an ack with a suggestion id runs the suggested action once, and the owner key is required", async () => {
+    const engine = awareness();
+    const s = await open({ type: "desktop", features: ["alerts"] });
+    const w = engine.store.insertWatcher({
+        name: "Atlas", kind: "port", spec: { host: "127.0.0.1", port: 1, suggestions: [{ label: "Restart", tool: "restart_service", params: { name: "atlas" } }] }, intervalMs: 30_000,
+        defaultUrgency: 2, maxUrgency: 3, rules: { byKind: { "service.down": 2 } },
+    });
+    const id = engine.manager.ingest(w, [event({ alertKey: `svc:${w.id}`, facts: { name: "Atlas", port: 1, failures: 3 } })]).alerts[0];
+    const alert = await s.waitFor("alert", m => m.id === id);
+    assert.deepEqual(alert.suggestions, [{ id: "s1", label: "Restart" }]);
+    s.client.send({ type: "alert_ack", ids: [id], action: "ack", suggestionId: "s1", ackToken: alert.ackToken });
+    await s.waitFor("alert_update", m => m.id === id && m.state === "acked");
+    await settle();
+    const actions = engine.store.listActions(id);
+    assert.equal(actions.length, 1);
+    assert.deepEqual([actions[0].mode, actions[0].suggestionId], ["owner", "s1"]);
+    s.client.close();
+});

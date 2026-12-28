@@ -282,7 +282,17 @@ function registerAlertHandlers(): void {
 
     messageRouter.register("alert_ack", (client, message) => {
         if (message.type !== "alert_ack" || !owned(client, message.id)) return;
-        awareness().onAck(client, message.ids, message.action, message.snoozeMs, message.ackToken);
+        awareness().onAck(client, message.ids, message.action, message.snoozeMs, message.suggestionId, message.ackToken);
+    });
+
+    messageRouter.register("device_push_token", (client, message) => {
+        if (message.type !== "device_push_token" || !owned(client, message.id)) return;
+        awareness().onPushToken(client, message.token, message.provider);
+    });
+
+    messageRouter.register("digest_request", (client, message) => {
+        if (message.type !== "digest_request" || !owned(client, message.id)) return;
+        awareness().onDigestRequest(client, message.id).catch(err => Log.warn("Digest request failed", { error: err?.message ?? String(err) }));
     });
 
     messageRouter.register("alert_shown", (client, message) => {

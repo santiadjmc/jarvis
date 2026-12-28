@@ -453,4 +453,11 @@ export class TelegramChannel {
             return false;
         }
     }
+
+    async sendText(text: string): Promise<boolean> {
+        const owner = this.settings().ownerChatId;
+        if (!this.alertsReady() || owner === null) return false;
+        await this.say(owner, text);
+        return true;
+    }
 }

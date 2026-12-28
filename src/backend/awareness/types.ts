@@ -78,6 +78,7 @@ export interface NewEvent {
     untrusted: boolean;
     taintSources: string[];
     severityHint?: Urgency;
+    suggestions?: Suggestion[];
     alertKey?: string;
     resolves?: boolean;
 }
@@ -91,6 +92,13 @@ export interface StoredEvent extends NewEvent {
     status: EventStatus;
     decision: string | null;
     alertId: string | null;
+}
+
+export interface Suggestion {
+    id: string;
+    label: string;
+    tool: string;
+    params: Record<string, unknown>;
 }
 
 export type AlertState = "pending" | "delivered" | "acked" | "snoozed" | "expired" | "expired_unacked" | "suppressed" | "resolved";
@@ -120,6 +128,8 @@ export interface AlertRow {
     cooldownUntil: number | null;
     ladderStartedAt: number | null;
     ackToken: string | null;
+    suggestions: Suggestion[];
+    digestedAt: number | null;
 }
 
 export type AckAction = "ack" | "snooze" | "dismiss" | "open";
