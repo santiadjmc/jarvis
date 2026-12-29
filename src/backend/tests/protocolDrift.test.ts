@@ -3,6 +3,7 @@ import test from "node:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { AlertAckMessageSchema, AlertMessageSchema, AlertStateSchema, DevicePushTokenMessageSchema, DigestMessageSchema, DigestRequestMessageSchema, ERROR_CODES } from "../../shared/protocol";
+import { StreamEndMessageSchema } from "../../shared/protocol/server.schemas";
 import { ChatMessageSchema } from "../../shared/protocol/client.schemas";
 import type { ChatMessage } from "../../shared/protocol/types";
 
@@ -93,4 +94,12 @@ test("the chat message carries an optional language that the schema bounds", () 
 test("the server reads the chat language from the shared schema field", () => {
     const handler = readFileSync(join(__dirname, "..", "ai", "index.ts"), "utf8");
     assert.match(handler, /chatLanguage\(message\.language\)/);
+});
+
+test("stream_end may carry the optional expectsReply flag and stays valid without it", () => {
+    const base = { type: "stream_end", id: "s1", requestId: "r1", fullResponse: "Which one?", model: "m" };
+    assert.equal(StreamEndMessageSchema.parse({ ...base, expectsReply: true }).expectsReply, true);
+    assert.equal(StreamEndMessageSchema.parse({ ...base, expectsReply: false }).expectsReply, false);
+    assert.equal(StreamEndMessageSchema.parse(base).expectsReply, undefined);
+    assert.equal(StreamEndMessageSchema.safeParse({ ...base, expectsReply: "yes" }).success, false);
 });

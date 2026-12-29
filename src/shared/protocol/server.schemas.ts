@@ -35,6 +35,7 @@ export const StreamEndMessageSchema = z.object({
     fullResponse: z.string(),
     usage: TokenUsageSchema.optional(),
     model: z.string(),
+    expectsReply: z.boolean().optional(),
     proactive: z.boolean().optional(),
     subagent: z.boolean().optional(),
     subagentRunId: z.string().optional(),

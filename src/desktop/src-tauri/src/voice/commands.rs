@@ -278,6 +278,11 @@ pub fn voice_speak_more(service: Service<'_>, text: String, language: Option<Str
 }
 
 #[tauri::command]
+pub fn voice_reply_expects(service: Service<'_>, expects: bool) {
+    service.send(Msg::ReplyExpects(expects));
+}
+
+#[tauri::command]
 pub fn voice_stop_speaking(service: Service<'_>) {
     service.send(Msg::StopSpeaking);
 }

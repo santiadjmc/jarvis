@@ -245,6 +245,7 @@ pub enum Msg {
         text: String,
         language: Option<Lang>,
     },
+    ReplyExpects(bool),
     EngineNote(String),
     StopSpeaking,
     Transcribed {
@@ -362,6 +363,7 @@ pub struct Controller {
     follow_holdoff: Duration,
     follow_window: Option<Duration>,
     reply_question: bool,
+    reply_expects: Option<bool>,
     gate: Gate,
     lookback: VecDeque<Vec<i16>>,
     history: VecDeque<Vec<i16>>,
@@ -409,6 +411,7 @@ impl Controller {
             follow_holdoff: followup::ECHO_HOLDOFF,
             follow_window: None,
             reply_question: false,
+            reply_expects: None,
             gate: Gate::default(),
             lookback: VecDeque::new(),
             history: VecDeque::new(),
@@ -477,6 +480,7 @@ impl Controller {
             Msg::ServerAudio { request_id, pcm } => self.on_server_audio(&request_id, &pcm),
             Msg::Speak { text, language } => self.speak(&text, language),
             Msg::SpeakMore { text, language } => self.speak_more(&text, language),
+            Msg::ReplyExpects(expects) => self.reply_expects = Some(expects),
             Msg::EngineNote(note) => self.notice("speech_device", note, None),
             Msg::StopSpeaking => {
                 if self.speech.is_some() {
@@ -1236,6 +1240,10 @@ impl Controller {
         }
     }
 
+    fn expects_reply(&self) -> bool {
+        self.reply_expects.unwrap_or(self.reply_question)
+    }
+
     fn open_follow_up(&mut self) {
         if self.speech.is_some() || self.turn.is_some() || self.pending.is_some() || self.paused {
             return;
@@ -1244,7 +1252,7 @@ impl Controller {
         let config = self.follow_config();
         if self
             .follow
-            .open(Instant::now(), &config, self.reply_question, quiet)
+            .open(Instant::now(), &config, self.expects_reply(), quiet)
         {
             self.gate = Gate::default();
             self.lookback.clear();
@@ -1352,7 +1360,7 @@ impl Controller {
             return;
         };
         let text = self.spoken_text(pending.source, &text);
-        let dropped = pending.follow_up && !followup::worth_sending(&text, self.reply_question);
+        let dropped = pending.follow_up && !followup::worth_sending(&text, self.expects_reply());
         if text.is_empty() || dropped {
             if pending.follow_up {
                 log::info!("voice: follow-up dropped ({} chars)", text.len());
@@ -1626,6 +1634,7 @@ impl Controller {
         }
         self.speak_retries = 0;
         self.follow.pause();
+        self.reply_expects = None;
         self.reply_question = followup::ends_with_question(&spoken);
         let lang = match language {
             Some(lang) => {

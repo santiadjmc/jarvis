@@ -102,6 +102,8 @@ const fakeFetch = async (url: string, init: { body?: string; signal?: AbortSigna
         if (user.includes("slowfirst")) return sentenceStream(["Right, so the first thing is simple. ", "Then the second."], 20, 400, init.signal);
         if (user.includes("longtalk")) return sentenceStream(["One two three four. ", "Five six seven eight. ", "Nine ten eleven twelve. ", "Thirteen fourteen fifteen sixteen. ", "Seventeen eighteen nineteen twenty. "], 120, 0, init.signal);
         if (user.includes("shorttalk")) return sentenceStream(["One two three four. ", "Five six seven eight. ", "Nine ten eleven twelve. "], 5, 0, init.signal);
+        if (user.includes("askme")) return sentenceStream(["Which lamp do you mean", "? [[AWAIT", "_REPLY]]"], 5, 0, init.signal);
+        if (user.includes("pregunta")) return sentenceStream(["¿Cuál prefieres? [[AWAIT_REPLY]]"], 5, 0, init.signal);
         return sentenceStream(["Sure, that is fine. "], 5, 0, init.signal);
     }
     return new Response(JSON.stringify({}), { status: 404 });
@@ -358,4 +360,49 @@ test("another connection cannot barge in on someone else's turn", async () => {
     await owner.waitFor("tts_end", m => m.requestId === requestId && m.cancelled === true);
     owner.close();
     other.close();
+});
+
+test("a spoken reply that needs an answer ends with the hidden marker stripped from stream, speech and history", async () => {
+    await reset();
+    const s = await open();
+    const sessionId = `ask-${crypto.randomUUID()}`;
+    const requestId = crypto.randomUUID();
+    s.client.send({ type: "chat", id: requestId, content: "askme now", sessionId, voice: true, speak: true, speech: { format: "pcm_s16le" } } as any);
+    const end = await s.waitFor("stream_end", m => m.requestId === requestId);
+    await s.waitFor("tts_end", m => m.requestId === requestId);
+    assert.equal(end.expectsReply, true);
+    assert.equal(end.fullResponse, "Which lamp do you mean? ");
+    const streamed = s.frames.filter(f => f.type === "token" && f.requestId === requestId).map(f => (f as any).content).join("");
+    assert.equal(streamed, "Which lamp do you mean? ");
+    assert.ok(tts.requests.length > 0);
+    assert.ok(tts.requests.every(r => !r.includes("AWAIT") && !r.includes("[[")));
+    const conversation = [...(conversationManager as any).conversations.values()].find((c: any) => c.sessionId === sessionId);
+    assert.equal(conversation.messages.at(-1).content.includes("AWAIT"), false);
+    assert.match(systems.at(-1)!, /\[\[AWAIT_REPLY\]\]/);
+    s.close();
+});
+
+test("the flag also works in Spanish and is false for a plain spoken reply", async () => {
+    await reset();
+    const s = await open();
+    const spanish = crypto.randomUUID();
+    s.client.send({ type: "chat", id: spanish, content: "pregunta ahora", sessionId: `es-${crypto.randomUUID()}`, voice: true, speak: true, speech: { format: "pcm_s16le" } } as any);
+    const es = await s.waitFor("stream_end", m => m.requestId === spanish);
+    assert.equal(es.expectsReply, true);
+    assert.equal(es.fullResponse.includes("AWAIT"), false);
+    const plain = crypto.randomUUID();
+    s.client.send({ type: "chat", id: plain, content: "hello there", sessionId: `plain-${crypto.randomUUID()}`, voice: true, speak: true, speech: { format: "pcm_s16le" } } as any);
+    const end = await s.waitFor("stream_end", m => m.requestId === plain);
+    assert.equal(end.expectsReply, false);
+    s.close();
+});
+
+test("a typed reply carries no flag", async () => {
+    await reset();
+    const s = await open();
+    const requestId = crypto.randomUUID();
+    s.client.send({ type: "chat", id: requestId, content: "hello typed", sessionId: `typed-${crypto.randomUUID()}` } as any);
+    const end = await s.waitFor("stream_end", m => m.requestId === requestId);
+    assert.equal(end.expectsReply, undefined);
+    s.close();
 });

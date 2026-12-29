@@ -841,27 +841,28 @@ export function VoiceSection() {
 
       <div className="settings-block">
         <h3 className="settings-block__title">Follow-up</h3>
-        <Switch
-          label="Keep listening after Jarvis answers"
-          description="After a spoken reply to a voice request, speech starts a new request without the wake word. Typed requests never open it."
-          checked={settings.followUp}
-          onChange={(followUp) => void voice.getState().update({ followUp })}
-        />
+        <div className="voice-grid">
+          <label className="switch-row__label" htmlFor="follow-up-mode">
+            Keep listening
+          </label>
+          <Select
+            label="Follow-up mode"
+            value={settings.followUp ? settings.followUpMode : "off"}
+            onChange={(value) => {
+              if (value === "off") void voice.getState().update({ followUp: false });
+              else
+                void voice
+                  .getState()
+                  .update({ followUp: true, followUpMode: value as FollowUpMode });
+            }}
+          >
+            <option value="question">When Jarvis asks</option>
+            <option value="always">Always</option>
+            <option value="off">Off</option>
+          </Select>
+        </div>
         {settings.followUp ? (
           <div className="voice-grid">
-            <label className="switch-row__label" htmlFor="follow-up-mode">
-              Listen
-            </label>
-            <Select
-              label="Follow-up mode"
-              value={settings.followUpMode}
-              onChange={(value) =>
-                void voice.getState().update({ followUpMode: value as FollowUpMode })
-              }
-            >
-              <option value="question">Only when Jarvis asks something</option>
-              <option value="always">After every spoken reply</option>
-            </Select>
             <label className="switch-row__label" htmlFor="follow-up-secs">
               Wait {settings.followUpSecs} s
             </label>

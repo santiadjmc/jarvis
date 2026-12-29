@@ -52,6 +52,7 @@ export function createStores(
       plan: (spoken, speak, language) => voice.getState().plan(spoken, speak, language),
       speak: (text, language) => voice.getState().speak(text, language),
       speakMore: (text, language) => voice.getState().speakMore(text, language),
+      replyExpects: (expects) => voice.getState().replyExpects(expects),
       noteTurn: (spoken) => voice.getState().noteTurn(spoken),
       interrupt: () => voice.getState().stopSpeaking(),
     },

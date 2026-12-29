@@ -570,20 +570,22 @@ describe("voice settings", () => {
 
   it("changes the follow-up window and turns it off", async () => {
     const { voice } = await mount();
-    expect(
-      screen.getByRole("switch", { name: /Keep listening after Jarvis answers/ }),
-    ).toHaveAttribute("aria-checked", "true");
     expect(screen.getByLabelText("Follow-up mode")).toHaveValue("question");
+    expect(screen.getByRole("option", { name: "When Jarvis asks" })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Follow-up mode"), { target: { value: "always" } });
     await waitFor(() =>
-      expect(voice.api.setSettings).toHaveBeenCalledWith({ followUpMode: "always" }),
+      expect(voice.api.setSettings).toHaveBeenCalledWith({
+        followUp: true,
+        followUpMode: "always",
+      }),
     );
     fireEvent.change(screen.getByLabelText(/Wait 6 s/), { target: { value: "10" } });
     await waitFor(() => expect(voice.api.setSettings).toHaveBeenCalledWith({ followUpSecs: 10 }));
     fireEvent.change(screen.getByLabelText(/In a row 3/), { target: { value: "5" } });
     await waitFor(() => expect(voice.api.setSettings).toHaveBeenCalledWith({ followUpChain: 5 }));
-    fireEvent.click(screen.getByRole("switch", { name: /Keep listening after Jarvis answers/ }));
+    fireEvent.change(screen.getByLabelText("Follow-up mode"), { target: { value: "off" } });
     await waitFor(() => expect(voice.api.setSettings).toHaveBeenCalledWith({ followUp: false }));
     await waitFor(() => expect(screen.queryByLabelText(/Wait \d+ s/)).not.toBeInTheDocument());
+    expect(screen.getByLabelText("Follow-up mode")).toHaveValue("off");
   });
 });

@@ -111,6 +111,7 @@ export interface VoiceState {
   wakeSupports(phrase: string): Promise<boolean | null>;
   speak(text: string, language?: Language): void;
   speakMore(text: string, language?: Language): void;
+  replyExpects(expects: boolean): void;
   stopSpeaking(): void;
   cancel(): void;
   plan(spoken: boolean, speak?: boolean, language?: Language): VoicePlan;
@@ -429,6 +430,9 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
       },
       speakMore(text, language) {
         api.speakMore(text, language).catch(() => undefined);
+      },
+      replyExpects(expects) {
+        api.replyExpects(expects).catch(() => undefined);
       },
       stopSpeaking() {
         api.stopSpeaking().catch(() => undefined);

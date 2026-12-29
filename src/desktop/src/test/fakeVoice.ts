@@ -98,6 +98,7 @@ export function createFakeVoice(options: FakeVoiceOptions = {}) {
   const meter: boolean[] = [];
   const wakeTest: boolean[] = [];
   const origins: boolean[] = [];
+  const expects: boolean[] = [];
   const subscribe =
     <T>(set: Set<(value: T) => void>) =>
     async (handler: (value: T) => void) => {
@@ -149,6 +150,9 @@ export function createFakeVoice(options: FakeVoiceOptions = {}) {
       spoken.push(text);
       spokenLanguages.push(language);
     }),
+    replyExpects: vi.fn(async (value: boolean) => {
+      expects.push(value);
+    }),
     stopSpeaking: vi.fn(async () => undefined),
     cancel: vi.fn(async () => undefined),
     pause: vi.fn(async () => undefined),
@@ -162,6 +166,7 @@ export function createFakeVoice(options: FakeVoiceOptions = {}) {
     meter,
     wakeTest,
     origins,
+    expects,
     emit: (event: VoiceEvent) => events.forEach((handler) => handler(event)),
     emitState: (overrides: Partial<VoiceStateInfo>) =>
       events.forEach((handler) => handler({ type: "state", ...voiceState(overrides) })),

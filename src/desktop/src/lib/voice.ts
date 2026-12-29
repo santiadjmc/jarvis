@@ -210,6 +210,7 @@ export interface VoiceApi {
   presence(active: boolean): Promise<void>;
   speak(text: string, language?: Language): Promise<void>;
   speakMore(text: string, language?: Language): Promise<void>;
+  replyExpects(expects: boolean): Promise<void>;
   stopSpeaking(): Promise<void>;
   cancel(): Promise<void>;
   pause(paused: boolean): Promise<void>;
@@ -247,6 +248,7 @@ export function createTauriVoice(): VoiceApi {
     presence: (active) => call("voice_presence", { active }),
     speak: (text, language) => call("voice_speak", { text, language: language ?? null }),
     speakMore: (text, language) => call("voice_speak_more", { text, language: language ?? null }),
+    replyExpects: (expects) => call("voice_reply_expects", { expects }),
     stopSpeaking: () => call("voice_stop_speaking"),
     cancel: () => call("voice_cancel"),
     pause: (paused) => call("voice_pause", { paused }),
@@ -284,6 +286,7 @@ export function createBrowserVoice(): VoiceApi {
     presence: async () => undefined,
     speak: async () => undefined,
     speakMore: async () => undefined,
+    replyExpects: async () => undefined,
     stopSpeaking: async () => undefined,
     cancel: async () => undefined,
     pause: async () => undefined,

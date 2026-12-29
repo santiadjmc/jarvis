@@ -230,6 +230,7 @@ pub fn run() {
             voice::commands::voice_test_listen,
             voice::commands::voice_speak,
             voice::commands::voice_speak_more,
+            voice::commands::voice_reply_expects,
             voice::commands::voice_stop_speaking,
             voice::commands::voice_cancel,
             voice::commands::voice_pause,

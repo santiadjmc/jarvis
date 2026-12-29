@@ -1586,6 +1586,16 @@ fn spoken_reply(rig: &mut Rig, text: &str) {
     rig.pump_until_idle_speaking();
 }
 
+fn flagged_reply(rig: &mut Rig, text: &str, expects: bool) {
+    rig.controller.handle(Msg::TurnOrigin { spoken: true });
+    rig.controller.handle(Msg::Speak {
+        text: text.into(),
+        language: None,
+    });
+    rig.controller.handle(Msg::ReplyExpects(expects));
+    rig.pump_until_idle_speaking();
+}
+
 fn wake_turn(rig: &mut Rig) {
     rig.frames(&quiet(), 15);
     rig.frames(&wake_marker(), 1);
@@ -1861,6 +1871,55 @@ fn a_question_opens_the_window_in_both_languages() {
     rig.controller.handle(Msg::Cancel);
     spoken_reply(&mut rig, "¿Quieres que lo abra?");
     assert_eq!(rig.controller.phase(), Phase::FollowUp);
+}
+
+#[test]
+fn the_model_flag_opens_the_window_after_a_statement() {
+    let mut rig = ask_rig();
+    flagged_reply(
+        &mut rig,
+        "I found two lamps, the desk one or the floor one",
+        true,
+    );
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+}
+
+#[test]
+fn the_model_flag_in_spanish_opens_the_window() {
+    let mut rig = ask_rig();
+    flagged_reply(
+        &mut rig,
+        "Hay dos lámparas, la del escritorio o la del suelo",
+        true,
+    );
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+}
+
+#[test]
+fn no_flag_keeps_the_window_shut_even_if_the_text_ends_with_a_question_mark() {
+    let mut rig = ask_rig();
+    flagged_reply(&mut rig, "Shall I open it?", false);
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+}
+
+#[test]
+fn the_question_mark_is_only_a_fallback_when_the_server_sends_no_flag() {
+    let mut rig = ask_rig();
+    spoken_reply(&mut rig, "Shall I open it?");
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+    rig.controller.handle(Msg::Cancel);
+    spoken_reply(&mut rig, "It is noon.");
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+}
+
+#[test]
+fn the_flag_of_one_reply_does_not_leak_into_the_next() {
+    let mut rig = ask_rig();
+    flagged_reply(&mut rig, "Which one do you want", true);
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+    rig.controller.handle(Msg::Cancel);
+    spoken_reply(&mut rig, "It is noon.");
+    assert_eq!(rig.controller.phase(), Phase::Armed);
 }
 
 #[test]
