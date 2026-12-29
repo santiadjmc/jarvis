@@ -1201,6 +1201,9 @@ impl Controller {
 
     fn feed_follow_up(&mut self, frame: Vec<i16>) {
         let now = Instant::now();
+        if self.expire_follow_up(now) {
+            return;
+        }
         if !self.follow.listening(now) {
             return;
         }
@@ -1229,6 +1232,7 @@ impl Controller {
                 .unwrap_or_else(|| Duration::from_secs_f32(self.settings.follow_up_secs)),
             holdoff: self.follow_holdoff,
             chain: self.settings.follow_up_chain,
+            mode: self.settings.follow_up_mode,
         }
     }
 
@@ -1348,8 +1352,10 @@ impl Controller {
             return;
         };
         let text = self.spoken_text(pending.source, &text);
-        if text.is_empty() {
+        let dropped = pending.follow_up && !followup::worth_sending(&text, self.reply_question);
+        if text.is_empty() || dropped {
             if pending.follow_up {
+                log::info!("voice: follow-up dropped ({} chars)", text.len());
                 self.follow.close();
             } else {
                 self.notice("no_speech", "I did not catch that.", Some(pending.source));
@@ -1810,6 +1816,19 @@ impl Controller {
         self.settle();
     }
 
+    fn expire_follow_up(&mut self, now: Instant) -> bool {
+        if !self.follow.expired(now) {
+            return false;
+        }
+        log::info!("voice: follow-up window closed");
+        self.follow.close();
+        if let Some(wake) = self.wake.as_mut() {
+            wake.reset();
+        }
+        self.settle();
+        true
+    }
+
     fn tick(&mut self) {
         let now = Instant::now();
         if self.speech.is_some() {
@@ -1824,14 +1843,7 @@ impl Controller {
         {
             self.speaker = None;
         }
-        if self.follow.expired(now) {
-            log::info!("voice: follow-up window closed");
-            self.follow.close();
-            if let Some(wake) = self.wake.as_mut() {
-                wake.reset();
-            }
-            self.settle();
-        }
+        self.expire_follow_up(now);
         let stale = self
             .wake_check
             .as_ref()

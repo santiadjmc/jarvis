@@ -354,11 +354,12 @@ describe("wake word test", () => {
 });
 
 describe("follow-up", () => {
-  it("ships on, six seconds and three in a row", async () => {
+  it("ships on, only after a question, six seconds and three in a row", async () => {
     const { store } = setup();
     await store.getState().load();
     expect(store.getState().settings).toMatchObject({
       followUp: true,
+      followUpMode: "question",
       followUpSecs: 6,
       followUpChain: 3,
       wakeEngine: "neural",

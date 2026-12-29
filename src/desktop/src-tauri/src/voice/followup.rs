@@ -1,9 +1,30 @@
 use std::time::{Duration, Instant};
 
+use super::settings::FollowUpMode;
+
 pub const ECHO_HOLDOFF: Duration = Duration::from_millis(600);
 pub const QUESTION_EXTRA: Duration = Duration::from_secs(4);
 pub const ORIGIN_TTL: Duration = Duration::from_secs(180);
-pub const ONSET_FRAMES: u32 = 6;
+pub const ONSET_FRAMES: u32 = 15;
+const ONSET_GAP_FRAMES: u32 = 3;
+const ONSET_DENSITY_PERCENT: u32 = 70;
+
+const FILLERS: &[&str] = &[
+    "um", "umm", "uh", "uhm", "hmm", "hm", "mm", "mhm", "ah", "eh", "er", "oh", "huh", "ugh",
+    "the", "a", "i", "y", "e", "o",
+];
+const ANSWERS: &[&str] = &[
+    "yes", "yeah", "yep", "yup", "no", "nope", "sure", "ok", "okay", "sí", "si", "claro", "vale",
+    "dale",
+];
+const HALLUCINATIONS: &[&str] = &[
+    "thank you",
+    "thanks for watching",
+    "thank you for watching",
+    "gracias",
+    "gracias por ver el video",
+    "subtitles by the amaraorg community",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Config {
@@ -11,13 +32,16 @@ pub struct Config {
     pub window: Duration,
     pub holdoff: Duration,
     pub chain: u8,
+    pub mode: FollowUpMode,
 }
 
 #[derive(Debug)]
 struct Window {
     listen_from: Instant,
     deadline: Instant,
-    onset: u32,
+    loud: u32,
+    total: u32,
+    gap: u32,
 }
 
 #[derive(Debug, Default)]
@@ -29,8 +53,33 @@ pub struct FollowUp {
 }
 
 pub fn ends_with_question(text: &str) -> bool {
-    text.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | '”' | '’'))
-        .ends_with('?')
+    text.trim_end_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '"' | '\'' | ')' | '”' | '’' | '»' | '*' | '_')
+    })
+    .ends_with('?')
+}
+
+pub fn worth_sending(text: &str, answers_question: bool) -> bool {
+    let words: Vec<String> = text
+        .split_whitespace()
+        .map(|word| {
+            word.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        })
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.is_empty() || words.iter().all(|word| FILLERS.contains(&word.as_str())) {
+        return false;
+    }
+    let phrase: String = words
+        .iter()
+        .map(|word| word.replace('.', ""))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if HALLUCINATIONS.contains(&phrase.as_str()) {
+        return false;
+    }
+    words.len() >= 2 || (answers_question && ANSWERS.contains(&words[0].as_str()))
 }
 
 impl FollowUp {
@@ -49,11 +98,15 @@ impl FollowUp {
         let fresh = self
             .origin
             .is_some_and(|at| now.duration_since(at) <= ORIGIN_TTL);
-        if !config.enabled || quiet || !fresh || self.used >= config.chain {
+        let wanted = match config.mode {
+            FollowUpMode::Question => question,
+            FollowUpMode::Always => true,
+        };
+        if !config.enabled || quiet || !fresh || !wanted || self.used >= config.chain {
             return false;
         }
         let length = config.window
-            + if question {
+            + if question && config.mode == FollowUpMode::Always {
                 QUESTION_EXTRA
             } else {
                 Duration::ZERO
@@ -61,7 +114,9 @@ impl FollowUp {
         self.window = Some(Window {
             listen_from: now + config.holdoff,
             deadline: now + config.holdoff + length,
-            onset: 0,
+            loud: 0,
+            total: 0,
+            gap: 0,
         });
         true
     }
@@ -79,15 +134,25 @@ impl FollowUp {
             return false;
         };
         if now < window.listen_from {
-            window.onset = 0;
+            window.loud = 0;
+            window.total = 0;
+            window.gap = 0;
             return false;
         }
         if loud {
-            window.onset += 1;
+            window.loud += 1;
+            window.total += 1;
+            window.gap = 0;
         } else {
-            window.onset = 0;
+            window.gap += 1;
+            if window.gap > ONSET_GAP_FRAMES {
+                window.loud = 0;
+                window.total = 0;
+            } else if window.total > 0 {
+                window.total += 1;
+            }
         }
-        window.onset >= ONSET_FRAMES
+        window.loud >= ONSET_FRAMES && window.loud * 100 >= window.total * ONSET_DENSITY_PERCENT
     }
 
     pub fn expired(&self, now: Instant) -> bool {
@@ -131,6 +196,14 @@ mod tests {
             window: Duration::from_secs(6),
             holdoff: ECHO_HOLDOFF,
             chain: 3,
+            mode: FollowUpMode::Always,
+        }
+    }
+
+    fn asking() -> Config {
+        Config {
+            mode: FollowUpMode::Question,
+            ..config()
         }
     }
 
@@ -212,7 +285,121 @@ mod tests {
     }
 
     #[test]
-    fn a_question_extends_the_window() {
+    fn a_statement_does_not_open_the_window_by_default() {
+        let (mut state, now) = spoken();
+        assert!(!state.open(now, &asking(), false, false));
+        assert!(!state.is_open());
+        assert!(state.open(now, &asking(), true, false));
+        assert!(state.is_open());
+    }
+
+    #[test]
+    fn a_question_window_has_the_plain_length() {
+        let (mut state, now) = spoken();
+        state.open(now, &asking(), true, false);
+        let end = now + ECHO_HOLDOFF + Duration::from_secs(6);
+        assert!(!state.expired(end - Duration::from_millis(1)));
+        assert!(state.expired(end));
+    }
+
+    #[test]
+    fn a_chain_only_continues_when_the_next_reply_asks_again() {
+        let (mut state, now) = spoken();
+        assert!(state.open(now, &asking(), true, false));
+        state.begin();
+        assert!(state.take_start());
+        state.note_turn(true, now);
+        assert!(!state.open(now, &asking(), false, false));
+        state.note_turn(true, now);
+        assert!(state.open(now, &asking(), true, false));
+    }
+
+    #[test]
+    fn speech_needs_a_sustained_onset_of_about_three_hundred_ms() {
+        let (mut state, now) = spoken();
+        state.open(now, &config(), false, false);
+        let later = now + ECHO_HOLDOFF + Duration::from_secs(1);
+        for _ in 0..14 {
+            assert!(!state.hear(later, true));
+        }
+        assert!(state.hear(later, true));
+    }
+
+    #[test]
+    fn short_gaps_inside_speech_do_not_restart_the_onset() {
+        let (mut state, now) = spoken();
+        state.open(now, &config(), false, false);
+        let later = now + ECHO_HOLDOFF + Duration::from_secs(1);
+        let mut started = false;
+        for _ in 0..3 {
+            for _ in 0..6 {
+                started |= state.hear(later, true);
+            }
+            state.hear(later, false);
+        }
+        assert!(started);
+    }
+
+    #[test]
+    fn a_long_pause_or_a_flutter_never_starts_a_turn() {
+        let (mut state, now) = spoken();
+        state.open(now, &config(), false, false);
+        let later = now + ECHO_HOLDOFF + Duration::from_secs(1);
+        for _ in 0..40 {
+            for _ in 0..14 {
+                assert!(!state.hear(later, true));
+            }
+            for _ in 0..5 {
+                state.hear(later, false);
+            }
+        }
+        for _ in 0..200 {
+            assert!(!state.hear(later, true));
+            assert!(!state.hear(later, false));
+        }
+    }
+
+    #[test]
+    fn empty_filler_and_one_word_transcripts_are_not_sent() {
+        for text in [
+            "",
+            "  ",
+            "Um.",
+            "uh huh",
+            "hmm",
+            "Mm-hm",
+            "the",
+            "Thank you.",
+            "Gracias",
+            "Pause",
+        ] {
+            assert!(!worth_sending(text, false), "{text}");
+            assert!(!worth_sending(text, true), "{text}");
+        }
+    }
+
+    #[test]
+    fn real_requests_are_sent() {
+        for text in [
+            "what time is it",
+            "Open the calendar",
+            "sí, ábrelo",
+            "no thanks",
+        ] {
+            assert!(worth_sending(text, false), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_short_answer_only_counts_after_a_question() {
+        for text in ["Yes", "no.", "Sí", "Okay!", "claro"] {
+            assert!(worth_sending(text, true), "{text}");
+            assert!(!worth_sending(text, false), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_question_extends_the_window_when_always_listening() {
         let (mut state, now) = spoken();
         state.open(now, &config(), true, false);
         let plain_end = now + ECHO_HOLDOFF + Duration::from_secs(6);

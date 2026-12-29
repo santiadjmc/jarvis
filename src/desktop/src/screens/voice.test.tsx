@@ -573,6 +573,11 @@ describe("voice settings", () => {
     expect(
       screen.getByRole("switch", { name: /Keep listening after Jarvis answers/ }),
     ).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByLabelText("Follow-up mode")).toHaveValue("question");
+    fireEvent.change(screen.getByLabelText("Follow-up mode"), { target: { value: "always" } });
+    await waitFor(() =>
+      expect(voice.api.setSettings).toHaveBeenCalledWith({ followUpMode: "always" }),
+    );
     fireEvent.change(screen.getByLabelText(/Wait 6 s/), { target: { value: "10" } });
     await waitFor(() => expect(voice.api.setSettings).toHaveBeenCalledWith({ followUpSecs: 10 }));
     fireEvent.change(screen.getByLabelText(/In a row 3/), { target: { value: "5" } });

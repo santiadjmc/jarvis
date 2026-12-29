@@ -40,6 +40,14 @@ pub enum WakeEngine {
     Keywords,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FollowUpMode {
+    #[default]
+    Question,
+    Always,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VoiceSettings {
@@ -51,6 +59,7 @@ pub struct VoiceSettings {
     pub wake_verify: bool,
     pub wake_owner_peak: Option<f32>,
     pub follow_up: bool,
+    pub follow_up_mode: FollowUpMode,
     pub follow_up_secs: f32,
     pub follow_up_chain: u8,
     pub ptt_enabled: bool,
@@ -92,6 +101,7 @@ impl Default for VoiceSettings {
             wake_verify: true,
             wake_owner_peak: None,
             follow_up: true,
+            follow_up_mode: FollowUpMode::Question,
             follow_up_secs: DEFAULT_FOLLOW_UP_SECS,
             follow_up_chain: DEFAULT_FOLLOW_UP_CHAIN,
             ptt_enabled: true,

@@ -672,16 +672,23 @@ impl VoiceService {
         let _ = tx.send(Msg::Settings(Box::new(initial.clone())));
         std::thread::Builder::new()
             .name("jarvis-voice".into())
-            .spawn(move || loop {
-                let wait = if controller.busy() {
-                    Duration::from_millis(50)
-                } else {
-                    Duration::from_secs(1)
-                };
-                match rx.recv_timeout(wait) {
-                    Ok(message) => controller.handle(message),
-                    Err(RecvTimeoutError::Timeout) => controller.handle(Msg::Tick),
-                    Err(RecvTimeoutError::Disconnected) => break,
+            .spawn(move || {
+                let mut last_tick = std::time::Instant::now();
+                loop {
+                    let wait = if controller.busy() {
+                        Duration::from_millis(50)
+                    } else {
+                        Duration::from_secs(1)
+                    };
+                    match rx.recv_timeout(wait) {
+                        Ok(message) => controller.handle(message),
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    }
+                    if last_tick.elapsed() >= wait {
+                        last_tick = std::time::Instant::now();
+                        controller.handle(Msg::Tick);
+                    }
                 }
             })
             .ok();

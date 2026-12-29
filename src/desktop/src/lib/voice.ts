@@ -8,6 +8,7 @@ export type SpeechDevice = "auto" | "gpu" | "cpu";
 export type SpeakMode = "always" | "voice" | "never";
 export type VoicePhase = "off" | "armed" | "listening" | "transcribing" | "speaking" | "followUp";
 export type WakeEngine = "neural" | "keywords";
+export type FollowUpMode = "question" | "always";
 export type WakeOutcome = "confident" | "verified" | "unverified" | "rejected";
 export type VoiceSource = "wake" | "talk" | "mic" | "test";
 
@@ -20,6 +21,7 @@ export interface VoiceSettings {
   wakeVerify: boolean;
   wakeOwnerPeak: number | null;
   followUp: boolean;
+  followUpMode: FollowUpMode;
   followUpSecs: number;
   followUpChain: number;
   pttEnabled: boolean;
@@ -49,6 +51,7 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   wakeVerify: true,
   wakeOwnerPeak: null,
   followUp: true,
+  followUpMode: "question",
   followUpSecs: 6,
   followUpChain: 3,
   pttEnabled: true,

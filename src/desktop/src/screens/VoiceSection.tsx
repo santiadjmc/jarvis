@@ -12,6 +12,7 @@ import {
   type SpeakMode,
   type SpeechDevice,
   type VoiceModel,
+  type FollowUpMode,
   type WakeEngine,
   type WakeOutcome,
 } from "@/lib/voice";
@@ -848,6 +849,19 @@ export function VoiceSection() {
         />
         {settings.followUp ? (
           <div className="voice-grid">
+            <label className="switch-row__label" htmlFor="follow-up-mode">
+              Listen
+            </label>
+            <Select
+              label="Follow-up mode"
+              value={settings.followUpMode}
+              onChange={(value) =>
+                void voice.getState().update({ followUpMode: value as FollowUpMode })
+              }
+            >
+              <option value="question">Only when Jarvis asks something</option>
+              <option value="always">After every spoken reply</option>
+            </Select>
             <label className="switch-row__label" htmlFor="follow-up-secs">
               Wait {settings.followUpSecs} s
             </label>
@@ -881,8 +895,8 @@ export function VoiceSection() {
           </div>
         ) : null}
         <p className="settings-block__hint">
-          The window is longer when the reply ends with a question, stays shut during quiet hours
-          and closes when you stop or cancel.
+          It opens only when the reply ends with a question, unless you choose every reply, closes
+          after the wait, stays shut during quiet hours and closes when you stop or cancel.
         </p>
       </div>
 
