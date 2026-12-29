@@ -232,6 +232,11 @@ pub fn voice_meter(service: Service<'_>, on: bool) {
 }
 
 #[tauri::command]
+pub fn voice_wake_test(service: Service<'_>, on: bool) {
+    service.send(Msg::WakeTest(on));
+}
+
+#[tauri::command]
 pub fn voice_test_listen(service: Service<'_>) {
     service.send(Msg::StartTest);
 }

@@ -202,11 +202,37 @@ impl Transcribe for FakeTranscribe {
     }
 }
 
-struct FakeWake;
+struct FakeWake {
+    continuous: bool,
+}
 
 impl WakeDetector for FakeWake {
     fn feed(&mut self, frame: &[i16]) -> bool {
         frame.first() == Some(&9999)
+    }
+
+    fn read(&mut self, frame: &[i16]) -> Reading {
+        let (grade, score) = match frame.first() {
+            Some(9999) => (Grade::Confident(0.97), 0.97),
+            Some(9998) => (Grade::Borderline(0.3), 0.3),
+            Some(9997) => (Grade::Borderline(0.7), 0.7),
+            _ => (Grade::None, 0.01),
+        };
+        Reading {
+            grade,
+            score: self.continuous.then_some(score),
+        }
+    }
+
+    fn continuous(&self) -> bool {
+        self.continuous
+    }
+
+    fn thresholds(&self) -> Option<Thresholds> {
+        Some(Thresholds {
+            low: 0.18,
+            high: 0.55,
+        })
     }
 }
 
@@ -214,6 +240,7 @@ struct FakeEngines {
     stt: AtomicBool,
     tts: AtomicBool,
     wake: AtomicBool,
+    continuous: AtomicBool,
     sessions: AtomicUsize,
     synths: Mutex<Vec<String>>,
     picks: Mutex<Vec<(String, i32, Lang)>>,
@@ -266,7 +293,9 @@ impl Engines for FakeEngines {
         self.wake.load(Ordering::SeqCst)
     }
     fn wake_session(&self, _phrase: &str, _s: f32) -> Result<Box<dyn WakeDetector>, String> {
-        Ok(Box::new(FakeWake))
+        Ok(Box::new(FakeWake {
+            continuous: self.continuous.load(Ordering::SeqCst),
+        }))
     }
     fn prewarm(&self, _settings: &VoiceSettings) {}
 }
@@ -294,6 +323,7 @@ fn rig() -> Rig {
         stt: AtomicBool::new(true),
         tts: AtomicBool::new(true),
         wake: AtomicBool::new(true),
+        continuous: AtomicBool::new(false),
         sessions: AtomicUsize::new(0),
         synths: Mutex::new(Vec::new()),
         picks: Mutex::new(Vec::new()),
@@ -1520,4 +1550,144 @@ fn a_missing_multilingual_voice_is_not_warmed() {
     rig.settings(|_| {});
     talk_turn(&mut rig);
     assert!(rig.engines.warmed.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_confident_hit_starts_the_turn_at_once() {
+    let mut rig = rig();
+    rig.settings(wake_on);
+    rig.frames(&wake_marker(), 1);
+    assert_eq!(rig.controller.phase(), Phase::Listening);
+}
+
+#[test]
+fn a_borderline_hit_is_checked_by_speech_recognition_and_accepted() {
+    let mut rig = rig();
+    rig.engines.continuous.store(true, Ordering::SeqCst);
+    rig.settings(wake_on);
+    *rig.engines.reply.lock().unwrap() = vec!["hey", "jarvis"];
+    rig.frames(&loud(), 30);
+    rig.frames(&[9998; 320], 1);
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+    rig.pump();
+    assert_eq!(rig.controller.phase(), Phase::Listening);
+    assert_eq!(rig.out.last_state().source, Some(Source::Wake));
+}
+
+#[test]
+fn a_borderline_hit_the_check_does_not_confirm_is_dropped() {
+    let mut rig = rig();
+    rig.engines.continuous.store(true, Ordering::SeqCst);
+    rig.settings(wake_on);
+    *rig.engines.reply.lock().unwrap() = vec!["pass", "the", "salt"];
+    rig.frames(&loud(), 30);
+    rig.frames(&[9998; 320], 1);
+    rig.pump();
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+    assert!(rig.out.finals().is_empty());
+    assert!(rig.out.notices().is_empty());
+}
+
+#[test]
+fn audio_during_the_check_is_kept_for_the_request() {
+    let mut rig = rig();
+    rig.engines.continuous.store(true, Ordering::SeqCst);
+    rig.settings(wake_on);
+    *rig.engines.reply.lock().unwrap() = vec!["jarvis"];
+    rig.frames(&loud(), 30);
+    rig.frames(&[9998; 320], 1);
+    rig.frames(&loud(), 10);
+    rig.pump();
+    assert_eq!(rig.controller.phase(), Phase::Listening);
+}
+
+#[test]
+fn without_local_recognition_a_borderline_hit_needs_a_higher_score() {
+    let mut rig = rig();
+    rig.engines.continuous.store(true, Ordering::SeqCst);
+    rig.settings(|s| {
+        s.wake_enabled = true;
+        s.location = Location::Server;
+    });
+    rig.frames(&loud(), 30);
+    rig.frames(&[9998; 320], 1);
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+    rig.frames(&loud(), 30);
+    rig.frames(&[9997; 320], 1);
+    assert_eq!(rig.controller.phase(), Phase::Listening);
+}
+
+#[test]
+fn turning_the_check_off_skips_the_transcription() {
+    let mut rig = rig();
+    rig.engines.continuous.store(true, Ordering::SeqCst);
+    rig.settings(|s| {
+        s.wake_enabled = true;
+        s.wake_verify = false;
+    });
+    rig.frames(&loud(), 30);
+    rig.frames(&[9997; 320], 1);
+    assert_eq!(rig.controller.phase(), Phase::Listening);
+    assert_eq!(rig.engines.sessions.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn the_wake_test_reports_scores_and_detections_without_starting_a_turn() {
+    let mut rig = rig();
+    rig.engines.continuous.store(true, Ordering::SeqCst);
+    rig.settings(|_| {});
+    assert_eq!(rig.mic_live(), 0);
+    rig.controller.handle(Msg::WakeTest(true));
+    assert_eq!(rig.mic_live(), 1);
+    rig.frames(&quiet(), 3);
+    rig.frames(&wake_marker(), 1);
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+    let events = rig.out.events.lock().unwrap().clone();
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, Event::WakeScore { low, high, .. } if *low == 0.18 && *high == 0.55)));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, Event::WakeHeard { outcome, .. } if outcome == "confident")));
+    rig.controller.handle(Msg::WakeTest(false));
+    assert_eq!(rig.mic_live(), 0);
+}
+
+#[test]
+fn a_continuous_detector_hears_every_frame_without_the_gate() {
+    let mut rig = rig();
+    rig.engines.continuous.store(true, Ordering::SeqCst);
+    rig.settings(wake_on);
+    rig.frames(&quiet(), 200);
+    rig.frames(&wake_marker(), 1);
+    assert_eq!(rig.controller.phase(), Phase::Listening);
+}
+
+#[test]
+fn a_rejected_check_shows_up_in_the_test_with_what_was_heard() {
+    let mut rig = rig();
+    rig.engines.continuous.store(true, Ordering::SeqCst);
+    rig.settings(|_| {});
+    rig.controller.handle(Msg::WakeTest(true));
+    *rig.engines.reply.lock().unwrap() = vec!["nothing", "here"];
+    rig.frames(&[9998; 320], 1);
+    rig.pump();
+    let events = rig.out.events.lock().unwrap().clone();
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Event::WakeHeard { outcome, heard: Some(text), .. } if outcome == "rejected" && text == "nothing here"
+    )));
+}
+
+#[test]
+fn changing_the_detector_or_calibration_rebuilds_it() {
+    let mut rig = rig();
+    rig.settings(wake_on);
+    let before = rig.out.last_state().wake_ready;
+    assert!(before);
+    rig.settings(|s| {
+        s.wake_enabled = true;
+        s.wake_owner_peak = Some(0.2);
+    });
+    assert!(rig.out.last_state().wake_ready);
 }

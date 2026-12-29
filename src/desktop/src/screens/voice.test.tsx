@@ -488,4 +488,83 @@ describe("voice settings", () => {
     view.unmount();
     expect(voice.meter).toEqual([true, false]);
   });
+  it("offers the neural detector and the second check", async () => {
+    const { voice } = await mount({
+      settings: { wakeEnabled: true },
+      models: [
+        voiceModel({ id: "oww-hey-jarvis", kind: "wake", installed: true }),
+        voiceModel({ id: "kws-zipformer", kind: "wake", installed: true }),
+      ],
+    });
+    fireEvent.change(screen.getByLabelText("Wake word detector"), {
+      target: { value: "keywords" },
+    });
+    await waitFor(() =>
+      expect(voice.api.setSettings).toHaveBeenCalledWith({ wakeEngine: "keywords" }),
+    );
+    fireEvent.click(screen.getByRole("switch", { name: /Double check with speech recognition/ }));
+    await waitFor(() => expect(voice.api.setSettings).toHaveBeenCalledWith({ wakeVerify: false }));
+  });
+
+  it("offers the neural download when it is missing", async () => {
+    await mount({
+      settings: { wakeEnabled: true },
+      models: [
+        voiceModel({ id: "oww-hey-jarvis", kind: "wake", label: "Hey Jarvis detector" }),
+        voiceModel({ id: "kws-zipformer", kind: "wake", installed: true }),
+      ],
+    });
+    expect(screen.getByText("Hey Jarvis detector")).toBeInTheDocument();
+    expect(screen.getByText("Neural (not downloaded)")).toBeInTheDocument();
+  });
+
+  it("shows live wake scores and the last detection in the test", async () => {
+    const { voice } = await mount({ settings: { wakeEnabled: true } });
+    const panel = screen.getByTestId("wake-test");
+    fireEvent.click(within(panel).getByRole("button", { name: "Start test" }));
+    await waitFor(() => expect(voice.wakeTest).toEqual([true]));
+    act(() => voice.emit({ type: "wakeScore", score: 0.42, low: 0.18, high: 0.55 }));
+    expect(within(panel).getByRole("meter", { name: "Wake word score" })).toHaveAttribute(
+      "aria-valuenow",
+      "0.42",
+    );
+    expect(within(panel).getByText(/Waiting for the wake word/)).toBeInTheDocument();
+    act(() =>
+      voice.emit({ type: "wakeHeard", score: 0.42, outcome: "verified", heard: "Hey Jarvis" }),
+    );
+    expect(within(panel).getByText(/confirmed by speech recognition/)).toBeInTheDocument();
+    expect(within(panel).getByText(/Highest score so far 0.42/)).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole("button", { name: "Stop test" }));
+    await waitFor(() => expect(voice.wakeTest).toEqual([true, false]));
+  });
+
+  it("trains the trigger from five samples of the owner's voice", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { voice } = await mount({ settings: { wakeEnabled: true } });
+      const panel = screen.getByTestId("wake-test");
+      fireEvent.click(within(panel).getByRole("button", { name: "Start test" }));
+      await waitFor(() => expect(voice.wakeTest).toEqual([true]));
+      const peaks = [0.3, 0.1, 0.5, 0.2, 0.4];
+      for (const [index, peak] of peaks.entries()) {
+        fireEvent.click(
+          within(panel).getByRole("button", { name: `Record sample ${index + 1} of 5` }),
+        );
+        act(() => voice.emit({ type: "wakeScore", score: peak, low: 0.18, high: 0.55 }));
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(3100);
+        });
+      }
+      await waitFor(() =>
+        expect(voice.api.setSettings).toHaveBeenCalledWith({ wakeOwnerPeak: 0.3 }),
+      );
+      expect(await within(panel).findByText(/Trained, typical score 0.30/)).toBeInTheDocument();
+      fireEvent.click(within(panel).getByRole("button", { name: "Reset training" }));
+      await waitFor(() =>
+        expect(voice.api.setSettings).toHaveBeenCalledWith({ wakeOwnerPeak: null }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
