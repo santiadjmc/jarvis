@@ -52,11 +52,29 @@ pub struct FollowUp {
     starting: bool,
 }
 
-pub fn ends_with_question(text: &str) -> bool {
-    text.trim_end_matches(|c: char| {
-        c.is_whitespace() || matches!(c, '"' | '\'' | ')' | '”' | '’' | '»' | '*' | '_')
-    })
-    .ends_with('?')
+pub fn asks_question(text: &str) -> bool {
+    let chars: Vec<char> = text.trim().chars().collect();
+    let mut ends: Vec<char> = Vec::new();
+    for (i, c) in chars.iter().enumerate() {
+        if !matches!(c, '.' | '!' | '?' | '…') {
+            continue;
+        }
+        let next = chars[i + 1..]
+            .iter()
+            .find(|n| !matches!(n, '"' | '\'' | ')' | '”' | '’' | '»' | '*' | '_'));
+        if next.is_none_or(|n| n.is_whitespace()) {
+            ends.push(*c);
+        }
+    }
+    if let Some(last) = chars.iter().rev().find(|c| !c.is_whitespace()) {
+        if !matches!(
+            last,
+            '.' | '!' | '?' | '…' | '"' | '\'' | ')' | '”' | '’' | '»' | '*' | '_'
+        ) {
+            ends.push('.');
+        }
+    }
+    ends.iter().rev().take(2).any(|c| *c == '?')
 }
 
 pub fn worth_sending(text: &str, answers_question: bool) -> bool {
@@ -465,12 +483,15 @@ mod tests {
     }
 
     #[test]
-    fn questions_are_spotted_at_the_end_of_a_reply() {
-        assert!(ends_with_question("Do you want me to open it?"));
-        assert!(ends_with_question("¿Quieres que lo abra? "));
-        assert!(ends_with_question("Shall I? \""));
-        assert!(!ends_with_question("It is done."));
-        assert!(!ends_with_question("Which one? Never mind."));
-        assert!(!ends_with_question(""));
+    fn a_question_near_the_end_counts() {
+        assert!(asks_question(
+            "Con gusto, señor. ¿A qué hora quiere la alarma y en qué día? Con eso la programo como recordatorio."
+        ));
+        assert!(asks_question("Done. Shall I open it?"));
+        assert!(asks_question("¿Cuál? "));
+        assert!(asks_question("Shall I? \""));
+        assert!(!asks_question("Which one? Fine. Done. It is open."));
+        assert!(!asks_question("It is done."));
+        assert!(!asks_question(""));
     }
 }

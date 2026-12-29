@@ -2156,3 +2156,108 @@ fn changing_the_detector_or_calibration_rebuilds_it() {
     });
     assert!(rig.out.last_state().wake_ready);
 }
+
+fn question_rig() -> Rig {
+    let mut rig = rig();
+    rig.controller.tune_follow_up(Duration::ZERO, None);
+    rig.settings(|s| {
+        always_on(s);
+        s.follow_up_mode = FollowUpMode::Question;
+    });
+    rig
+}
+
+fn chunked_reply(rig: &mut Rig, chunks: &[&str], expects: Option<bool>) {
+    rig.controller.handle(Msg::TurnOrigin { spoken: true });
+    rig.controller.handle(Msg::SpeakMore {
+        text: chunks[0].into(),
+        language: None,
+    });
+    rig.pump_until_idle_speaking();
+    for chunk in &chunks[1..] {
+        rig.controller.handle(Msg::SpeakMore {
+            text: (*chunk).into(),
+            language: None,
+        });
+        if let Some(expects) = expects {
+            rig.controller.handle(Msg::ReplyExpects(expects));
+        }
+        rig.pump_until_idle_speaking();
+    }
+}
+
+#[test]
+fn the_flag_survives_playback_draining_between_chunks() {
+    let mut rig = question_rig();
+    rig.controller.handle(Msg::TurnOrigin { spoken: true });
+    rig.controller.handle(Msg::SpeakMore {
+        text: "Con gusto, señor.".into(),
+        language: None,
+    });
+    rig.controller.handle(Msg::SpeakMore {
+        text: "Con eso la programo como recordatorio.".into(),
+        language: None,
+    });
+    rig.controller.handle(Msg::ReplyExpects(true));
+    for _ in 0..4 {
+        rig.pump_until_idle_speaking();
+    }
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+}
+
+#[test]
+fn the_flag_arriving_before_the_last_chunk_is_spoken_still_opens_the_window() {
+    let mut rig = question_rig();
+    chunked_reply(
+        &mut rig,
+        &["Con gusto, señor.", "Con eso la programo."],
+        Some(true),
+    );
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+}
+
+#[test]
+fn a_false_flag_keeps_the_window_shut_even_after_a_question() {
+    let mut rig = question_rig();
+    chunked_reply(
+        &mut rig,
+        &["¿A qué hora quiere la alarma?", "Con eso la programo."],
+        Some(false),
+    );
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+}
+
+#[test]
+fn a_question_before_the_last_sentence_opens_the_window_without_a_flag() {
+    let mut rig = question_rig();
+    chunked_reply(
+        &mut rig,
+        &[
+            "Con gusto, señor. ¿A qué hora quiere la alarma?",
+            "Con eso la programo como recordatorio.",
+        ],
+        None,
+    );
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+}
+
+#[test]
+fn a_flag_that_arrives_after_playback_ended_opens_the_window() {
+    let mut rig = question_rig();
+    chunked_reply(&mut rig, &["Hecho.", "Listo."], None);
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+    rig.controller.handle(Msg::ReplyExpects(true));
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+}
+
+#[test]
+fn a_new_request_does_not_inherit_the_previous_flag() {
+    let mut rig = question_rig();
+    chunked_reply(&mut rig, &["¿Cuál?", "Dígame."], Some(true));
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+    rig.controller.handle(Msg::StopSpeaking);
+    rig.controller.handle(Msg::Listen);
+    rig.controller.handle(Msg::Cancel);
+    chunked_reply(&mut rig, &["Son las doce.", "Es mediodía."], None);
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+}
