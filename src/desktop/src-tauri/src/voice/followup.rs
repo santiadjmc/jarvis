@@ -52,11 +52,29 @@ pub struct FollowUp {
     starting: bool,
 }
 
-pub fn ends_with_question(text: &str) -> bool {
-    text.trim_end_matches(|c: char| {
-        c.is_whitespace() || matches!(c, '"' | '\'' | ')' | '”' | '’' | '»' | '*' | '_')
-    })
-    .ends_with('?')
+pub fn asks_question(text: &str) -> bool {
+    let chars: Vec<char> = text.trim().chars().collect();
+    let mut ends: Vec<char> = Vec::new();
+    for (i, c) in chars.iter().enumerate() {
+        if !matches!(c, '.' | '!' | '?' | '…') {
+            continue;
+        }
+        let next = chars[i + 1..]
+            .iter()
+            .find(|n| !matches!(n, '"' | '\'' | ')' | '”' | '’' | '»' | '*' | '_'));
+        if next.is_none_or(|n| n.is_whitespace()) {
+            ends.push(*c);
+        }
+    }
+    if let Some(last) = chars.iter().rev().find(|c| !c.is_whitespace()) {
+        if !matches!(
+            last,
+            '.' | '!' | '?' | '…' | '"' | '\'' | ')' | '”' | '’' | '»' | '*' | '_'
+        ) {
+            ends.push('.');
+        }
+    }
+    ends.iter().rev().take(2).any(|c| *c == '?')
 }
 
 pub fn worth_sending(text: &str, answers_question: bool) -> bool {
@@ -93,16 +111,28 @@ impl FollowUp {
         }
     }
 
-    pub fn open(&mut self, now: Instant, config: &Config, question: bool, quiet: bool) -> bool {
-        self.window = None;
+    pub fn refusal(&self, now: Instant, config: &Config, question: bool) -> Option<&'static str> {
+        if !config.enabled {
+            return Some("disabled");
+        }
         let fresh = self
             .origin
             .is_some_and(|at| now.duration_since(at) <= ORIGIN_TTL);
-        let wanted = match config.mode {
-            FollowUpMode::Question => question,
-            FollowUpMode::Always => true,
-        };
-        if !config.enabled || quiet || !fresh || !wanted || self.used >= config.chain {
+        if !fresh {
+            return Some("stale");
+        }
+        if config.mode == FollowUpMode::Question && !question {
+            return Some("not wanted");
+        }
+        if self.used >= config.chain {
+            return Some("chain");
+        }
+        None
+    }
+
+    pub fn open(&mut self, now: Instant, config: &Config, question: bool) -> bool {
+        self.window = None;
+        if self.refusal(now, config, question).is_some() {
             return false;
         }
         let length = config.window
@@ -218,7 +248,7 @@ mod tests {
     fn a_spoken_turn_opens_a_window_after_the_reply() {
         let (mut state, now) = spoken();
         assert!(!state.is_open());
-        assert!(state.open(now, &config(), false, false));
+        assert!(state.open(now, &config(), false));
         assert!(state.is_open());
     }
 
@@ -227,22 +257,22 @@ mod tests {
         let now = Instant::now();
         let mut state = FollowUp::default();
         state.note_turn(false, now);
-        assert!(!state.open(now, &config(), false, false));
+        assert!(!state.open(now, &config(), false));
         let mut state = FollowUp::default();
-        assert!(!state.open(now, &config(), false, false));
+        assert!(!state.open(now, &config(), false));
     }
 
     #[test]
     fn typing_after_a_voice_turn_withdraws_the_window() {
         let (mut state, now) = spoken();
         state.note_turn(false, now);
-        assert!(!state.open(now, &config(), false, false));
+        assert!(!state.open(now, &config(), false));
     }
 
     #[test]
     fn the_window_ignores_the_echo_of_the_reply() {
         let (mut state, now) = spoken();
-        state.open(now, &config(), false, false);
+        state.open(now, &config(), false);
         assert!(!state.listening(now));
         for _ in 0..40 {
             assert!(!state.hear(now + Duration::from_millis(300), true));
@@ -254,7 +284,7 @@ mod tests {
     #[test]
     fn sustained_speech_after_the_holdoff_starts_a_turn() {
         let (mut state, now) = spoken();
-        state.open(now, &config(), false, false);
+        state.open(now, &config(), false);
         let later = now + ECHO_HOLDOFF + Duration::from_secs(1);
         for _ in 0..ONSET_FRAMES - 1 {
             assert!(!state.hear(later, true));
@@ -265,7 +295,7 @@ mod tests {
     #[test]
     fn a_short_noise_does_not_start_a_turn() {
         let (mut state, now) = spoken();
-        state.open(now, &config(), false, false);
+        state.open(now, &config(), false);
         let later = now + ECHO_HOLDOFF + Duration::from_secs(1);
         for _ in 0..50 {
             assert!(!state.hear(later, true));
@@ -276,27 +306,27 @@ mod tests {
     #[test]
     fn the_window_closes_silently_after_the_configured_time() {
         let (mut state, now) = spoken();
-        state.open(now, &config(), false, false);
+        state.open(now, &config(), false);
         assert!(!state.expired(now + Duration::from_secs(6)));
         assert!(state.expired(now + ECHO_HOLDOFF + Duration::from_secs(6)));
         state.close();
         assert!(!state.is_open());
-        assert!(!state.open(now, &config(), false, false));
+        assert!(!state.open(now, &config(), false));
     }
 
     #[test]
     fn a_statement_does_not_open_the_window_by_default() {
         let (mut state, now) = spoken();
-        assert!(!state.open(now, &asking(), false, false));
+        assert!(!state.open(now, &asking(), false));
         assert!(!state.is_open());
-        assert!(state.open(now, &asking(), true, false));
+        assert!(state.open(now, &asking(), true));
         assert!(state.is_open());
     }
 
     #[test]
     fn a_question_window_has_the_plain_length() {
         let (mut state, now) = spoken();
-        state.open(now, &asking(), true, false);
+        state.open(now, &asking(), true);
         let end = now + ECHO_HOLDOFF + Duration::from_secs(6);
         assert!(!state.expired(end - Duration::from_millis(1)));
         assert!(state.expired(end));
@@ -305,19 +335,19 @@ mod tests {
     #[test]
     fn a_chain_only_continues_when_the_next_reply_asks_again() {
         let (mut state, now) = spoken();
-        assert!(state.open(now, &asking(), true, false));
+        assert!(state.open(now, &asking(), true));
         state.begin();
         assert!(state.take_start());
         state.note_turn(true, now);
-        assert!(!state.open(now, &asking(), false, false));
+        assert!(!state.open(now, &asking(), false));
         state.note_turn(true, now);
-        assert!(state.open(now, &asking(), true, false));
+        assert!(state.open(now, &asking(), true));
     }
 
     #[test]
     fn speech_needs_a_sustained_onset_of_about_three_hundred_ms() {
         let (mut state, now) = spoken();
-        state.open(now, &config(), false, false);
+        state.open(now, &config(), false);
         let later = now + ECHO_HOLDOFF + Duration::from_secs(1);
         for _ in 0..14 {
             assert!(!state.hear(later, true));
@@ -328,7 +358,7 @@ mod tests {
     #[test]
     fn short_gaps_inside_speech_do_not_restart_the_onset() {
         let (mut state, now) = spoken();
-        state.open(now, &config(), false, false);
+        state.open(now, &config(), false);
         let later = now + ECHO_HOLDOFF + Duration::from_secs(1);
         let mut started = false;
         for _ in 0..3 {
@@ -343,7 +373,7 @@ mod tests {
     #[test]
     fn a_long_pause_or_a_flutter_never_starts_a_turn() {
         let (mut state, now) = spoken();
-        state.open(now, &config(), false, false);
+        state.open(now, &config(), false);
         let later = now + ECHO_HOLDOFF + Duration::from_secs(1);
         for _ in 0..40 {
             for _ in 0..14 {
@@ -401,7 +431,7 @@ mod tests {
     #[test]
     fn a_question_extends_the_window_when_always_listening() {
         let (mut state, now) = spoken();
-        state.open(now, &config(), true, false);
+        state.open(now, &config(), true);
         let plain_end = now + ECHO_HOLDOFF + Duration::from_secs(6);
         assert!(!state.expired(plain_end));
         assert!(state.expired(plain_end + QUESTION_EXTRA));
@@ -411,66 +441,81 @@ mod tests {
     fn follow_ups_chain_up_to_the_limit() {
         let (mut state, now) = spoken();
         for round in 0..3 {
-            assert!(state.open(now, &config(), false, false), "round {round}");
+            assert!(state.open(now, &config(), false), "round {round}");
             state.begin();
             assert!(state.take_start());
             state.note_turn(true, now);
         }
-        assert!(!state.open(now, &config(), false, false));
+        assert!(!state.open(now, &config(), false));
     }
 
     #[test]
     fn a_fresh_wake_turn_resets_the_chain() {
         let (mut state, now) = spoken();
         for _ in 0..3 {
-            state.open(now, &config(), false, false);
+            state.open(now, &config(), false);
             state.begin();
             state.take_start();
             state.note_turn(true, now);
         }
         assert!(!state.take_start());
         state.note_turn(true, now);
-        assert!(state.open(now, &config(), false, false));
+        assert!(state.open(now, &config(), false));
     }
 
     #[test]
     fn cancelling_closes_the_window_and_forgets_the_turn() {
         let (mut state, now) = spoken();
-        state.open(now, &config(), false, false);
+        state.open(now, &config(), false);
         state.close();
         assert!(!state.is_open());
-        assert!(!state.open(now, &config(), false, false));
+        assert!(!state.open(now, &config(), false));
     }
 
     #[test]
-    fn quiet_hours_and_the_switch_keep_it_closed() {
+    fn the_switch_keeps_it_closed() {
         let (mut state, now) = spoken();
-        assert!(!state.open(now, &config(), false, true));
         let off = Config {
             enabled: false,
             ..config()
         };
-        assert!(!state.open(now, &off, false, false));
+        assert!(!state.open(now, &off, false));
+    }
+
+    #[test]
+    fn refusals_name_their_reason() {
+        let (state, now) = spoken();
+        let off = Config {
+            enabled: false,
+            ..config()
+        };
+        assert_eq!(state.refusal(now, &off, false), Some("disabled"));
+        assert_eq!(state.refusal(now, &asking(), false), Some("not wanted"));
+        assert_eq!(state.refusal(now, &asking(), true), None);
+        let later = now + ORIGIN_TTL + Duration::from_secs(1);
+        assert_eq!(state.refusal(later, &config(), false), Some("stale"));
+        assert_eq!(
+            FollowUp::default().refusal(now, &config(), false),
+            Some("stale")
+        );
     }
 
     #[test]
     fn an_old_turn_no_longer_counts() {
         let (mut state, now) = spoken();
-        assert!(!state.open(
-            now + ORIGIN_TTL + Duration::from_secs(1),
-            &config(),
-            false,
-            false
-        ));
+        assert!(!state.open(now + ORIGIN_TTL + Duration::from_secs(1), &config(), false));
     }
 
     #[test]
-    fn questions_are_spotted_at_the_end_of_a_reply() {
-        assert!(ends_with_question("Do you want me to open it?"));
-        assert!(ends_with_question("¿Quieres que lo abra? "));
-        assert!(ends_with_question("Shall I? \""));
-        assert!(!ends_with_question("It is done."));
-        assert!(!ends_with_question("Which one? Never mind."));
-        assert!(!ends_with_question(""));
+    fn a_question_near_the_end_counts() {
+        assert!(asks_question(
+            "Con gusto, señor. ¿A qué hora quiere la alarma y en qué día? Con eso la programo como recordatorio."
+        ));
+        assert!(asks_question("Done. Shall I open it?"));
+        assert!(asks_question("¿Cuál? "));
+        assert!(asks_question("Shall I? \""));
+        assert!(!asks_question("Which one? Fine. Done. It is open."));
+        assert!(!asks_question("It is done."));
+        assert!(!asks_question(""));
     }
 }

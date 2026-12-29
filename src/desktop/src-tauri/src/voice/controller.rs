@@ -208,7 +208,6 @@ pub struct Deps {
     pub hw: Arc<dyn Hardware>,
     pub engines: Arc<dyn Engines>,
     pub transport: TransportSource,
-    pub quiet: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 pub enum Msg {
@@ -362,8 +361,9 @@ pub struct Controller {
     follow: FollowUp,
     follow_holdoff: Duration,
     follow_window: Option<Duration>,
-    reply_question: bool,
+    reply_text: String,
     reply_expects: Option<bool>,
+    reply_done: bool,
     gate: Gate,
     lookback: VecDeque<Vec<i16>>,
     history: VecDeque<Vec<i16>>,
@@ -410,8 +410,9 @@ impl Controller {
             follow: FollowUp::default(),
             follow_holdoff: followup::ECHO_HOLDOFF,
             follow_window: None,
-            reply_question: false,
+            reply_text: String::new(),
             reply_expects: None,
+            reply_done: false,
             gate: Gate::default(),
             lookback: VecDeque::new(),
             history: VecDeque::new(),
@@ -478,9 +479,13 @@ impl Controller {
             Msg::WakeChecked { id, score, result } => self.on_wake_checked(id, score, result),
             Msg::Server(message) => self.on_server(message),
             Msg::ServerAudio { request_id, pcm } => self.on_server_audio(&request_id, &pcm),
-            Msg::Speak { text, language } => self.speak(&text, language),
+            Msg::Speak { text, language } => {
+                self.reset_reply();
+                self.reply_text.push_str(&sentence::spoken(&text));
+                self.speak(&text, language);
+            }
             Msg::SpeakMore { text, language } => self.speak_more(&text, language),
-            Msg::ReplyExpects(expects) => self.reply_expects = Some(expects),
+            Msg::ReplyExpects(expects) => self.on_reply_expects(expects),
             Msg::EngineNote(note) => self.notice("speech_device", note, None),
             Msg::StopSpeaking => {
                 if self.speech.is_some() {
@@ -783,6 +788,7 @@ impl Controller {
     }
 
     fn turn_origin(&mut self, spoken: bool) {
+        self.reset_reply();
         self.follow.note_turn(spoken, Instant::now());
         self.settle();
     }
@@ -1241,19 +1247,44 @@ impl Controller {
     }
 
     fn expects_reply(&self) -> bool {
-        self.reply_expects.unwrap_or(self.reply_question)
+        self.reply_expects
+            .unwrap_or_else(|| followup::asks_question(&self.reply_text))
+    }
+
+    fn reset_reply(&mut self) {
+        self.reply_text.clear();
+        self.reply_expects = None;
+        self.reply_done = false;
+    }
+
+    fn on_reply_expects(&mut self, expects: bool) {
+        self.reply_expects = Some(expects);
+        if self.speech.is_some() || !self.reply_done {
+            return;
+        }
+        if expects {
+            if !self.follow.is_open() {
+                self.open_follow_up();
+                self.settle();
+            }
+        } else if self.follow.is_open() {
+            self.follow.close();
+            self.settle();
+        }
     }
 
     fn open_follow_up(&mut self) {
         if self.speech.is_some() || self.turn.is_some() || self.pending.is_some() || self.paused {
             return;
         }
-        let quiet = (self.deps.quiet)();
         let config = self.follow_config();
-        if self
-            .follow
-            .open(Instant::now(), &config, self.expects_reply(), quiet)
-        {
+        let question = self.expects_reply();
+        let now = Instant::now();
+        if let Some(reason) = self.follow.refusal(now, &config, question) {
+            log::debug!("voice: follow-up window refused: {reason}");
+            return;
+        }
+        if self.follow.open(now, &config, question) {
             self.gate = Gate::default();
             self.lookback.clear();
             self.history.clear();
@@ -1634,8 +1665,7 @@ impl Controller {
         }
         self.speak_retries = 0;
         self.follow.pause();
-        self.reply_expects = None;
-        self.reply_question = followup::ends_with_question(&spoken);
+        self.reply_done = false;
         let lang = match language {
             Some(lang) => {
                 self.language = lang;
@@ -1659,12 +1689,13 @@ impl Controller {
             self.speech.as_ref().map(|s| &s.kind),
             Some(SpeakKind::Local)
         );
+        self.reply_text.push(' ');
+        self.reply_text.push_str(&spoken);
         if self.speech.is_none() {
             self.speak(text, language);
             return;
         }
         log::info!("voice: speak more, {} chars", spoken.len());
-        self.reply_question = followup::ends_with_question(&spoken);
         if local {
             let pieces = sentence::pieces(&spoken, SPEAK_CHARS);
             if self.queue.as_ref().is_some_and(|queue| queue.push(pieces)) {
@@ -1821,6 +1852,7 @@ impl Controller {
             self.speak(&next, Some(self.reply_lang));
             return;
         }
+        self.reply_done = true;
         self.open_follow_up();
         self.settle();
     }
