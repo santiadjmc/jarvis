@@ -8,6 +8,7 @@ import conversationManager from "./ConversationManager";
 import promptBuilder, { toolResultFailed } from "./PromptBuilder";
 import modelManager from "./ModelManager";
 import modelRouter, { UnknownModelError, type RouteResult, type RouteTier } from "./ModelRouter";
+import { ReplyMarkerFilter } from "../voice/replyMarker";
 import { chatLanguage, composeSystemPrompt, defaultSystemPrompt, languageHint, personaName, spokenModeAddendum, thinkingBridge, type ReplyLanguage } from "./persona";
 import streamManager, { isStreamTimeout } from "../server/ws/StreamManager";
 import connectionManager from "../server/ws/ConnectionManager";
@@ -386,6 +387,23 @@ class AIOrchestrator {
                     harness.voiceContext = { key: createHash("sha1").update(`${conversation.systemPrompt}\u0000${spokenPrompt}`).digest("hex").slice(0, 16), recall: recallText };
                 }
 
+                const marker = voiceTurn ? new ReplyMarkerFilter() : undefined;
+                const emitContent = (content: string): void => {
+                    voiceTurn?.onFirstToken();
+                    assistantContent += content;
+                    streamManager.appendToken(streamId, content);
+                    const tokenMsg: TokenMessage = {
+                        type: "token",
+                        id: uuid(),
+                        content,
+                        requestId: streamId,
+                        kind: "assistant",
+                    };
+                    if (streaming) connectionManager.send(client.id, JSON.stringify(tokenMsg));
+                    if (voiceRequested) this.appendSpeech(client, streamId, abortController.signal, content);
+                    speechManager.append(streamId, content);
+                };
+
                 const tokenStream = llmClient.chatStream({
                     model,
                     messages,
@@ -414,19 +432,8 @@ class AIOrchestrator {
                     }
 
                     if (chunk.content) {
-                        voiceTurn?.onFirstToken();
-                        assistantContent += chunk.content;
-                        streamManager.appendToken(streamId, chunk.content);
-                        const tokenMsg: TokenMessage = {
-                            type: "token",
-                            id: uuid(),
-                            content: chunk.content,
-                            requestId: streamId,
-                            kind: "assistant",
-                        };
-                        if (streaming) connectionManager.send(client.id, JSON.stringify(tokenMsg));
-                        if (voiceRequested) this.appendSpeech(client, streamId, abortController.signal, chunk.content);
-                        speechManager.append(streamId, chunk.content);
+                        const text = marker ? marker.push(chunk.content) : chunk.content;
+                        if (text) emitContent(text);
                     }
 
                     if (Array.isArray(chunk.toolCalls) && chunk.toolCalls.length > 0) {
@@ -435,6 +442,9 @@ class AIOrchestrator {
                     }
                     if (chunk.thinkingBlocks?.length) thinkingBlocks = chunk.thinkingBlocks;
                 }
+
+                const markerTail = marker?.flush();
+                if (markerTail) emitContent(markerTail);
 
                 if (abortController.signal.aborted) {
                     this.endAborted(client, streamId, abortController.signal);
@@ -458,7 +468,7 @@ class AIOrchestrator {
                     continue;
                 }
 
-                this.finishTurn(client, conversationId, streamId, assistantContent, model, abortController.signal);
+                this.finishTurn(client, conversationId, streamId, assistantContent, model, abortController.signal, marker?.expectsReply);
                 return;
             }
 
@@ -831,6 +841,7 @@ class AIOrchestrator {
         assistantContent: string,
         model: string,
         signal: AbortSignal,
+        expectsReply?: boolean,
     ): void {
         conversationManager.addMessage(conversationId, {
             role: "assistant",
@@ -846,6 +857,7 @@ class AIOrchestrator {
             requestId: streamId,
             fullResponse,
             model,
+            ...(expectsReply === undefined ? {} : { expectsReply }),
         };
         connectionManager.send(client.id, JSON.stringify(endMsg));
         streamManager.complete(streamId);

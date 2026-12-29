@@ -191,7 +191,12 @@ export function speakDecision(gate: SpeakGate): { speak: boolean; reason: SpeakR
   if (gate.voice.speakMode === "never") return no("voice-never");
   if (gate.quiet) return no("quiet");
   if (gate.notificationsPaused) return no("paused");
-  if (gate.phase === "listening" || gate.phase === "transcribing" || gate.phase === "speaking") {
+  if (
+    gate.phase === "listening" ||
+    gate.phase === "transcribing" ||
+    gate.phase === "speaking" ||
+    gate.phase === "followUp"
+  ) {
     return no("busy");
   }
   if (!gate.canSpeak) return no("unavailable");

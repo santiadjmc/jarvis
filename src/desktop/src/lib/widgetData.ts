@@ -55,6 +55,7 @@ const VOICE_LABEL: Record<VoicePhase, string> = {
   listening: "Listening",
   transcribing: "Transcribing",
   speaking: "Speaking",
+  followUp: "Listening for a follow-up",
 };
 
 export function voiceSummary(

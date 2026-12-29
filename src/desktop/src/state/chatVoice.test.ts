@@ -22,6 +22,29 @@ function finish(h: Harness, requestId: string, text: string) {
   act(() => h.emit({ type: "stream_end", requestId, fullResponse: text, model: "m" }));
 }
 
+describe("the reply flag from the server", () => {
+  function end(h: Harness, requestId: string, text: string, extra: Record<string, unknown>) {
+    act(() => h.emit({ type: "token", requestId, content: text, kind: "assistant" }));
+    act(() => h.emit({ type: "stream_end", requestId, fullResponse: text, model: "m", ...extra }));
+  }
+
+  it("hands the flag to the voice side when the server sends it", async () => {
+    const { h, voice } = await mount();
+    h.chat().sendSpoken("turn on a lamp");
+    end(h, h.lastChat().id, "Which one?", { expectsReply: true });
+    h.chat().sendSpoken("what time is it");
+    end(h, h.lastChat().id, "It is noon.", { expectsReply: false });
+    expect(voice.expects).toEqual([true, false]);
+  });
+
+  it("sends nothing when the server leaves the flag out", async () => {
+    const { h, voice } = await mount();
+    h.chat().sendSpoken("turn on a lamp");
+    end(h, h.lastChat().id, "Which one?", {});
+    expect(voice.expects).toEqual([]);
+  });
+});
+
 describe("chat turns started by voice", () => {
   it("marks the message as a voice turn", async () => {
     const { h } = await mount();
@@ -32,6 +55,14 @@ describe("chat turns started by voice", () => {
       stream: true,
     });
     expect(h.lastChat().speak).toBeUndefined();
+  });
+
+  it("tells the voice side whether each message was spoken or typed", async () => {
+    const { h, voice } = await mount();
+    h.chat().sendSpoken("hello");
+    h.chat().setDraftText("typed");
+    h.chat().send();
+    expect(voice.origins).toEqual([true, false]);
   });
 
   it("ignores empty speech and an offline chat", async () => {

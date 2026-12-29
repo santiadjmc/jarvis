@@ -237,6 +237,11 @@ pub fn voice_wake_test(service: Service<'_>, on: bool) {
 }
 
 #[tauri::command]
+pub fn voice_turn_origin(service: Service<'_>, spoken: bool) {
+    service.send(Msg::TurnOrigin { spoken });
+}
+
+#[tauri::command]
 pub fn voice_test_listen(service: Service<'_>) {
     service.send(Msg::StartTest);
 }
@@ -270,6 +275,11 @@ pub fn voice_speak_more(service: Service<'_>, text: String, language: Option<Str
         text,
         language: language.as_deref().and_then(Lang::parse),
     });
+}
+
+#[tauri::command]
+pub fn voice_reply_expects(service: Service<'_>, expects: bool) {
+    service.send(Msg::ReplyExpects(expects));
 }
 
 #[tauri::command]

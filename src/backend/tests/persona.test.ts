@@ -65,6 +65,12 @@ test("the spoken addendum asks for short plain sentences, spoken numbers and no 
     assert.doesNotMatch(spoken, /irreversible/);
 });
 
+test("the spoken addendum teaches the hidden reply marker and the text prompt does not", () => {
+    assert.match(spokenModeAddendum("en", {}), /\[\[AWAIT_REPLY\]\]/);
+    assert.match(spokenModeAddendum("es", {}), /\[\[AWAIT_REPLY\]\]/);
+    assert.doesNotMatch(defaultSystemPrompt({}), /AWAIT_REPLY/);
+});
+
 test("the spoken addendum's example acknowledgement uses the honorific of the reply language", () => {
     assert.match(spokenModeAddendum("en", {}), /"Checking your calendar, sir\."/);
     assert.match(spokenModeAddendum("es", {}), /"Revisando tu agenda, señor\."/);

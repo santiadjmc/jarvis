@@ -40,6 +40,14 @@ pub enum WakeEngine {
     Keywords,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FollowUpMode {
+    #[default]
+    Question,
+    Always,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VoiceSettings {
@@ -50,6 +58,10 @@ pub struct VoiceSettings {
     pub wake_engine: WakeEngine,
     pub wake_verify: bool,
     pub wake_owner_peak: Option<f32>,
+    pub follow_up: bool,
+    pub follow_up_mode: FollowUpMode,
+    pub follow_up_secs: f32,
+    pub follow_up_chain: u8,
     pub ptt_enabled: bool,
     pub talk_shortcut: Option<String>,
     pub input_device: Option<String>,
@@ -68,6 +80,11 @@ pub struct VoiceSettings {
     pub keep_recordings: bool,
 }
 
+pub const DEFAULT_FOLLOW_UP_SECS: f32 = 6.0;
+pub const DEFAULT_FOLLOW_UP_CHAIN: u8 = 3;
+pub const MIN_FOLLOW_UP_SECS: f32 = 2.0;
+pub const MAX_FOLLOW_UP_SECS: f32 = 20.0;
+pub const MAX_FOLLOW_UP_CHAIN: u8 = 10;
 pub const DEFAULT_PHRASE: &str = "Hey Jarvis";
 pub const DEFAULT_LOCAL_STT: &str = "zipformer-en-20m";
 pub const DEFAULT_LOCAL_TTS: &str = "piper-lessac";
@@ -83,6 +100,10 @@ impl Default for VoiceSettings {
             wake_engine: WakeEngine::Neural,
             wake_verify: true,
             wake_owner_peak: None,
+            follow_up: true,
+            follow_up_mode: FollowUpMode::Question,
+            follow_up_secs: DEFAULT_FOLLOW_UP_SECS,
+            follow_up_chain: DEFAULT_FOLLOW_UP_CHAIN,
             ptt_enabled: true,
             talk_shortcut: None,
             input_device: None,
@@ -133,6 +154,13 @@ impl VoiceSettings {
             .wake_owner_peak
             .filter(|peak| peak.is_finite())
             .map(|peak| peak.clamp(0.0, 1.0));
+        self.follow_up_secs = if self.follow_up_secs.is_finite() {
+            self.follow_up_secs
+                .clamp(MIN_FOLLOW_UP_SECS, MAX_FOLLOW_UP_SECS)
+        } else {
+            DEFAULT_FOLLOW_UP_SECS
+        };
+        self.follow_up_chain = self.follow_up_chain.clamp(1, MAX_FOLLOW_UP_CHAIN);
         self.talk_shortcut = clean(self.talk_shortcut);
         self.input_device = clean(self.input_device);
         self.output_device = clean(self.output_device);
@@ -210,26 +238,37 @@ mod tests {
     }
 
     #[test]
-    fn the_wake_defaults_use_the_neural_detector_with_verification() {
+    fn the_follow_up_defaults_are_on_for_six_seconds_and_three_in_a_row() {
         let settings = VoiceSettings::default();
+        assert!(settings.follow_up);
+        assert_eq!(settings.follow_up_secs, 6.0);
+        assert_eq!(settings.follow_up_chain, 3);
         assert_eq!(settings.wake_engine, WakeEngine::Neural);
         assert!(settings.wake_verify);
         assert!(settings.wake_owner_peak.is_none());
     }
 
     #[test]
-    fn calibration_values_are_clamped() {
+    fn follow_up_and_calibration_values_are_clamped() {
         let settings = VoiceSettings {
+            follow_up_secs: 900.0,
+            follow_up_chain: 200,
             wake_owner_peak: Some(4.0),
             ..VoiceSettings::default()
         }
         .sanitised();
+        assert_eq!(settings.follow_up_secs, MAX_FOLLOW_UP_SECS);
+        assert_eq!(settings.follow_up_chain, MAX_FOLLOW_UP_CHAIN);
         assert_eq!(settings.wake_owner_peak, Some(1.0));
         let low = VoiceSettings {
+            follow_up_secs: f32::NAN,
+            follow_up_chain: 0,
             wake_owner_peak: Some(f32::NAN),
             ..VoiceSettings::default()
         }
         .sanitised();
+        assert_eq!(low.follow_up_secs, DEFAULT_FOLLOW_UP_SECS);
+        assert_eq!(low.follow_up_chain, 1);
         assert!(low.wake_owner_peak.is_none());
     }
 
@@ -237,6 +276,7 @@ mod tests {
     fn old_settings_files_without_the_new_fields_still_load() {
         let loaded = parse(Some(json!({"wakeEnabled": true, "wakeSensitivity": 0.7})));
         assert!(loaded.wake_enabled);
+        assert!(loaded.follow_up);
         assert_eq!(loaded.wake_engine, WakeEngine::Neural);
     }
 

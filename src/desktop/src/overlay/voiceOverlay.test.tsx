@@ -50,6 +50,15 @@ describe("overlay voice", () => {
     expect(voice.api.cancel).toHaveBeenCalled();
   });
 
+  it("says it is listening for a follow-up and lets you cancel it", async () => {
+    const { voice } = await mount();
+    act(() => voice.emitState({ phase: "followUp", micLive: true, wakeReady: true }));
+    expect(screen.getByText("Listening for a follow-up…")).toBeInTheDocument();
+    expect(screen.getAllByText("Listening for a follow-up").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(voice.api.cancel).toHaveBeenCalled();
+  });
+
   it("makes the live microphone obvious", async () => {
     const { voice } = await mount();
     expect(screen.queryByText("Mic on")).not.toBeInTheDocument();

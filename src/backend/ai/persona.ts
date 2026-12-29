@@ -1,4 +1,5 @@
 import { detectLanguage, normalizeLanguage } from "../voice/language";
+import { REPLY_MARKER } from "../voice/replyMarker";
 
 type Env = Record<string, string | undefined>;
 
@@ -96,6 +97,7 @@ export function spokenModeAddendum(language: string | undefined, env: Env = proc
         `Before a slow tool, say one short acknowledgement such as ${ack} and then call it.`,
         "Confirm what you did briefly, in the past tense.",
     ];
+    lines.push(`Only when your reply genuinely needs an answer from the owner right away (a question, a confirmation or a choice), end the reply with the exact token ${REPLY_MARKER} after the last word, in any language. Never add it to statements, confirmations of what you did, or tool results, and never say or explain the token.`);
     if (options.confirmIrreversible) {
         lines.push("Before anything irreversible (deleting files or data, sending email or messages, payments, destructive commands, changing autonomy), ask one short yes-or-no question out loud and wait for the answer. If a tool reports that spoken confirmation is required, ask exactly that question and stop.");
     }

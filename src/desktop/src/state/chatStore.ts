@@ -128,6 +128,8 @@ export interface VoiceHooks {
   ): { serverSpeech: ServerSpeech | null; local: boolean };
   speak(text: string, language?: Language): void;
   speakMore(text: string, language?: Language): void;
+  replyExpects?(expects: boolean): void;
+  noteTurn(spoken: boolean): void;
   interrupt(): void;
 }
 
@@ -364,6 +366,9 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           }
           drainSpeech(frame.requestId);
           speechCursors.delete(frame.requestId);
+          if (frame.expectsReply !== undefined) {
+            deps.voice?.replyExpects?.(frame.expectsReply);
+          }
         }),
         client.on("tool_call", (frame) => {
           flushTokens();
@@ -589,6 +594,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
       lastLanguage = language;
       const plan = deps.voice?.plan(spoken, speak, language) ?? null;
       deps.voice?.interrupt();
+      deps.voice?.noteTurn(spoken);
       speechCursors.clear();
       const requestId = uuid();
       const created = now();

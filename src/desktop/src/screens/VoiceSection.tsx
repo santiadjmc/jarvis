@@ -12,6 +12,7 @@ import {
   type SpeakMode,
   type SpeechDevice,
   type VoiceModel,
+  type FollowUpMode,
   type WakeEngine,
   type WakeOutcome,
 } from "@/lib/voice";
@@ -836,6 +837,68 @@ export function VoiceSection() {
             </div>
           </>
         ) : null}
+      </div>
+
+      <div className="settings-block">
+        <h3 className="settings-block__title">Follow-up</h3>
+        <div className="voice-grid">
+          <label className="switch-row__label" htmlFor="follow-up-mode">
+            Keep listening
+          </label>
+          <Select
+            label="Follow-up mode"
+            value={settings.followUp ? settings.followUpMode : "off"}
+            onChange={(value) => {
+              if (value === "off") void voice.getState().update({ followUp: false });
+              else
+                void voice
+                  .getState()
+                  .update({ followUp: true, followUpMode: value as FollowUpMode });
+            }}
+          >
+            <option value="question">When Jarvis asks</option>
+            <option value="always">Always</option>
+            <option value="off">Off</option>
+          </Select>
+        </div>
+        {settings.followUp ? (
+          <div className="voice-grid">
+            <label className="switch-row__label" htmlFor="follow-up-secs">
+              Wait {settings.followUpSecs} s
+            </label>
+            <input
+              id="follow-up-secs"
+              className="voice-range"
+              type="range"
+              min={2}
+              max={20}
+              step={1}
+              value={settings.followUpSecs}
+              onChange={(event) =>
+                void voice.getState().update({ followUpSecs: Number(event.target.value) })
+              }
+            />
+            <label className="switch-row__label" htmlFor="follow-up-chain">
+              In a row {settings.followUpChain}
+            </label>
+            <input
+              id="follow-up-chain"
+              className="voice-range"
+              type="range"
+              min={1}
+              max={10}
+              step={1}
+              value={settings.followUpChain}
+              onChange={(event) =>
+                void voice.getState().update({ followUpChain: Number(event.target.value) })
+              }
+            />
+          </div>
+        ) : null}
+        <p className="settings-block__hint">
+          It opens only when the reply ends with a question, unless you choose every reply, closes
+          after the wait, stays shut during quiet hours and closes when you stop or cancel.
+        </p>
       </div>
 
       <div className="settings-block">

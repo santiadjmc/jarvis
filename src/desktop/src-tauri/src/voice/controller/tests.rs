@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::*;
 use crate::voice::server::tests::Recorder;
+use crate::voice::settings::FollowUpMode;
 
 #[derive(Default)]
 struct FakeOut {
@@ -308,6 +309,7 @@ struct Rig {
     engines: Arc<FakeEngines>,
     transport: Arc<Recorder>,
     online: Arc<AtomicBool>,
+    quiet_hours: Arc<AtomicBool>,
 }
 
 fn rig() -> Rig {
@@ -338,6 +340,8 @@ fn rig() -> Rig {
     let online = Arc::new(AtomicBool::new(true));
     let source_transport = transport.clone();
     let source_online = online.clone();
+    let quiet_hours = Arc::new(AtomicBool::new(false));
+    let source_quiet = quiet_hours.clone();
     let (tx, rx) = channel();
     let controller = Controller::new(
         Deps {
@@ -349,6 +353,7 @@ fn rig() -> Rig {
                     .load(Ordering::SeqCst)
                     .then(|| source_transport.clone() as Arc<dyn Transport>)
             }),
+            quiet: Arc::new(move || source_quiet.load(Ordering::SeqCst)),
         },
         tx,
     );
@@ -360,6 +365,7 @@ fn rig() -> Rig {
         engines,
         transport,
         online,
+        quiet_hours,
     }
 }
 
@@ -1550,6 +1556,465 @@ fn a_missing_multilingual_voice_is_not_warmed() {
     rig.settings(|_| {});
     talk_turn(&mut rig);
     assert!(rig.engines.warmed.lock().unwrap().is_empty());
+}
+
+fn always_on(settings: &mut VoiceSettings) {
+    settings.wake_enabled = true;
+    settings.follow_up_mode = FollowUpMode::Always;
+}
+
+fn ask_rig() -> Rig {
+    let mut rig = rig();
+    rig.controller.tune_follow_up(Duration::ZERO, None);
+    rig.settings(wake_on);
+    rig
+}
+
+fn follow_rig() -> Rig {
+    let mut rig = rig();
+    rig.controller.tune_follow_up(Duration::ZERO, None);
+    rig.settings(always_on);
+    rig
+}
+
+fn spoken_reply(rig: &mut Rig, text: &str) {
+    rig.controller.handle(Msg::TurnOrigin { spoken: true });
+    rig.controller.handle(Msg::Speak {
+        text: text.into(),
+        language: None,
+    });
+    rig.pump_until_idle_speaking();
+}
+
+fn flagged_reply(rig: &mut Rig, text: &str, expects: bool) {
+    rig.controller.handle(Msg::TurnOrigin { spoken: true });
+    rig.controller.handle(Msg::Speak {
+        text: text.into(),
+        language: None,
+    });
+    rig.controller.handle(Msg::ReplyExpects(expects));
+    rig.pump_until_idle_speaking();
+}
+
+fn wake_turn(rig: &mut Rig) {
+    rig.frames(&quiet(), 15);
+    rig.frames(&wake_marker(), 1);
+    rig.frames(&loud(), 30);
+    rig.frames(&quiet(), 50);
+    rig.pump();
+}
+
+fn follow_up_turn(rig: &mut Rig) {
+    rig.frames(&quiet(), 15);
+    rig.frames(&loud(), 30);
+    assert_eq!(rig.controller.phase(), Phase::Listening);
+    rig.frames(&quiet(), 60);
+    rig.pump();
+}
+
+#[test]
+fn a_window_opens_after_the_reply_to_a_spoken_request() {
+    let mut rig = follow_rig();
+    spoken_reply(&mut rig, "It is noon.");
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+    assert!(rig.out.last_state().mic_live);
+    assert_eq!(rig.out.last_state().phase, Phase::FollowUp);
+}
+
+#[test]
+fn a_typed_request_does_not_open_a_window() {
+    let mut rig = follow_rig();
+    rig.controller.handle(Msg::TurnOrigin { spoken: false });
+    rig.controller.handle(Msg::Speak {
+        text: "Typed answer.".into(),
+        language: None,
+    });
+    rig.pump_until_idle_speaking();
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+}
+
+#[test]
+fn a_reply_nobody_asked_for_by_voice_does_not_open_a_window() {
+    let mut rig = follow_rig();
+    rig.controller.handle(Msg::Speak {
+        text: "Your briefing.".into(),
+        language: None,
+    });
+    rig.pump_until_idle_speaking();
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+}
+
+#[test]
+fn the_window_stays_off_when_the_setting_is_off() {
+    let mut rig = rig();
+    rig.controller.tune_follow_up(Duration::ZERO, None);
+    rig.settings(|s| {
+        s.wake_enabled = true;
+        s.follow_up_mode = FollowUpMode::Always;
+        s.follow_up = false;
+    });
+    spoken_reply(&mut rig, "It is noon.");
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+}
+
+#[test]
+fn quiet_hours_keep_the_window_shut() {
+    let mut rig = follow_rig();
+    rig.quiet_hours.store(true, Ordering::SeqCst);
+    spoken_reply(&mut rig, "It is noon.");
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+}
+
+#[test]
+fn speech_in_the_window_starts_a_turn_without_the_wake_word() {
+    let mut rig = follow_rig();
+    spoken_reply(&mut rig, "It is noon.");
+    follow_up_turn(&mut rig);
+    assert_eq!(
+        rig.out.finals(),
+        vec![("what time is it".to_string(), Source::Wake)]
+    );
+    assert!(rig.out.notices().is_empty());
+}
+
+#[test]
+fn the_window_closes_silently_when_nothing_is_said() {
+    let mut rig = rig();
+    rig.controller
+        .tune_follow_up(Duration::ZERO, Some(Duration::from_millis(40)));
+    rig.settings(always_on);
+    spoken_reply(&mut rig, "It is noon.");
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+    rig.frames(&quiet(), 20);
+    std::thread::sleep(Duration::from_millis(80));
+    rig.controller.handle(Msg::Tick);
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+    assert!(rig.out.notices().is_empty());
+    assert!(rig.out.finals().is_empty());
+    assert_eq!(rig.mic_live(), 1);
+}
+
+#[test]
+fn a_closed_window_stays_closed_until_the_next_spoken_request() {
+    let mut rig = rig();
+    rig.controller
+        .tune_follow_up(Duration::ZERO, Some(Duration::from_millis(30)));
+    rig.settings(always_on);
+    spoken_reply(&mut rig, "It is noon.");
+    std::thread::sleep(Duration::from_millis(60));
+    rig.controller.handle(Msg::Tick);
+    rig.controller.handle(Msg::Speak {
+        text: "A late announcement.".into(),
+        language: None,
+    });
+    rig.pump_until_idle_speaking();
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+}
+
+#[test]
+fn the_reply_echo_cannot_trigger_the_window() {
+    let mut rig = rig();
+    rig.settings(always_on);
+    spoken_reply(&mut rig, "It is noon.");
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+    rig.frames(&loud(), 40);
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+    assert!(rig.out.finals().is_empty());
+}
+
+#[test]
+fn the_window_does_not_open_while_the_reply_is_still_playing() {
+    let mut rig = follow_rig();
+    rig.controller.handle(Msg::TurnOrigin { spoken: true });
+    rig.controller.handle(Msg::Speak {
+        text: "A long answer.".into(),
+        language: None,
+    });
+    rig.pump();
+    assert_eq!(rig.controller.phase(), Phase::Speaking);
+    rig.frames(&loud(), 30);
+    assert_eq!(rig.controller.phase(), Phase::Speaking);
+}
+
+#[test]
+fn follow_ups_chain_up_to_the_limit() {
+    let mut rig = rig();
+    rig.controller.tune_follow_up(Duration::ZERO, None);
+    rig.settings(|s| {
+        s.wake_enabled = true;
+        s.follow_up_mode = FollowUpMode::Always;
+        s.follow_up_chain = 2;
+    });
+    spoken_reply(&mut rig, "One.");
+    for round in 0..2 {
+        assert_eq!(rig.controller.phase(), Phase::FollowUp, "round {round}");
+        follow_up_turn(&mut rig);
+        spoken_reply(&mut rig, "Another.");
+    }
+    assert_eq!(rig.out.finals().len(), 2);
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+}
+
+#[test]
+fn a_new_wake_word_turn_starts_the_chain_again() {
+    let mut rig = rig();
+    rig.controller.tune_follow_up(Duration::ZERO, None);
+    rig.settings(|s| {
+        s.wake_enabled = true;
+        s.follow_up_mode = FollowUpMode::Always;
+        s.follow_up_chain = 1;
+    });
+    spoken_reply(&mut rig, "One.");
+    follow_up_turn(&mut rig);
+    spoken_reply(&mut rig, "Two.");
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+    wake_turn(&mut rig);
+    spoken_reply(&mut rig, "Three.");
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+}
+
+#[test]
+fn a_reply_that_asks_a_question_keeps_the_window_open_longer() {
+    let mut rig = rig();
+    rig.controller
+        .tune_follow_up(Duration::ZERO, Some(Duration::from_millis(30)));
+    rig.settings(always_on);
+    spoken_reply(&mut rig, "Shall I open it?");
+    std::thread::sleep(Duration::from_millis(80));
+    rig.controller.handle(Msg::Tick);
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+}
+
+#[test]
+fn cancelling_closes_the_window() {
+    let mut rig = follow_rig();
+    spoken_reply(&mut rig, "It is noon.");
+    rig.controller.handle(Msg::Cancel);
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+    assert!(rig.out.notices().is_empty());
+    rig.frames(&loud(), 20);
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+}
+
+#[test]
+fn stopping_the_reply_means_no_window() {
+    let mut rig = follow_rig();
+    rig.controller.handle(Msg::TurnOrigin { spoken: true });
+    rig.controller.handle(Msg::Speak {
+        text: "A long answer.".into(),
+        language: None,
+    });
+    rig.controller.handle(Msg::StopSpeaking);
+    rig.pump_until_idle_speaking();
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+}
+
+#[test]
+fn pausing_closes_the_window() {
+    let mut rig = follow_rig();
+    spoken_reply(&mut rig, "It is noon.");
+    rig.controller.handle(Msg::Paused(true));
+    assert_eq!(rig.controller.phase(), Phase::Off);
+    assert_eq!(rig.mic_live(), 0);
+}
+
+#[test]
+fn the_window_works_without_the_wake_word_when_the_mic_was_used() {
+    let mut rig = rig();
+    rig.controller.tune_follow_up(Duration::ZERO, None);
+    rig.settings(|s| s.follow_up_mode = FollowUpMode::Always);
+    assert_eq!(rig.mic_live(), 0);
+    spoken_reply(&mut rig, "It is noon.");
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+    assert_eq!(rig.mic_live(), 1);
+    rig.controller.handle(Msg::Cancel);
+    assert_eq!(rig.mic_live(), 0);
+}
+
+#[test]
+fn an_empty_follow_up_is_dropped_without_a_notice() {
+    let mut rig = follow_rig();
+    spoken_reply(&mut rig, "It is noon.");
+    *rig.engines.reply.lock().unwrap() = vec![];
+    follow_up_turn(&mut rig);
+    assert!(rig.out.finals().is_empty());
+    assert!(rig.out.notices().is_empty());
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+}
+
+#[test]
+fn the_language_of_the_last_turn_carries_into_the_follow_up() {
+    let mut rig = follow_rig();
+    *rig.engines.heard.lock().unwrap() = Some(Lang::Es);
+    wake_turn(&mut rig);
+    spoken_reply(&mut rig, "Son las doce.");
+    follow_up_turn(&mut rig);
+    let previous = rig.engines.previous.lock().unwrap().clone();
+    assert_eq!(previous.last(), Some(&Lang::Es));
+    assert_eq!(rig.out.languages().last(), Some(&Lang::Es));
+}
+
+#[test]
+fn a_statement_does_not_open_a_window_by_default() {
+    let mut rig = ask_rig();
+    spoken_reply(&mut rig, "It is noon.");
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+    spoken_reply(&mut rig, "Done, the light is off.");
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+}
+
+#[test]
+fn a_question_opens_the_window_in_both_languages() {
+    let mut rig = ask_rig();
+    spoken_reply(&mut rig, "Shall I open it?");
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+    rig.controller.handle(Msg::Cancel);
+    spoken_reply(&mut rig, "¿Quieres que lo abra?");
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+}
+
+#[test]
+fn the_model_flag_opens_the_window_after_a_statement() {
+    let mut rig = ask_rig();
+    flagged_reply(
+        &mut rig,
+        "I found two lamps, the desk one or the floor one",
+        true,
+    );
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+}
+
+#[test]
+fn the_model_flag_in_spanish_opens_the_window() {
+    let mut rig = ask_rig();
+    flagged_reply(
+        &mut rig,
+        "Hay dos lámparas, la del escritorio o la del suelo",
+        true,
+    );
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+}
+
+#[test]
+fn no_flag_keeps_the_window_shut_even_if_the_text_ends_with_a_question_mark() {
+    let mut rig = ask_rig();
+    flagged_reply(&mut rig, "Shall I open it?", false);
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+}
+
+#[test]
+fn the_question_mark_is_only_a_fallback_when_the_server_sends_no_flag() {
+    let mut rig = ask_rig();
+    spoken_reply(&mut rig, "Shall I open it?");
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+    rig.controller.handle(Msg::Cancel);
+    spoken_reply(&mut rig, "It is noon.");
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+}
+
+#[test]
+fn the_flag_of_one_reply_does_not_leak_into_the_next() {
+    let mut rig = ask_rig();
+    flagged_reply(&mut rig, "Which one do you want", true);
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+    rig.controller.handle(Msg::Cancel);
+    spoken_reply(&mut rig, "It is noon.");
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+}
+
+#[test]
+fn the_window_closes_by_itself_while_the_mic_keeps_streaming() {
+    let mut rig = rig();
+    rig.controller
+        .tune_follow_up(Duration::ZERO, Some(Duration::from_millis(40)));
+    rig.settings(wake_on);
+    spoken_reply(&mut rig, "Shall I open it?");
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+    std::thread::sleep(Duration::from_millis(80));
+    rig.frames(&quiet(), 1);
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+    rig.frames(&loud(), 60);
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+    assert!(rig.out.finals().is_empty());
+}
+
+#[test]
+fn a_short_burst_of_noise_does_not_start_a_turn() {
+    let mut rig = ask_rig();
+    spoken_reply(&mut rig, "Shall I open it?");
+    rig.frames(&quiet(), 15);
+    rig.frames(&loud(), 10);
+    rig.frames(&quiet(), 10);
+    rig.frames(&loud(), 10);
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+}
+
+#[test]
+fn sustained_speech_starts_the_turn() {
+    let mut rig = ask_rig();
+    spoken_reply(&mut rig, "Shall I open it?");
+    follow_up_turn(&mut rig);
+    assert_eq!(
+        rig.out.finals(),
+        vec![("what time is it".to_string(), Source::Wake)]
+    );
+}
+
+#[test]
+fn filler_and_single_words_are_not_sent_to_the_model() {
+    for words in [
+        vec!["uh"],
+        vec!["hmm"],
+        vec!["weather"],
+        vec!["thank", "you"],
+    ] {
+        let mut rig = ask_rig();
+        spoken_reply(&mut rig, "Shall I open it?");
+        *rig.engines.reply.lock().unwrap() = words;
+        follow_up_turn(&mut rig);
+        assert!(rig.out.finals().is_empty());
+        assert!(rig.out.notices().is_empty());
+        assert_eq!(rig.controller.phase(), Phase::Armed);
+    }
+}
+
+#[test]
+fn a_yes_or_no_answers_a_question() {
+    for word in ["yes", "no", "sí"] {
+        let mut rig = ask_rig();
+        spoken_reply(&mut rig, "Shall I open it?");
+        *rig.engines.reply.lock().unwrap() = vec![word];
+        follow_up_turn(&mut rig);
+        assert_eq!(rig.out.finals(), vec![(word.to_string(), Source::Wake)]);
+    }
+}
+
+#[test]
+fn a_lone_yes_after_a_statement_is_dropped() {
+    let mut rig = follow_rig();
+    spoken_reply(&mut rig, "It is noon.");
+    *rig.engines.reply.lock().unwrap() = vec!["yes"];
+    follow_up_turn(&mut rig);
+    assert!(rig.out.finals().is_empty());
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+}
+
+#[test]
+fn the_chain_only_continues_when_the_next_reply_asks_again() {
+    let mut rig = ask_rig();
+    spoken_reply(&mut rig, "Shall I open it?");
+    follow_up_turn(&mut rig);
+    spoken_reply(&mut rig, "Opened.");
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+    rig.frames(&quiet(), 15);
+    rig.frames(&loud(), 30);
+    assert_eq!(rig.controller.phase(), Phase::Armed);
+
+    let mut rig = ask_rig();
+    spoken_reply(&mut rig, "Shall I open it?");
+    follow_up_turn(&mut rig);
+    spoken_reply(&mut rig, "Which one?");
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
 }
 
 #[test]

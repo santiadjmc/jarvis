@@ -6,8 +6,9 @@ import type { Language } from "./language";
 export type VoiceLocation = "local" | "server";
 export type SpeechDevice = "auto" | "gpu" | "cpu";
 export type SpeakMode = "always" | "voice" | "never";
-export type VoicePhase = "off" | "armed" | "listening" | "transcribing" | "speaking";
+export type VoicePhase = "off" | "armed" | "listening" | "transcribing" | "speaking" | "followUp";
 export type WakeEngine = "neural" | "keywords";
+export type FollowUpMode = "question" | "always";
 export type WakeOutcome = "confident" | "verified" | "unverified" | "rejected";
 export type VoiceSource = "wake" | "talk" | "mic" | "test";
 
@@ -19,6 +20,10 @@ export interface VoiceSettings {
   wakeEngine: WakeEngine;
   wakeVerify: boolean;
   wakeOwnerPeak: number | null;
+  followUp: boolean;
+  followUpMode: FollowUpMode;
+  followUpSecs: number;
+  followUpChain: number;
   pttEnabled: boolean;
   talkShortcut: string | null;
   inputDevice: string | null;
@@ -45,6 +50,10 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   wakeEngine: "neural",
   wakeVerify: true,
   wakeOwnerPeak: null,
+  followUp: true,
+  followUpMode: "question",
+  followUpSecs: 6,
+  followUpChain: 3,
   pttEnabled: true,
   talkShortcut: null,
   inputDevice: null,
@@ -194,12 +203,14 @@ export interface VoiceApi {
   wakeSupports(phrase: string): Promise<boolean | null>;
   meter(on: boolean): Promise<void>;
   wakeTest(on: boolean): Promise<void>;
+  turnOrigin(spoken: boolean): Promise<void>;
   testListen(): Promise<void>;
   listen(): Promise<void>;
   finish(): Promise<void>;
   presence(active: boolean): Promise<void>;
   speak(text: string, language?: Language): Promise<void>;
   speakMore(text: string, language?: Language): Promise<void>;
+  replyExpects(expects: boolean): Promise<void>;
   stopSpeaking(): Promise<void>;
   cancel(): Promise<void>;
   pause(paused: boolean): Promise<void>;
@@ -230,12 +241,14 @@ export function createTauriVoice(): VoiceApi {
     wakeSupports: (phrase) => call("voice_wake_supports", { phrase }),
     meter: (on) => call("voice_meter", { on }),
     wakeTest: (on) => call("voice_wake_test", { on }),
+    turnOrigin: (spoken) => call("voice_turn_origin", { spoken }),
     testListen: () => call("voice_test_listen"),
     listen: () => call("voice_listen"),
     finish: () => call("voice_finish"),
     presence: (active) => call("voice_presence", { active }),
     speak: (text, language) => call("voice_speak", { text, language: language ?? null }),
     speakMore: (text, language) => call("voice_speak_more", { text, language: language ?? null }),
+    replyExpects: (expects) => call("voice_reply_expects", { expects }),
     stopSpeaking: () => call("voice_stop_speaking"),
     cancel: () => call("voice_cancel"),
     pause: (paused) => call("voice_pause", { paused }),
@@ -266,12 +279,14 @@ export function createBrowserVoice(): VoiceApi {
     wakeSupports: async () => null,
     meter: async () => undefined,
     wakeTest: async () => undefined,
+    turnOrigin: async () => undefined,
     testListen: async () => undefined,
     listen: async () => undefined,
     finish: async () => undefined,
     presence: async () => undefined,
     speak: async () => undefined,
     speakMore: async () => undefined,
+    replyExpects: async () => undefined,
     stopSpeaking: async () => undefined,
     cancel: async () => undefined,
     pause: async () => undefined,

@@ -101,6 +101,7 @@ export interface VoiceState {
   startWakeTest(): Promise<void>;
   stopWakeTest(): Promise<void>;
   resetWakePeak(): void;
+  noteTurn(spoken: boolean): void;
   testListen(): Promise<void>;
   listen(): void;
   finish(): void;
@@ -110,6 +111,7 @@ export interface VoiceState {
   wakeSupports(phrase: string): Promise<boolean | null>;
   speak(text: string, language?: Language): void;
   speakMore(text: string, language?: Language): void;
+  replyExpects(expects: boolean): void;
   stopSpeaking(): void;
   cancel(): void;
   plan(spoken: boolean, speak?: boolean, language?: Language): VoicePlan;
@@ -147,7 +149,7 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
           void _type;
           set({ info });
           ui.getState().setCoreInput({
-            listening: info.phase === "listening",
+            listening: info.phase === "listening" || info.phase === "followUp",
             speaking: info.phase === "speaking",
             ...(info.phase === "listening" || info.phase === "speaking" ? {} : { level: 0 }),
           });
@@ -381,6 +383,9 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
       resetWakePeak() {
         set((state) => ({ wakeTest: { ...state.wakeTest, peak: 0, last: null } }));
       },
+      noteTurn(spoken) {
+        api.turnOrigin(spoken).catch(() => undefined);
+      },
       async testListen() {
         set({ testing: true, testResult: null, notice: null, partial: "" });
         try {
@@ -425,6 +430,9 @@ export function createVoiceStore(deps: VoiceDeps): VoiceStore {
       },
       speakMore(text, language) {
         api.speakMore(text, language).catch(() => undefined);
+      },
+      replyExpects(expects) {
+        api.replyExpects(expects).catch(() => undefined);
       },
       stopSpeaking() {
         api.stopSpeaking().catch(() => undefined);

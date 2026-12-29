@@ -203,6 +203,16 @@ impl Default for Gate {
 }
 
 impl Gate {
+    pub fn above(&mut self, frame: &[i16]) -> bool {
+        let level = rms(frame);
+        let threshold = (self.floor * 2.5).max(0.006);
+        if level > threshold {
+            return true;
+        }
+        self.floor = (self.floor * 0.98 + level * 0.02).min(0.05);
+        false
+    }
+
     pub fn pass(&mut self, frame: &[i16]) -> bool {
         let level = rms(frame);
         let threshold = (self.floor * 2.5).max(0.006);
