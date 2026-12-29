@@ -309,7 +309,6 @@ struct Rig {
     engines: Arc<FakeEngines>,
     transport: Arc<Recorder>,
     online: Arc<AtomicBool>,
-    quiet_hours: Arc<AtomicBool>,
 }
 
 fn rig() -> Rig {
@@ -340,8 +339,6 @@ fn rig() -> Rig {
     let online = Arc::new(AtomicBool::new(true));
     let source_transport = transport.clone();
     let source_online = online.clone();
-    let quiet_hours = Arc::new(AtomicBool::new(false));
-    let source_quiet = quiet_hours.clone();
     let (tx, rx) = channel();
     let controller = Controller::new(
         Deps {
@@ -353,7 +350,6 @@ fn rig() -> Rig {
                     .load(Ordering::SeqCst)
                     .then(|| source_transport.clone() as Arc<dyn Transport>)
             }),
-            quiet: Arc::new(move || source_quiet.load(Ordering::SeqCst)),
         },
         tx,
     );
@@ -365,7 +361,6 @@ fn rig() -> Rig {
         engines,
         transport,
         online,
-        quiet_hours,
     }
 }
 
@@ -1658,11 +1653,22 @@ fn the_window_stays_off_when_the_setting_is_off() {
 }
 
 #[test]
-fn quiet_hours_keep_the_window_shut() {
+fn a_conversation_the_owner_started_opens_the_window_at_any_hour() {
     let mut rig = follow_rig();
-    rig.quiet_hours.store(true, Ordering::SeqCst);
     spoken_reply(&mut rig, "It is noon.");
-    assert_eq!(rig.controller.phase(), Phase::Armed);
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
+}
+
+#[test]
+fn a_mic_started_question_opens_the_window_when_jarvis_asks() {
+    let mut rig = question_rig();
+    rig.controller.handle(Msg::TurnOrigin { spoken: true });
+    rig.controller.handle(Msg::SpeakMore {
+        text: "¿A qué hora quiere la alarma?".into(),
+        language: None,
+    });
+    rig.pump_until_idle_speaking();
+    assert_eq!(rig.controller.phase(), Phase::FollowUp);
 }
 
 #[test]

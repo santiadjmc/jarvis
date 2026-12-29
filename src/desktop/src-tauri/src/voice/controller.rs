@@ -208,7 +208,6 @@ pub struct Deps {
     pub hw: Arc<dyn Hardware>,
     pub engines: Arc<dyn Engines>,
     pub transport: TransportSource,
-    pub quiet: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 pub enum Msg {
@@ -1278,12 +1277,14 @@ impl Controller {
         if self.speech.is_some() || self.turn.is_some() || self.pending.is_some() || self.paused {
             return;
         }
-        let quiet = (self.deps.quiet)();
         let config = self.follow_config();
-        if self
-            .follow
-            .open(Instant::now(), &config, self.expects_reply(), quiet)
-        {
+        let question = self.expects_reply();
+        let now = Instant::now();
+        if let Some(reason) = self.follow.refusal(now, &config, question) {
+            log::debug!("voice: follow-up window refused: {reason}");
+            return;
+        }
+        if self.follow.open(now, &config, question) {
             self.gate = Gate::default();
             self.lookback.clear();
             self.history.clear();
