@@ -441,6 +441,10 @@ mod tests {
             .map(|b| format!("{b:02x}"))
             .collect();
         assert_eq!(hash_entry(GENESIS, &entry), expected);
+        assert_eq!(
+            hash_entry(GENESIS, &entry),
+            "5339654056f9fb7808438a128db1e64c08f9c137697d45db8f8ca3f184d55fa4"
+        );
     }
 
     #[test]
