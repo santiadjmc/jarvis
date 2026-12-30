@@ -13,8 +13,8 @@ import { openDatabase } from "../db/connection";
 const ctx = { language: "en" as const, honorific: "sir", watcherName: "Atlas", speakContent: true };
 
 test("migrations 11 to 13 create the awareness tables, the escalation columns and the push and action tables", () => {
-    assert.equal(LATEST_VERSION, 13);
-    assert.equal(MIGRATIONS[MIGRATIONS.length - 1].name, "alert push tokens, suggestions and digest");
+    assert.ok(LATEST_VERSION >= 13);
+    assert.equal(MIGRATIONS.find(m => m.version === 13)!.name, "alert push tokens, suggestions and digest");
     assert.equal(MIGRATIONS.find(m => m.version === 12)!.name, "alert escalation ladder");
     const db = openDatabase(":memory:");
     const names = (db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{ name: string }>).map(r => r.name);

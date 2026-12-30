@@ -1,3 +1,4 @@
+import { evaluateDeviceCall } from "../control/gate";
 import { createHash } from "node:crypto";
 import { v4 as uuid } from "uuid";
 import type { AuthenticatedClient } from "../types/ws";
@@ -764,6 +765,22 @@ class AIOrchestrator {
             return;
         }
 
+        const gate = evaluateDeviceCall({
+            spec: spec ?? { name, requiresApproval: true },
+            params: sendableParams,
+            deviceId: targetDeviceId,
+            autonomy: level,
+            tainted: this.provenanceFor(conversationId)?.tainted === true,
+        });
+        if (!gate.allow) {
+            recordToolAudit({
+                level, tool: name, args: sendableParams, approval: "blocked", success: false, summary: gate.error,
+                clientId: client.id, conversationId, requestId, deviceId: targetDeviceId, risk: gate.risk,
+            });
+            recordFailure(gate.error);
+            return;
+        }
+
         const callMsg = {
             type: "tool_call",
             id: uuid(),
@@ -771,7 +788,7 @@ class AIOrchestrator {
             tool: name,
             callId,
             params: sendableParams,
-            approvalRequired: approvalsAuto ? false : (spec?.requiresApproval ?? true),
+            approvalRequired: gate.needsApproval,
             executor: "device",
         };
         if (!connectionManager.send(targetConnection, JSON.stringify(callMsg))) {
@@ -808,9 +825,10 @@ class AIOrchestrator {
             executionTimeMs: outcome.executionTimeMs ?? 0,
         };
         recordToolAudit({
-            level, tool: name, args: sendableParams, approval: approvalsAuto ? "auto" : (spec?.requiresApproval ?? true) ? "user" : "not-required",
+            level, tool: name, args: sendableParams, approval: !gate.needsApproval ? (approvalsAuto || gate.sessionId ? "auto" : "not-required") : "user",
             success: result.success, summary: summarize(result.success ? result.data : result.error),
             clientId: client.id, conversationId, requestId, durationMs: result.executionTimeMs,
+            deviceId: targetDeviceId, sessionId: gate.sessionId, risk: gate.risk,
         });
         const payload = toolRegistry.sendable(name, result, { requestId, callId });
         connectionManager.send(client.id, JSON.stringify(payload));

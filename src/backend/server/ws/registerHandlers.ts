@@ -1,4 +1,5 @@
 import { memoryReembedder, warnIfNoEmbeddingRole } from "../../agent/Memory/reembed";
+import { registerControlHandlers, sendKillIfNeeded } from "./controlHandlers";
 import { v4 as uuid } from "uuid";
 import aiOrchestrator from "../../ai";
 import conversationManager from "../../ai/ConversationManager";
@@ -238,9 +239,11 @@ export function registerMessageHandlers(): void {
         });
         sendPendingProactive(client);
         awareness().onHello(client);
+        sendKillIfNeeded(client.id, message.deviceId);
     });
 
     registerAlertHandlers();
+    registerControlHandlers();
 
     messageRouter.register("proactive_ack", (client, message) => {
         if (message.type !== "proactive_ack") return;

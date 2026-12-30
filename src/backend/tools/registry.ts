@@ -25,6 +25,7 @@ import driveTools from "./implementations/drive";
 import youtubeTools from "./implementations/youtube";
 import googleAccountTools from "./implementations/googleAccount";
 import watcherTools from "./implementations/watchers";
+import controlTools from "./implementations/control";
 import deviceTools from "./deviceTools";
 import pcTools from "./pcTools";
 import type { ToolContext, ToolResult, ToolResultMessagePayload, ToolSpec } from "./types";
@@ -40,7 +41,7 @@ class ToolRegistry {
     private init(): void {
         if (this.initialized) return;
         this.initialized = true;
-        for (const spec of [...systemTools, ...fileTools, ...shellTools, ...webTools, ...memoryTools, ...scheduleTools, ...subagentTools, ...codeTools, ...emailTools, ...networkTools, ...utilityTools, ...gitTools, ...calendarTools, ...browserTools, ...gmailTools, ...googleCalendarTools, ...driveTools, ...youtubeTools, ...googleAccountTools, ...watcherTools, ...deviceTools, ...pcTools]) {
+        for (const spec of [...systemTools, ...fileTools, ...shellTools, ...webTools, ...memoryTools, ...scheduleTools, ...subagentTools, ...codeTools, ...emailTools, ...networkTools, ...utilityTools, ...gitTools, ...calendarTools, ...browserTools, ...gmailTools, ...googleCalendarTools, ...driveTools, ...youtubeTools, ...googleAccountTools, ...watcherTools, ...controlTools, ...deviceTools, ...pcTools]) {
             this.specs.set(spec.name, spec);
         }
         Log.info("Tool registry initialized", { tools: this.specs.size });

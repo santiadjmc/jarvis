@@ -40,6 +40,9 @@ export type MemoryDeleteMessage = z.input<typeof C.MemoryDeleteMessageSchema>;
 export type AgendaGetMessage = z.input<typeof C.AgendaGetMessageSchema>;
 export type WeatherGetMessage = z.input<typeof C.WeatherGetMessageSchema>;
 export type ProactiveAckMessage = z.input<typeof C.ProactiveAckMessageSchema>;
+export type ControlCommandMessage = z.input<typeof C.ControlCommandMessageSchema>;
+export type DeviceControlStateMessage = z.input<typeof C.DeviceControlStateMessageSchema>;
+export type AuditSyncMessage = z.input<typeof C.AuditSyncMessageSchema>;
 export type BargeInMessage = z.input<typeof C.BargeInMessageSchema>;
 
 export type Attachment = z.input<typeof C.AttachmentSchema>;
@@ -50,6 +53,9 @@ export type ServerMessage = z.infer<typeof S.ServerMessageSchema>;
 export type ServerMessageType = ServerMessage["type"];
 export type ServerMessageOf<T extends ServerMessageType> = Extract<ServerMessage, { type: T }>;
 
+export type ControlStateMessage = z.infer<typeof S.ControlStateMessageSchema>;
+export type ControlRevokeMessage = z.infer<typeof S.ControlRevokeMessageSchema>;
+export type AuditSyncAckMessage = z.infer<typeof S.AuditSyncAckMessageSchema>;
 export type ConnectedMessage = z.infer<typeof S.ConnectedMessageSchema>;
 export type TokenMessage = z.infer<typeof S.TokenMessageSchema>;
 export type StreamEndMessage = z.infer<typeof S.StreamEndMessageSchema>;

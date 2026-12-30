@@ -625,6 +625,45 @@ export const DigestMessageSchema = z.object({
     text: z.string(),
 });
 
+export const ControlSessionSchema = z.object({
+    id: z.string(),
+    deviceId: z.string(),
+    scopes: z.array(z.string()),
+    maxRisk: z.enum(["R0", "R1", "R2", "R3"]),
+    startedAt: z.number(),
+    expiresAt: z.number(),
+    startedBy: z.enum(["owner_turn", "suggestion", "cli", "ui"]),
+});
+
+export const ControlStateMessageSchema = z.object({
+    type: z.literal("control_state"),
+    id: z.string(),
+    requestId: z.string().optional(),
+    killedAll: z.boolean(),
+    killedDevices: z.array(z.string()),
+    sessions: z.array(ControlSessionSchema),
+    error: z.string().optional(),
+});
+
+export const ControlRevokeMessageSchema = z.object({
+    type: z.literal("control_revoke"),
+    id: z.string(),
+    requestId: z.string().optional(),
+    deviceId: z.string().optional(),
+    sessionId: z.string().optional(),
+    kill: z.boolean(),
+    reason: z.string(),
+});
+
+export const AuditSyncAckMessageSchema = z.object({
+    type: z.literal("audit_sync_ack"),
+    id: z.string(),
+    requestId: z.string(),
+    accepted: z.number().int(),
+    lastSeq: z.number().int(),
+    rejected: z.string().optional(),
+});
+
 export const ServerMessageSchema = z.discriminatedUnion("type", [
     ConnectedMessageSchema,
     TokenMessageSchema,
@@ -667,4 +706,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     AlertUpdateMessageSchema,
     AlertPendingMessageSchema,
     DigestMessageSchema,
+    ControlStateMessageSchema,
+    ControlRevokeMessageSchema,
+    AuditSyncAckMessageSchema,
 ]);
