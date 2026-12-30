@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'alerts/alert_bridge.dart';
+import 'control/control_controller.dart';
 import 'alerts/push_service.dart';
 import 'chat/chat_controller.dart';
 import 'chat/draft_controller.dart';
@@ -60,6 +61,7 @@ class _HomeRouterState extends ConsumerState<HomeRouter> with WidgetsBindingObse
     ref.read(sessionsControllerProvider);
     ref.read(proactiveControllerProvider);
     ref.read(alertBridgeProvider);
+    ref.read(controlBridgeProvider);
     ref.read(pushControllerProvider);
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAutoConnect());
     unawaited(_checkAssistantTrigger());

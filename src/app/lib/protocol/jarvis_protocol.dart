@@ -284,6 +284,8 @@ class ToolCallMessage extends ServerMessage {
     required this.params,
     required this.approvalRequired,
     this.executor,
+    this.sessionId,
+    this.risk,
   });
 
   final String id;
@@ -293,6 +295,8 @@ class ToolCallMessage extends ServerMessage {
   final Map<String, dynamic> params;
   final bool approvalRequired;
   final String? executor;
+  final String? sessionId;
+  final String? risk;
 
   bool get isDevice => executor == 'device';
 
@@ -304,7 +308,99 @@ class ToolCallMessage extends ServerMessage {
         params: (json['params'] as Map<String, dynamic>? ?? const {}),
         approvalRequired: json['approvalRequired'] as bool? ?? false,
         executor: json['executor'] as String?,
+        sessionId: json['sessionId'] as String?,
+        risk: json['risk'] as String?,
       );
+}
+
+class ControlRevokeMessage extends ServerMessage {
+  const ControlRevokeMessage({required this.kill, required this.reason, this.deviceId, this.sessionId});
+
+  final bool kill;
+  final String reason;
+  final String? deviceId;
+  final String? sessionId;
+
+  factory ControlRevokeMessage.fromJson(Map<String, dynamic> json) => ControlRevokeMessage(
+        kill: json['kill'] as bool? ?? false,
+        reason: json['reason'] as String? ?? '',
+        deviceId: json['deviceId'] as String?,
+        sessionId: json['sessionId'] as String?,
+      );
+}
+
+class ControlSessionInfo {
+  const ControlSessionInfo({
+    required this.id,
+    required this.deviceId,
+    required this.scopes,
+    required this.maxRisk,
+    required this.expiresAt,
+  });
+
+  final String id;
+  final String deviceId;
+  final List<String> scopes;
+  final String maxRisk;
+  final DateTime expiresAt;
+
+  factory ControlSessionInfo.fromJson(Map<String, dynamic> json) => ControlSessionInfo(
+        id: json['id'] as String,
+        deviceId: json['deviceId'] as String,
+        scopes: (json['scopes'] as List<dynamic>? ?? const []).whereType<String>().toList(),
+        maxRisk: json['maxRisk'] as String? ?? 'R1',
+        expiresAt: DateTime.fromMillisecondsSinceEpoch((json['expiresAt'] as num).toInt()),
+      );
+}
+
+class ControlStateMessage extends ServerMessage {
+  const ControlStateMessage({required this.killedAll, required this.killedDevices, required this.sessions});
+
+  final bool killedAll;
+  final List<String> killedDevices;
+  final List<ControlSessionInfo> sessions;
+
+  factory ControlStateMessage.fromJson(Map<String, dynamic> json) => ControlStateMessage(
+        killedAll: json['killedAll'] as bool? ?? false,
+        killedDevices: (json['killedDevices'] as List<dynamic>? ?? const []).whereType<String>().toList(),
+        sessions: (json['sessions'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(ControlSessionInfo.fromJson)
+            .toList(),
+      );
+}
+
+class AuditSyncAckMessage extends ServerMessage {
+  const AuditSyncAckMessage({required this.accepted, required this.lastSeq, this.rejected});
+
+  final int accepted;
+  final int lastSeq;
+  final String? rejected;
+
+  factory AuditSyncAckMessage.fromJson(Map<String, dynamic> json) => AuditSyncAckMessage(
+        accepted: (json['accepted'] as num?)?.toInt() ?? 0,
+        lastSeq: (json['lastSeq'] as num?)?.toInt() ?? -1,
+        rejected: json['rejected'] as String?,
+      );
+}
+
+class DeviceControlStateMessage {
+  const DeviceControlStateMessage({required this.id, required this.killed, required this.source});
+
+  final String id;
+  final bool killed;
+  final String source;
+
+  Map<String, dynamic> toJson() => {'type': 'device_control_state', 'id': id, 'killed': killed, 'source': source};
+}
+
+class AuditSyncMessage {
+  const AuditSyncMessage({required this.id, required this.entries});
+
+  final String id;
+  final List<Map<String, dynamic>> entries;
+
+  Map<String, dynamic> toJson() => {'type': 'audit_sync', 'id': id, 'entries': entries};
 }
 
 class ToolResultMessage extends ServerMessage {
@@ -1416,6 +1512,9 @@ sealed class ServerMessage {
       'status' => StatusMessage.fromJson(json),
       'tool_call' => ToolCallMessage.fromJson(json),
       'tool_result' => ToolResultMessage.fromJson(json),
+      'control_revoke' => ControlRevokeMessage.fromJson(json),
+      'control_state' => ControlStateMessage.fromJson(json),
+      'audit_sync_ack' => AuditSyncAckMessage.fromJson(json),
       'voice' => VoiceResponseMessage.fromJson(json),
       'error' => JarvisError.fromJson(json),
       'pong' => PongMessage.fromJson(json),

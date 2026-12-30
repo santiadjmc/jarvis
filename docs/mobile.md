@@ -89,6 +89,17 @@ The current level shows as a badge in the chat app bar, in a different colour fo
 
 A key without admin rights can see the level and go back to Ask, but not raise it. Servers that only know the older on/off auto-approve setting still work: the control offers Ask and Auto-approve, and Full is unavailable until the server is updated.
 
+## Permissions and control
+
+Settings, under Safety, has **Permissions & control**. It has:
+
+- A switch, **Let Jarvis act on this phone**. Turning it off is the phone's own kill switch: whatever Jarvis is doing on the phone is stopped, new device actions are refused, and it stays off across restarts until you turn it back on here. It works without the server, and `jarvis control off` on the server flips it too.
+- The same stop on the connection notification: while Jarvis is connected in the background the notification has a **STOP** button. After a stop the notification says so and the button is gone.
+- A list of capabilities with their state (screen reading and tapping, notifications, full-screen alerts, battery, location and the ones that only ask when first used). Each check is done at run time and falls back to "could not check", so the list adapts to the Android version and does not request anything new. On Android 13 and later it tells you when Android may hide the accessibility switch until restricted settings are allowed for the app.
+- The control sessions the server reports for this phone and the latest entries of the on-device audit log, with a badge that says whether the log's hash chain still verifies.
+
+Every device action the server asks for is written to a hash-chained log in the app's private storage (secrets and typed content left out) and synced to the server. See [device control](device-control.md).
+
 ## Home
 
 The app opens on **Home**; the bottom bar switches between Home and Chat. Home shows:
