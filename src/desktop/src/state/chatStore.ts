@@ -208,7 +208,13 @@ export function createChatStore(deps: ChatDeps): ChatStore {
   let lastLanguage: Language = DEFAULT_LANGUAGE;
   const deviceCalls = new Map<
     string,
-    { requestId: string; tool: string; params: Record<string, unknown> }
+    {
+      requestId: string;
+      tool: string;
+      params: Record<string, unknown>;
+      sessionId?: string;
+      risk?: string;
+    }
   >();
   const answeredCalls = new Set<string>();
   const markAnswered = (callId: string) => {
@@ -384,6 +390,8 @@ export function createChatStore(deps: ChatDeps): ChatStore {
               requestId: frame.requestId,
               tool: frame.tool,
               params: frame.params,
+              sessionId: frame.sessionId,
+              risk: frame.risk,
             });
             if (!frame.approvalRequired) void runDeviceCall(frame.callId);
           }
@@ -515,7 +523,10 @@ export function createChatStore(deps: ChatDeps): ChatStore {
       deviceCalls.delete(callId);
       markAnswered(callId);
       const started = now();
-      const outcome = await bridge.pc.execute(callId, call.tool, call.params);
+      const outcome = await bridge.pc.execute(callId, call.tool, call.params, {
+        sessionId: call.sessionId,
+        risk: call.risk,
+      });
       try {
         liveClient(connection)?.send({
           type: "tool_execute_result",
@@ -538,6 +549,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
         await memory.set("deviceId", deviceId).catch(() => undefined);
       }
       const capabilities = await bridge.pc.capabilities().catch(() => [] as string[]);
+      await bridge.control.setDevice(deviceId).catch(() => undefined);
       try {
         client.send({
           type: "device_hello",

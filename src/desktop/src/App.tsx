@@ -19,6 +19,7 @@ import { matchShortcut } from "@/lib/shortcuts";
 import { trayStateFor } from "@/lib/trayState";
 import { usePresence } from "@/components/presence/usePresence";
 import { ChatScreen } from "@/screens/ChatScreen";
+import { ControlScreen } from "@/screens/ControlScreen";
 import type { ConnectionStore } from "@/state/connectionStore";
 import type { UiStore, View } from "@/state/uiStore";
 import { ConnectingScreen, DisconnectedScreen } from "@/screens/ConnectingScreen";
@@ -139,6 +140,8 @@ function Screen({ view }: { view: View }) {
       return <SubagentsScreen />;
     case "memory":
       return <MemoryScreen />;
+    case "control":
+      return <ControlScreen />;
     case "settings":
       return <SettingsScreen />;
     case "presence":

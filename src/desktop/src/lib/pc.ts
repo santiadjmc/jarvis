@@ -7,6 +7,11 @@ export interface PcOutcome {
   error?: string;
 }
 
+export interface PcCallMeta {
+  sessionId?: string;
+  risk?: string;
+}
+
 export interface PcApprovalRelay {
   callId: string;
   action: "approve" | "deny";
@@ -14,7 +19,12 @@ export interface PcApprovalRelay {
 
 export interface PcApi {
   capabilities(): Promise<string[]>;
-  execute(callId: string, tool: string, params: Record<string, unknown>): Promise<PcOutcome>;
+  execute(
+    callId: string,
+    tool: string,
+    params: Record<string, unknown>,
+    meta?: PcCallMeta,
+  ): Promise<PcOutcome>;
   relayApproval(relay: PcApprovalRelay): Promise<void>;
   onApprovalRelay(handler: (relay: PcApprovalRelay) => void): Promise<() => void>;
 }
@@ -30,9 +40,15 @@ export function createTauriPc(): PcApi {
         return [];
       }
     },
-    async execute(callId, tool, params) {
+    async execute(callId, tool, params, meta) {
       try {
-        return await invoke<PcOutcome>("pc_execute", { callId, name: tool, params });
+        return await invoke<PcOutcome>("pc_execute", {
+          callId,
+          name: tool,
+          params,
+          sessionId: meta?.sessionId ?? null,
+          risk: meta?.risk ?? null,
+        });
       } catch (error) {
         return { success: false, error: errorText(error) };
       }

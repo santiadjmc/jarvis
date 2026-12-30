@@ -3,6 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { toBridgeError, type BridgeError } from "./bridgeError";
 import { createTauriDesktop, type DesktopApi } from "./desktop";
 import { createTauriBriefing, type BriefingApi } from "./briefing";
+import { createTauriControl, type ControlApi } from "./control";
 import { createTauriPc, type PcApi } from "./pc";
 import { createTauriUpdater, type UpdaterApi } from "./updater";
 import { createTauriVoice, type VoiceApi } from "./voice";
@@ -76,6 +77,7 @@ export interface NativeBridge {
   widgets: WidgetsApi;
   briefing: BriefingApi;
   pc: PcApi;
+  control: ControlApi;
   updater: UpdaterApi;
 }
 
@@ -151,6 +153,7 @@ export function createTauriBridge(options: TauriBridgeOptions = {}): NativeBridg
     widgets: createTauriWidgets(),
     briefing: createTauriBriefing(),
     pc: createTauriPc(),
+    control: createTauriControl(),
     updater: createTauriUpdater(),
     async openExternal(url) {
       try {

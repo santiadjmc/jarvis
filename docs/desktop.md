@@ -123,6 +123,15 @@ The `.deb` and `.rpm` packages put the same rule at `/usr/share/doc/jarvis/70-ja
 
 The tray needs a status notifier on Linux. GNOME needs the AppIndicator extension. Without a tray the close-to-tray and start-minimized options stay off so the window can never get lost.
 
+
+## Control Center and kill switch
+
+The Control sidebar entry shows what Jarvis may do on this computer: the kill switch, its shortcut, the control sessions the server reports for this device, and the latest entries of the device audit log with a badge that says whether the hash chain still verifies.
+
+The kill switch works without the server. Press Ctrl+Alt+Shift+Escape (change it in the Control Center), use **Stop device control** in the tray menu, or click **Stop everything now**. Whatever Jarvis is doing on this computer is cancelled, new actions are refused, and it stays that way across restarts until you choose **Resume**. A `jarvis control off` on the server stops the device the same way. The shortcut uses the same input-device listener as the summon shortcut on Linux and the system shortcut service elsewhere.
+
+Every action is written to a hash-chained log in the app data folder (`control/audit-<device>.jsonl`) before it is reported, with secrets and typed or file contents left out, and synced to the server. `jarvis audit verify --file <path>` checks a copy of it. See [device control](device-control.md).
+
 ## Computer control
 
 On Linux the desktop app lets Jarvis handle a few everyday things on your computer. The app tells the server which of these it can do when it connects, and the server only offers them to the assistant while the app is online. Approvals follow your autonomy level like any other action on a device.

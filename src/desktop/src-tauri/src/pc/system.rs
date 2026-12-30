@@ -88,6 +88,11 @@ impl Runner for SystemRunner {
         let stderr = drain(child.stderr.take());
         let deadline = Instant::now() + COMMAND_TIMEOUT;
         let status = loop {
+            if crate::control::kill::global().is_killed() {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{program} was stopped by the kill switch"));
+            }
             match child.try_wait() {
                 Ok(Some(status)) => break status,
                 Ok(None) if Instant::now() < deadline => {

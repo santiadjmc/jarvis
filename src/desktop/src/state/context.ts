@@ -8,6 +8,7 @@ import type { BriefingState, BriefingStore } from "./briefingStore";
 import type { CatalogState, CatalogStore } from "./catalogStore";
 import type { ChatState, ChatStore } from "./chatStore";
 import type { ConnectionState, ConnectionStore } from "./connectionStore";
+import type { ControlState, ControlStore } from "./controlStore";
 import type { DataState, DataStore } from "./dataStore";
 import type { DesktopState, DesktopStore } from "./desktopStore";
 import type { ProactiveState, ProactiveStore } from "./proactiveStore";
@@ -31,6 +32,7 @@ export interface Stores {
   alerts: AlertsStore;
   server: ServerStore;
   subagents: SubagentsStore;
+  control: ControlStore;
   data: DataStore;
   agenda: AgendaStore;
   desktop: DesktopStore;
@@ -74,6 +76,14 @@ export function useChat<T>(selector: (state: ChatState) => T): T {
 
 export function useChatStore(): ChatStore {
   return useStores().chat;
+}
+
+export function useControl<T>(selector: (state: ControlState) => T): T {
+  return useStore(useStores().control, selector);
+}
+
+export function useControlStore(): ControlStore {
+  return useStores().control;
 }
 
 export function useSessions<T>(selector: (state: SessionsState) => T): T {
