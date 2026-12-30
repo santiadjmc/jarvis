@@ -8,6 +8,7 @@
 | [CLI](cli.md) | The `jarvis` command line tool. |
 | [Authentication](authentication.md) | The admin key, WebSocket auth, origins and rate limits. |
 | [Architecture](architecture.md) | How the clients, server and model fit together, and the toolbox. |
+| [Device control](device-control.md) | Control sessions, risk tiers, the kill switch and the device audit log. |
 | [Desktop app](desktop.md) | The Tauri 2 + React desktop client. |
 | [Mobile app](mobile.md) | The Flutter mobile client. |
 | [Process manager](process-manager.md) | `npm run start:managed` and the `PM_*` settings. |
