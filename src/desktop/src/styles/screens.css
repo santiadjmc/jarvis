@@ -851,3 +851,48 @@
 .wake-history__bar[data-over="true"] {
   background: var(--primary);
 }
+
+.control-grid {
+  display: grid;
+  gap: var(--space-4, 16px);
+}
+
+.control-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.control-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+}
+
+.control-row:first-child {
+  border-top: 0;
+}
+
+.control-row__title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.control-row__meta {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+  opacity: 0.7;
+  font-size: 0.85em;
+}
+
+.control-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}

@@ -6,6 +6,7 @@ import { createAgendaStore } from "./agendaStore";
 import { createAlertsStore, type AlertRole } from "./alertsStore";
 import { createBriefingStore } from "./briefingStore";
 import { createCatalogStore } from "./catalogStore";
+import { createControlStore } from "./controlStore";
 import { createChatStore, type ChatDeps } from "./chatStore";
 import type { Stores } from "./context";
 import type { ConnectionStore } from "./connectionStore";
@@ -86,6 +87,7 @@ export function createStores(
     openMain: () => void bridge.desktop.showMain("presence").catch(() => undefined),
     setTrayCount: (count) => void bridge.desktop.setTrayAlerts(count).catch(() => undefined),
   });
+  const control = createControlStore({ connection, api: bridge.control });
   const subagents = createSubagentsStore(connection);
   const data = createDataStore({ connection, bridge });
   const agenda = createAgendaStore(connection);
@@ -120,6 +122,7 @@ export function createStores(
       alerts.getState().start(),
       server.getState().start(),
       subagents.getState().start(),
+      control.getState().start(),
       data.getState().start(),
       agenda.getState().start(),
       desktop.getState().start(),
@@ -177,6 +180,7 @@ export function createStores(
     alerts,
     server,
     subagents,
+    control,
     data,
     agenda,
     desktop,

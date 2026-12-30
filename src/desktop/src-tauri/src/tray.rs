@@ -22,6 +22,7 @@ pub const GHOST: &str = "ghost";
 pub const BRIEF: &str = "brief";
 pub const AUTONOMY: &str = "autonomy";
 pub const SETTINGS: &str = "settings";
+pub const CONTROL: &str = "control";
 pub const QUIT: &str = "quit";
 
 const SIZE: u32 = 32;
@@ -39,6 +40,7 @@ pub enum TrayAction {
     ToggleClickThrough,
     BriefNow,
     LowerAutonomy,
+    ToggleControl,
     Settings,
     Quit,
 }
@@ -56,6 +58,7 @@ impl TrayAction {
             GHOST => Self::ToggleClickThrough,
             BRIEF => Self::BriefNow,
             AUTONOMY => Self::LowerAutonomy,
+            CONTROL => Self::ToggleControl,
             SETTINGS => Self::Settings,
             QUIT => Self::Quit,
             _ => return None,
@@ -64,8 +67,9 @@ impl TrayAction {
 }
 
 #[cfg(test)]
-const MENU_IDS: [&str; 12] = [
-    OPEN, SUMMON, PRESENCE, ALERTS, BRIEF, AUTONOMY, PAUSE, LISTEN, WIDGETS, GHOST, SETTINGS, QUIT,
+const MENU_IDS: [&str; 13] = [
+    OPEN, SUMMON, PRESENCE, ALERTS, BRIEF, AUTONOMY, CONTROL, PAUSE, LISTEN, WIDGETS, GHOST,
+    SETTINGS, QUIT,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -306,6 +310,7 @@ pub struct TrayHandles {
     widgets: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     ghost: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     lower: Mutex<Option<MenuItem<tauri::Wry>>>,
+    control: Mutex<Option<MenuItem<tauri::Wry>>>,
     alerts_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     alerts: AtomicU32,
     autonomy: Mutex<Option<Autonomy>>,
@@ -322,6 +327,7 @@ impl TrayHandles {
             widgets: Mutex::new(None),
             ghost: Mutex::new(None),
             lower: Mutex::new(None),
+            control: Mutex::new(None),
             alerts_item: Mutex::new(None),
             alerts: AtomicU32::new(0),
             autonomy: Mutex::new(None),
@@ -369,6 +375,13 @@ pub fn run_action(app: &AppHandle, action: TrayAction) {
             }
         }
         TrayAction::LowerAutonomy => shell::lower_autonomy(app),
+        TrayAction::ToggleControl => {
+            if crate::control::kill::global().is_killed() {
+                crate::control::resume(app);
+            } else {
+                crate::control::pull(app, "tray");
+            }
+        }
         TrayAction::Quit => shell::quit(app),
     }
 }
@@ -407,6 +420,13 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let lower = MenuItem::with_id(app, AUTONOMY, LOWER_LABEL, false, None::<&str>)?;
+    let control = MenuItem::with_id(
+        app,
+        CONTROL,
+        control_label(crate::control::kill::global().is_killed()),
+        true,
+        None::<&str>,
+    )?;
     let preferences = MenuItem::with_id(app, SETTINGS, "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT, "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
@@ -418,6 +438,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             &alerts_item,
             &brief,
             &lower,
+            &control,
             &PredefinedMenuItem::separator(app)?,
             &pause,
             &listen,
@@ -456,11 +477,34 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     *handles.widgets.lock().unwrap_or_else(|e| e.into_inner()) = Some(widget_item);
     *handles.ghost.lock().unwrap_or_else(|e| e.into_inner()) = Some(ghost);
     *handles.lower.lock().unwrap_or_else(|e| e.into_inner()) = Some(lower);
+    *handles.control.lock().unwrap_or_else(|e| e.into_inner()) = Some(control);
     *handles
         .alerts_item
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = Some(alerts_item);
     Ok(())
+}
+
+pub fn control_label(killed: bool) -> &'static str {
+    if killed {
+        "Resume device control"
+    } else {
+        "Stop device control"
+    }
+}
+
+pub fn sync_control(app: &AppHandle, killed: bool) {
+    let Some(handles) = app.try_state::<TrayHandles>() else {
+        return;
+    };
+    let item = handles
+        .control
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(item) = item {
+        let _ = item.set_text(control_label(killed));
+    }
 }
 
 fn refresh(app: &AppHandle) {
@@ -579,6 +623,7 @@ mod tests {
                 TrayAction::Alerts,
                 TrayAction::BriefNow,
                 TrayAction::LowerAutonomy,
+                TrayAction::ToggleControl,
                 TrayAction::TogglePause,
                 TrayAction::ToggleListening,
                 TrayAction::ToggleWidgets,
@@ -588,6 +633,12 @@ mod tests {
             ]
         );
         assert_eq!(TrayAction::from_id("nope"), None);
+    }
+
+    #[test]
+    fn the_control_item_names_the_next_step() {
+        assert_eq!(control_label(false), "Stop device control");
+        assert_eq!(control_label(true), "Resume device control");
     }
 
     #[test]
