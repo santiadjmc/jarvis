@@ -60,6 +60,8 @@ export const ToolCallMessageSchema = z.object({
     params: z.record(z.string(), z.unknown()),
     approvalRequired: z.boolean(),
     executor: z.enum(["server", "device"]).optional(),
+    sessionId: z.string().optional(),
+    risk: z.enum(["R0", "R1", "R2", "R3"]).optional(),
 });
 
 export const ToolResultMessageSchema = z.object({

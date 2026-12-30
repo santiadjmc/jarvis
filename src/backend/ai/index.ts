@@ -790,6 +790,8 @@ class AIOrchestrator {
             params: sendableParams,
             approvalRequired: gate.needsApproval,
             executor: "device",
+            risk: gate.risk,
+            ...(gate.sessionId ? { sessionId: gate.sessionId } : {}),
         };
         if (!connectionManager.send(targetConnection, JSON.stringify(callMsg))) {
             recordFailure("Target device disconnected.");
