@@ -48,6 +48,11 @@ test("a chain verifies and any edit, reorder or gap is caught", () => {
     assert.equal(verifyChain([chain[1], chain[0]]).ok, false);
 });
 
+test("the hash of a fixed entry is the vector the desktop and the phone check against", () => {
+    const hash = chainHash(GENESIS_HASH, { seq: 0, ts: 1700000000000, deviceId: "pc-1", sessionId: "s1", tool: "pc_media", risk: "R1", outcome: "ok", durationMs: 5, args: '{"action":"play"}', summary: "ok" });
+    assert.equal(hash, "5339654056f9fb7808438a128db1e64c08f9c137697d45db8f8ca3f184d55fa4");
+});
+
 test("field separators and newlines inside a value cannot forge a neighbouring field", () => {
     const a = chainHash(GENESIS_HASH, { seq: 0, ts: 1, deviceId: "d", sessionId: "", tool: "t", risk: "R1", outcome: "ok", durationMs: 0, args: "x\u001fy", summary: "" });
     const b = chainHash(GENESIS_HASH, { seq: 0, ts: 1, deviceId: "d", sessionId: "", tool: "t", risk: "R1", outcome: "ok", durationMs: 0, args: "x y", summary: "" });
