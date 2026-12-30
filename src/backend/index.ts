@@ -24,6 +24,7 @@ import { startAttachmentRetention } from "./attachments/retention";
 import { startHousekeeping } from "./utils/housekeeping";
 import localMcp from "./mcp/manager";
 import { watchAutonomy } from "./agent/autonomy";
+import { watchControl } from "./server/ws/controlHandlers";
 import { broadcastAutonomy } from "./server/ws/registerHandlers";
 import { loadConfig } from "./config/jarvisConfig";
 import { awareness } from "./awareness/engine";
@@ -72,6 +73,7 @@ async function boot(): Promise<void> {
     }, 60_000);
 
     watchAutonomy(level => broadcastAutonomy(level));
+    watchControl();
     startProactiveScheduler();
     awareness().start();
     void telegram().start().catch(err => Log.warn("Telegram channel did not start", { error: err?.message ?? String(err) }));

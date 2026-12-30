@@ -15,6 +15,7 @@ import { auditCommand, autonomyCommand } from "./commands/autonomy";
 import { statusCommand } from "./commands/status";
 import { watchCommand } from "./commands/watch";
 import { alertCommand } from "./commands/alert";
+import { controlCommand } from "./commands/control";
 import { setupCommand } from "./commands/setup";
 import { mainMenu } from "./commands/menu";
 
@@ -34,7 +35,9 @@ Commands:
   agents    [list|show|create|edit|duplicate|delete|validate|runs|settings]   subagents ("subagents" is an alias)
   mcp       [list|add|edit|remove|test]   local MCP servers whose tools Jarvis re-exposes (stdio or 127.0.0.1 only)
   autonomy  [status|ask|on|full|off]   how freely Jarvis may act (off = ask); takes effect on a running server within seconds
+  control   [status|on|off|start|stop]   device control sessions and the kill switch; off stops every device at once
   audit     [--limit N] [--tool NAME] [--auto]   recent tool calls recorded in the audit log
+  audit verify [--device ID] [--file PATH]   check the tamper-evident chain of device audit entries
   watch     [list|add|edit|remove|enable|disable|test|events]   background watchers that raise alerts (server health, disk, mail, calendar, CI)
   alert     [test|list|show|ack|snooze|critical]   test the escalation ladder, inspect and acknowledge alerts, edit the critical classes
 
@@ -54,7 +57,7 @@ Examples:
 `;
 
 const COMMANDS: Record<string, (ctx: Ctx) => Promise<number>> = {
-    setup: setupCommand, providers: providersCommand, models: modelsCommand, config: configCommand, data: dataCommand, doctor: doctorCommand, status: statusCommand, voice: voiceCommand, agents: agentsCommand, subagents: agentsCommand, mcp: mcpCommand, autonomy: autonomyCommand, audit: auditCommand, watch: watchCommand, alert: alertCommand,
+    setup: setupCommand, providers: providersCommand, models: modelsCommand, config: configCommand, data: dataCommand, doctor: doctorCommand, status: statusCommand, voice: voiceCommand, agents: agentsCommand, subagents: agentsCommand, mcp: mcpCommand, autonomy: autonomyCommand, audit: auditCommand, watch: watchCommand, alert: alertCommand, control: controlCommand,
 };
 
 export interface MainOptions { ui?: Prompter | null; base?: Partial<Ctx>; stdout?: (s: string) => void; stderr?: (s: string) => void }

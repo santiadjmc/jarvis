@@ -315,6 +315,48 @@ export const DevicePresenceMessageSchema = z.object({
     battery: z.number().min(0).max(100).optional(),
 });
 
+export const ControlRiskSchema = z.enum(["R0", "R1", "R2", "R3"]);
+
+export const ControlCommandMessageSchema = z.object({
+    type: z.literal("control_command"),
+    id: z.string().uuid(),
+    action: z.enum(["status", "start", "stop", "off", "on"]),
+    deviceId: z.string().min(1).max(128).optional(),
+    sessionId: z.string().min(1).max(64).optional(),
+    scopes: z.array(z.string().min(1).max(64)).max(32).optional(),
+    maxRisk: ControlRiskSchema.optional(),
+    ttlMs: z.number().int().min(30_000).max(8 * 60 * 60 * 1000).optional(),
+    ref: z.string().max(120).optional(),
+});
+
+export const DeviceControlStateMessageSchema = z.object({
+    type: z.literal("device_control_state"),
+    id: z.string().uuid(),
+    killed: z.boolean(),
+    source: z.enum(["hotkey", "tray", "ui", "notification", "remote", "resume", "startup"]).default("ui"),
+});
+
+export const AuditEntrySchema = z.object({
+    seq: z.number().int().min(0),
+    ts: z.number().int().min(0),
+    deviceId: z.string().min(1).max(128),
+    sessionId: z.string().max(64),
+    tool: z.string().min(1).max(80),
+    risk: z.string().max(8),
+    outcome: z.enum(["ok", "error", "denied", "killed"]),
+    durationMs: z.number().int().min(0),
+    args: z.string().max(2000),
+    summary: z.string().max(2000),
+    prevHash: z.string().length(64),
+    hash: z.string().length(64),
+});
+
+export const AuditSyncMessageSchema = z.object({
+    type: z.literal("audit_sync"),
+    id: z.string().uuid(),
+    entries: z.array(AuditEntrySchema).max(200),
+});
+
 export const ClientMessageSchema = z.discriminatedUnion("type", [
     ChatMessageSchema,
     SttStartMessageSchema,
@@ -353,4 +395,7 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     DevicePushTokenMessageSchema,
     DigestRequestMessageSchema,
     DevicePresenceMessageSchema,
+    ControlCommandMessageSchema,
+    DeviceControlStateMessageSchema,
+    AuditSyncMessageSchema,
 ]);

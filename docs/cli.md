@@ -17,6 +17,8 @@
 | `autonomy [status\|ask\|on\|full\|off]` | Show or change how freely Jarvis acts. `full` needs `--yes`. `off` means `ask`. |
 | `watch [list\|add\|edit\|remove\|enable\|disable\|test\|events]` | Manage background watchers that raise alerts (see below). A running server picks changes up within a few seconds. |
 | `audit [--limit N] [--tool NAME] [--auto]` | Recent tool calls from the audit log: what ran, with which arguments, whether it was approved or auto-executed, and the outcome. |
+| `audit verify [--device ID] [--file PATH]` | Check the hash chain of device audit entries, on the server or in a device's local log file. Exits 1 when a chain is broken. |
+| `control [status\|on\|off\|start\|stop]` | Device control sessions and the kill switch. `off` stops every device at once; `start <device>` takes `--scopes`, `--risk` and `--minutes`. |
 
 The CLI edits files on disk, so a running server picks up most changes only after a restart (changing a model role from the app reloads providers without one). The prompt library is only loaded for interactive use, so scripted calls need nothing extra.
 

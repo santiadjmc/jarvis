@@ -435,6 +435,35 @@ CREATE INDEX idx_alert_actions_alert ON alert_actions(alert_id);
 CREATE INDEX idx_alert_actions_at ON alert_actions(mode, at);
 `,
     },
+    {
+        version: 14,
+        name: "control sessions and device audit chain",
+        sql: `
+CREATE TABLE control_sessions (
+    id TEXT PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    scopes_json TEXT NOT NULL DEFAULT '[]',
+    max_risk TEXT NOT NULL CHECK (max_risk IN ('R0','R1','R2','R3')),
+    started_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    started_by TEXT NOT NULL,
+    started_ref TEXT,
+    ended_at INTEGER,
+    end_reason TEXT
+);
+CREATE INDEX idx_control_sessions_device ON control_sessions(device_id, ended_at);
+
+ALTER TABLE tool_audit ADD COLUMN source TEXT NOT NULL DEFAULT 'server';
+ALTER TABLE tool_audit ADD COLUMN device_id TEXT;
+ALTER TABLE tool_audit ADD COLUMN session_id TEXT;
+ALTER TABLE tool_audit ADD COLUMN risk TEXT;
+ALTER TABLE tool_audit ADD COLUMN seq INTEGER;
+ALTER TABLE tool_audit ADD COLUMN prev_hash TEXT;
+ALTER TABLE tool_audit ADD COLUMN hash TEXT;
+ALTER TABLE tool_audit ADD COLUMN outcome TEXT;
+CREATE UNIQUE INDEX idx_tool_audit_device_seq ON tool_audit(device_id, seq) WHERE source = 'device';
+`,
+    },
 ];
 
 export const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

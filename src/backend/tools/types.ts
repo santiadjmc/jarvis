@@ -40,6 +40,7 @@ export interface ToolSpec {
     category: ToolCategory;
     requiresApproval: boolean;
     alwaysAsk?: boolean;
+    risk?: "R0" | "R1" | "R2" | "R3";
     timeoutMs: number;
     parameters: ToolParamJsonSchema;
     runtime?: "server" | "device";
