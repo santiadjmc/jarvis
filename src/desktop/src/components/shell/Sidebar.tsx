@@ -18,6 +18,7 @@ const ITEMS: NavItem[] = [
   { id: "subagents", label: "Subagents", icon: "bot", ready: true, view: "subagents" },
   { id: "models", label: "Models", icon: "models", ready: true, view: "models" },
   { id: "memory", label: "Memory", icon: "memory", ready: true, view: "memory" },
+  { id: "control", label: "Control", icon: "shield", ready: true, view: "control" },
 ];
 
 export function Sidebar() {

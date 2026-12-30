@@ -15,6 +15,7 @@ const POSITIONS: &str = "overlayPositions";
 #[serde(rename_all = "camelCase", default)]
 pub struct DesktopSettings {
     pub hotkey: String,
+    pub kill_hotkey: String,
     pub overlay_blur_hide: bool,
     pub close_to_tray: bool,
     pub start_minimized: bool,
@@ -25,6 +26,7 @@ impl Default for DesktopSettings {
     fn default() -> Self {
         Self {
             hotkey: DEFAULT_ACCELERATOR.into(),
+            kill_hotkey: crate::control::DEFAULT_KILL_ACCELERATOR.into(),
             overlay_blur_hide: true,
             close_to_tray: false,
             start_minimized: false,
@@ -49,6 +51,12 @@ impl DesktopSettings {
                 self.hotkey = chord.canonical();
             }
             _ => self.hotkey = DEFAULT_ACCELERATOR.into(),
+        }
+        match hotkey::Chord::parse(&self.kill_hotkey) {
+            Ok(chord) if hotkey::validate(&self.kill_hotkey).is_usable() => {
+                self.kill_hotkey = chord.canonical();
+            }
+            _ => self.kill_hotkey = crate::control::DEFAULT_KILL_ACCELERATOR.into(),
         }
         self
     }
@@ -138,6 +146,22 @@ mod tests {
         assert!(!settings.close_to_tray);
         assert!(!settings.start_minimized);
         assert!(!settings.notifications_paused);
+    }
+
+    #[test]
+    fn the_kill_shortcut_defaults_and_is_sanitised() {
+        assert_eq!(
+            DesktopSettings::default().kill_hotkey,
+            "Ctrl+Alt+Shift+Escape"
+        );
+        assert_eq!(
+            parse(Some(json!({ "killHotkey": "Alt+Tab" }))).kill_hotkey,
+            "Ctrl+Alt+Shift+Escape"
+        );
+        assert_eq!(
+            parse(Some(json!({ "killHotkey": "control+alt+k" }))).kill_hotkey,
+            "Ctrl+Alt+K"
+        );
     }
 
     #[test]

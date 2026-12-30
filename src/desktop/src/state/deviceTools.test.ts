@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PcOutcome } from "@/lib/pc";
+import type { PcCallMeta, PcOutcome } from "@/lib/pc";
 import { APPROVAL_TIMEOUT_MS } from "@/state/chatStore";
 import { createHarness, type Harness } from "@/test/harness";
 
@@ -14,6 +14,7 @@ type Execute = (
   callId: string,
   tool: string,
   params: Record<string, unknown>,
+  meta?: PcCallMeta,
 ) => Promise<PcOutcome>;
 
 async function setup(execute: Execute = async () => ({ success: true, data: { ok: true } })) {
@@ -56,11 +57,34 @@ describe("computer control calls", () => {
     expect(hello.capabilities).toEqual(["pc:media", "pc:volume"]);
   });
 
+  it("hands the control session and risk tier to the desktop with the call", async () => {
+    const { h, run } = await setup();
+    call(h, { sessionId: "s1", risk: "R2" });
+    await vi.waitFor(() => expect(run).toHaveBeenCalled());
+    expect(run).toHaveBeenCalledWith(
+      "c1",
+      "pc_media",
+      { action: "pause" },
+      { sessionId: "s1", risk: "R2" },
+    );
+  });
+
+  it("tells the desktop which device id it is audited under", async () => {
+    const setDevice = vi.fn(async () => undefined);
+    harness = await createHarness({
+      pc: { capabilities: async () => ["pc:media"] },
+      control: { setDevice },
+    });
+    await vi.waitFor(() => expect(setDevice).toHaveBeenCalledTimes(1));
+    const hello = harness.fake.sentFrames().find((frame) => frame.type === "device_hello")!;
+    expect(setDevice).toHaveBeenCalledWith(hello.deviceId);
+  });
+
   it("runs a call that needs no approval and reports the result", async () => {
     const { h, run } = await setup();
     const requestId = call(h);
     await vi.waitFor(() => expect(resultFrames(h)).toHaveLength(1));
-    expect(run).toHaveBeenCalledWith("c1", "pc_media", { action: "pause" });
+    expect(run).toHaveBeenCalledWith("c1", "pc_media", { action: "pause" }, {});
     expect(resultFrames(h)[0]).toMatchObject({
       requestId,
       callId: "c1",
@@ -79,7 +103,7 @@ describe("computer control calls", () => {
     expect(run).not.toHaveBeenCalled();
     h.chat().respondApproval("c1", "approve");
     await vi.waitFor(() => expect(resultFrames(h)).toHaveLength(1));
-    expect(run).toHaveBeenCalledWith("c1", "pc_lock_screen", {});
+    expect(run).toHaveBeenCalledWith("c1", "pc_lock_screen", {}, {});
     expect(h.fake.sentFrames().some((frame) => frame.type === "tool_response")).toBe(false);
     expect(h.chat().approvals).toHaveLength(0);
   });
@@ -188,7 +212,7 @@ describe("computer control calls", () => {
       executor: "device",
     });
     await vi.waitFor(() => expect(resultFrames(h)).toHaveLength(1));
-    expect(run).toHaveBeenCalledWith("r1", "pc_volume", { action: "get" });
+    expect(run).toHaveBeenCalledWith("r1", "pc_volume", { action: "get" }, {});
 
     h.emit({
       type: "tool_call",

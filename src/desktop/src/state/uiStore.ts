@@ -32,7 +32,8 @@ export interface CoreInput {
   level: number;
 }
 
-export type View = "home" | "chat" | "models" | "subagents" | "memory" | "settings" | "presence";
+export type View =
+  "home" | "chat" | "models" | "subagents" | "memory" | "control" | "settings" | "presence";
 
 export interface UiState {
   performance: PerformanceMode;

@@ -5,6 +5,7 @@ mod backoff;
 mod briefing;
 mod commands;
 mod connection;
+mod control;
 mod desktop_commands;
 mod exports;
 mod fanout;
@@ -56,6 +57,27 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }),
     );
     app.manage(service::HotkeyService::new(shared));
+    let control_dir = handle
+        .path()
+        .app_data_dir()
+        .map(|dir| dir.join("control"))
+        .unwrap_or_else(|_| std::env::temp_dir().join("jarvis-control"));
+    control::kill::global().attach(&control_dir);
+    app.manage(control::ControlState::new(control_dir));
+    let kill_chord = hotkey::Chord::parse(&saved.kill_hotkey)
+        .or_else(|_| hotkey::Chord::parse(control::DEFAULT_KILL_ACCELERATOR))?;
+    let kill_app = handle.clone();
+    let kill_shared = input::Shared::new(
+        kill_chord,
+        std::sync::Arc::new(move |event| {
+            if event.phase == hotkey::Phase::Down {
+                control::pull(&kill_app, "hotkey");
+            }
+        }),
+    );
+    app.manage(control::commands::ControlHotkey(
+        service::HotkeyService::new(kill_shared),
+    ));
     let talk_voice = voice.clone();
     let talk_chord = hotkey::Chord::parse(voice::runtime::PLACEHOLDER_TALK)?;
     let talk_shared = input::Shared::new(
@@ -90,6 +112,21 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     widgets::apply(&handle);
     app.manage(briefing::service::BriefingService::start(&handle));
     presence::start(&handle);
+    let kill_status = app
+        .state::<control::commands::ControlHotkey>()
+        .0
+        .start(&handle);
+    log::info!(
+        "kill shortcut {} via {:?} (registered: {}, device control {})",
+        kill_status.accelerator,
+        kill_status.backend,
+        kill_status.registered,
+        if control::kill::global().is_killed() {
+            "stopped"
+        } else {
+            "on"
+        }
+    );
     let status = app.state::<service::HotkeyService>().start(&handle);
     if let Some(accelerator) = voice.settings().talk_shortcut {
         match hotkey::Chord::parse(&accelerator) {
@@ -189,6 +226,16 @@ pub fn run() {
             desktop_commands::tray_set_state,
             desktop_commands::tray_set_autonomy,
             desktop_commands::tray_set_alerts,
+            control::commands::control_status,
+            control::commands::control_kill,
+            control::commands::control_resume,
+            control::commands::control_set_device,
+            control::commands::control_audit_recent,
+            control::commands::control_audit_pending,
+            control::commands::control_audit_ack,
+            control::commands::control_hotkey_status,
+            control::commands::control_hotkey_set,
+            control::commands::control_hotkey_reset,
             pc::commands::pc_capabilities,
             pc::commands::pc_execute,
             updater::updater_status,

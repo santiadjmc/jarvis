@@ -14,6 +14,7 @@ import { createBrowserBriefing, type BriefingApi } from "@/lib/briefing";
 import { createBrowserVoice, type VoiceApi } from "@/lib/voice";
 import { createBrowserWidgets, type WidgetsApi } from "@/lib/widgets";
 import { createBrowserPc, type PcApi } from "@/lib/pc";
+import { createBrowserControl, type ControlApi } from "@/lib/control";
 
 export const CONNECTED_FRAME = JSON.stringify({
   type: "connected",
@@ -72,6 +73,7 @@ export interface FakeOptions {
   widgets?: Partial<WidgetsApi>;
   briefing?: Partial<BriefingApi>;
   pc?: Partial<PcApi>;
+  control?: Partial<ControlApi>;
 }
 
 export function createFakeBridge(options: FakeOptions = {}): FakeBridge {
@@ -124,6 +126,7 @@ export function createFakeBridge(options: FakeOptions = {}): FakeBridge {
     widgets: { ...createBrowserWidgets(), ...options.widgets },
     briefing: { ...createBrowserBriefing(), ...options.briefing },
     pc: { ...createBrowserPc(), ...options.pc },
+    control: { ...createBrowserControl(), ...options.control },
     updater: { ...createBrowserUpdater(), ...options.updater },
     openExternal: async (url) => {
       opened.push(url);

@@ -40,6 +40,12 @@ fn global_shortcut() -> tauri::plugin::TauriPlugin<Wry> {
                     return;
                 }
             }
+            if let Some(kill) = app.try_state::<crate::control::commands::ControlHotkey>() {
+                if kill.0.owns(shortcut) {
+                    kill.0.plugin_event(pressed);
+                    return;
+                }
+            }
             if let Some(service) = app.try_state::<crate::service::HotkeyService>() {
                 service.plugin_event(pressed);
             }
