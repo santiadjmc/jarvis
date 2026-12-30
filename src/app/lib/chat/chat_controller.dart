@@ -16,6 +16,7 @@ import '../services/voice/voice_controller.dart';
 import '../core/app_config.dart';
 import '../models/models_controller.dart';
 import '../services/attachments/attachment_rules.dart';
+import '../control/control_controller.dart';
 import '../subagents/subagent_controller.dart';
 import 'draft_controller.dart';
 import 'vision_gate.dart';
@@ -299,6 +300,7 @@ class ChatController extends Notifier<ChatState> {
   File? _storeFile;
   List<ChatMessage> _messages = [];
   final Map<String, String> _callToMessage = {};
+  final Map<String, ({String? sessionId, String? risk})> _callMeta = {};
   final Set<String> _runningCalls = {};
   final Set<String> _speakRequestIds = {};
   String? _voiceOriginatedRequestId;
@@ -520,6 +522,9 @@ class ChatController extends Notifier<ChatState> {
             ProactiveMessage() ||
             PongMessage() ||
             ConnectedMessage() ||
+            ControlRevokeMessage() ||
+            ControlStateMessage() ||
+            AuditSyncAckMessage() ||
             GoogleAccountStatusMessage() ||
             UnknownMessage() || AlertFrame() || AlertPendingFrame() || AlertUpdateFrame() || DigestFrame() ||
             ModelsProvidersResponse() ||
@@ -690,6 +695,7 @@ class ChatController extends Notifier<ChatState> {
     if (!_accepts(call.requestId)) return;
     final bubble = _ensureBubble(call.requestId);
     _callToMessage[call.callId] = bubble.id;
+    _callMeta[call.callId] = (sessionId: call.sessionId, risk: call.risk);
     final systemCard = call.isDevice;
     final step = ToolStep(
       callId: call.callId,
@@ -716,12 +722,16 @@ class ChatController extends Notifier<ChatState> {
         _updateStep(requestId, step.callId, status: ToolStepStatus.running);
       }
       final config = ref.read(settingsControllerProvider);
-      DeviceToolResult result;
-      try {
-        result = await DeviceToolExecutor.instance.execute(step.name, step.params, config);
-      } catch (e) {
-        result = DeviceToolResult(success: false, error: 'Device action failed: $e');
-      }
+      final meta = _callMeta.remove(step.callId);
+      final result = await ref.read(deviceControlProvider).run(
+            deviceId: config.effectiveDeviceId,
+            callId: step.callId,
+            tool: step.name,
+            params: step.params,
+            sessionId: meta?.sessionId,
+            risk: meta?.risk,
+            action: () => DeviceToolExecutor.instance.execute(step.name, step.params, config),
+          );
       ref.read(connectionControllerProvider.notifier).sendToolExecuteResult(requestId, step.callId, result);
       _updateStep(requestId, step.callId, status: result.success ? ToolStepStatus.done : ToolStepStatus.failed,
           error: result.error, result: result.success ? _prettifyResult(result.data) : null);

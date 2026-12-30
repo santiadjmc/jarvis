@@ -12,6 +12,7 @@ import '../services/ws/connection_controller.dart';
 import 'alerts/alert_health_card.dart';
 import 'autonomy/autonomy_control.dart';
 import 'chat/connection_badge.dart';
+import 'control/permissions_center.dart';
 import 'models/models_section.dart';
 import 'server_address.dart';
 import 'setup_screen.dart' show InsecureLanSwitch;
@@ -238,10 +239,21 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                     ),
                   ],
                 ),
-                const SettingsSection(
+                SettingsSection(
                   title: 'Safety',
                   icon: Icons.shield_outlined,
-                  children: [AutonomyControl()],
+                  children: [
+                    const AutonomyControl(),
+                    ListTile(
+                      key: const ValueKey('open-permissions-center'),
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.verified_user_outlined, color: JarvisColors.inkMuted),
+                      title: const Text('Permissions & control', style: JarvisText.label),
+                      subtitle: const Text('Kill switch, capabilities and what Jarvis did on this phone', style: JarvisText.caption),
+                      trailing: const Icon(Icons.chevron_right, color: JarvisColors.inkMuted),
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PermissionsCenterScreen())),
+                    ),
+                  ],
                 ),
                 const SettingsSection(
                   title: 'Critical alerts',
