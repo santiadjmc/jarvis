@@ -109,6 +109,12 @@ async fn listen(
             return;
         }
     };
+    log::info!(
+        "notification posted id={id} token={token} actions={} urgency={} timeout_ms={}",
+        notification.actions.len(),
+        notification.urgency,
+        notification.timeout_ms
+    );
     let _ = id_tx.send(Ok(id));
     let deadline = Instant::now() + lifetime(&notification);
     let kill = crate::control::kill::global();
@@ -147,6 +153,11 @@ async fn listen(
             },
             _ => continue,
         };
+        log::info!(
+            "notification signal id={id} token={token} member={member} action={:?} reason={:?}",
+            posted.action,
+            posted.closed_reason
+        );
         emit(event(&token, &notification, &posted));
         let _ = done_tx.send(posted);
         return;
@@ -164,14 +175,50 @@ pub fn event(token: &str, notification: &Notification, posted: &Posted) -> Value
     })
 }
 
-async fn send(connection: &zbus::Connection, notification: &Notification) -> Result<u32, String> {
-    let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
-    hints.insert("urgency", Variant::U8(notification.urgency));
-    let mut actions: Vec<&str> = Vec::new();
+const APP_NAME: &str = "Jarvis";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Request {
+    pub app_name: &'static str,
+    pub replaces_id: u32,
+    pub icon: &'static str,
+    pub summary: String,
+    pub body: String,
+    pub actions: Vec<String>,
+    pub urgency: u8,
+    pub sender_pid: i64,
+    pub timeout_ms: i32,
+}
+
+pub fn request(notification: &Notification, pid: u32) -> Request {
+    let mut actions = Vec::new();
     for (id, label) in &notification.actions {
-        actions.push(id);
-        actions.push(label);
+        actions.push(id.clone());
+        actions.push(label.clone());
     }
+    Request {
+        app_name: APP_NAME,
+        replaces_id: 0,
+        icon: "",
+        summary: notification.summary.clone(),
+        body: notification.body.clone(),
+        actions,
+        urgency: notification.urgency,
+        sender_pid: i64::from(pid),
+        timeout_ms: notification.timeout_ms,
+    }
+}
+
+fn hints(request: &Request) -> HashMap<&'static str, Variant<'static>> {
+    let mut hints: HashMap<&'static str, Variant<'static>> = HashMap::new();
+    hints.insert("urgency", Variant::U8(request.urgency));
+    hints.insert("sender-pid", Variant::I64(request.sender_pid));
+    hints
+}
+
+async fn send(connection: &zbus::Connection, notification: &Notification) -> Result<u32, String> {
+    let request = request(notification, std::process::id());
+    let hints = hints(&request);
     let reply = connection
         .call_method(
             Some("org.freedesktop.Notifications"),
@@ -179,14 +226,14 @@ async fn send(connection: &zbus::Connection, notification: &Notification) -> Res
             Some("org.freedesktop.Notifications"),
             "Notify",
             &(
-                "Jarvis",
-                0u32,
-                "",
-                notification.summary.as_str(),
-                notification.body.as_str(),
-                actions,
+                request.app_name,
+                request.replaces_id,
+                request.icon,
+                request.summary.as_str(),
+                request.body.as_str(),
+                request.actions.clone(),
                 hints,
-                notification.timeout_ms,
+                request.timeout_ms,
             ),
         )
         .await
@@ -209,6 +256,36 @@ mod tests {
             timeout_ms: -1,
             actions: vec![("do".into(), "Clean".into())],
         }
+    }
+
+    #[test]
+    fn the_request_matches_what_libnotify_sends() {
+        let mut n = note();
+        n.actions.push(("later".into(), "Not now".into()));
+        n.urgency = 2;
+        n.timeout_ms = 0;
+        let r = request(&n, 4242);
+        assert_eq!(r.app_name, "Jarvis");
+        assert_eq!(r.replaces_id, 0);
+        assert_eq!(r.icon, "");
+        assert_eq!(r.summary, "Disk is full");
+        assert_eq!(r.actions, vec!["do", "Clean", "later", "Not now"]);
+        assert_eq!(r.timeout_ms, 0);
+        let h = hints(&r);
+        assert_eq!(h.len(), 2);
+        assert_eq!(h["urgency"], Variant::U8(2));
+        assert_eq!(h["sender-pid"], Variant::I64(4242));
+    }
+
+    #[test]
+    fn a_plain_notification_has_no_actions_in_the_request() {
+        let mut n = note();
+        n.actions.clear();
+        n.timeout_ms = -1;
+        let r = request(&n, 1);
+        assert!(r.actions.is_empty());
+        assert_eq!(r.timeout_ms, -1);
+        assert_eq!(r.urgency, 1);
     }
 
     #[test]

@@ -17,7 +17,7 @@ import deviceRegistry from "../server/ws/DeviceRegistry";
 import toolRegistry from "../tools/registry";
 import approvalBroker from "../tools/ApprovalBroker";
 import resultBroker from "../tools/ResultBroker";
-import { APPROVAL_TIMEOUT_MS, deviceWaitMs } from "../tools/timeouts";
+import { APPROVAL_TIMEOUT_MS, deviceWaitMs, notifyExtraWaitMs } from "../tools/timeouts";
 import ttsService, { extractSpeakableSentences } from "../voice/TtsService";
 import speechManager from "../voice/SpeechStreamer";
 import { beginChatSpeech } from "../voice/voiceHandlers";
@@ -814,7 +814,7 @@ class AIOrchestrator {
         });
 
         const awaitingApproval = callMsg.approvalRequired;
-        const outcome = await resultBroker.wait(requestId, callId, targetConnection, deviceWaitMs(awaitingApproval), signal, targetDeviceId, client.apiKeyId, awaitingApproval);
+        const outcome = await resultBroker.wait(requestId, callId, targetConnection, deviceWaitMs(awaitingApproval, notifyExtraWaitMs(name, sendableParams)), signal, targetDeviceId, client.apiKeyId, awaitingApproval);
         if (signal.aborted) {
             recordFailure("cancelled");
             return;

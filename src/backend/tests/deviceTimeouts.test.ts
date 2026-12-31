@@ -8,7 +8,9 @@ import {
     DEVICE_TOOL_TIMEOUT_MS,
     NO_APPROVAL_ERROR,
     NO_RESPONSE_ERROR,
+    NOTIFY_WAIT_SLACK_MS,
     deviceWaitMs,
+    notifyExtraWaitMs,
 } from "../tools/timeouts";
 
 test("the device wait outlasts a full approval window", () => {
@@ -63,4 +65,17 @@ test("a second result for a settled call is ignored and the first one stands", a
     const outcome = await pending;
     assert.equal(outcome.success, true);
     assert.deepEqual(outcome.data, { ok: true });
+});
+
+test("a pc_notify that waits for an answer is given the wait plus slack", () => {
+    const params = { title: "t", actions: [{ id: "a", label: "A" }], waitSeconds: 90 };
+    const extra = notifyExtraWaitMs("pc_notify", params);
+    assert.equal(extra, 90_000 + NOTIFY_WAIT_SLACK_MS);
+    assert.ok(deviceWaitMs(false, extra) > 90_000);
+    assert.equal(deviceWaitMs(true, extra), APPROVAL_TIMEOUT_MS + APPROVAL_SLACK_MS + extra);
+    assert.equal(notifyExtraWaitMs("pc_notify", { ...params, waitSeconds: 500 }), 120_000 + NOTIFY_WAIT_SLACK_MS);
+    assert.equal(notifyExtraWaitMs("pc_notify", { ...params, waitSeconds: 0 }), 0);
+    assert.equal(notifyExtraWaitMs("pc_notify", { title: "t", waitSeconds: 90 }), 0);
+    assert.equal(notifyExtraWaitMs("pc_exec", params), 0);
+    assert.equal(deviceWaitMs(false, notifyExtraWaitMs("pc_notify", { ...params, waitSeconds: 10 })), DEVICE_TOOL_TIMEOUT_MS);
 });
