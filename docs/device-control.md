@@ -23,6 +23,13 @@ The desktop app registers these tools when it runs on Linux. Each call goes thro
 | `pc_processes` | List, inspect and signal processes by pid only. Your own processes only. System processes (compositor, shell, sshd, init, Jarvis itself) are protected. | R0 list and inspect, R2 kill, R3 with `force` |
 | `pc_system_info` | CPU, memory, disks, uptime, NVIDIA and AMD GPU usage | R0 |
 | `pc_services` | `systemctl --user` list, status, start, stop, restart, enable, disable and the journal of a unit. System units are read-only. | R0 read, R2 start, stop and restart, R3 enable, disable and session units |
+| `pc_files` | List, stat, read (size capped), search, write, mkdir, move, copy, delete, undo and history | R0 read, R2 change, R3 overwrite or protected paths |
+
+### Files, Trash and undo
+
+Deleting never removes anything permanently: files go to the desktop Trash (freedesktop trash specification). Writes that replace a file keep the old version, moves and copies never overwrite, and the last 50 operations are kept in an undo journal. `pc_files` with `action: "undo"` reverts the latest one (or the one with a given id) and refuses when the file was changed afterwards, so your own edits are never lost.
+
+Credentials and private profiles are protected: `~/.ssh`, `~/.gnupg`, keyrings and wallets, browser profiles, cloud credentials, `/etc/shadow` and `/etc/sudoers`, and Jarvis' own data folder. Touching them needs approval at the highest tier (R3), and Jarvis does not list them in folder listings or searches.
 
 ### Availability
 

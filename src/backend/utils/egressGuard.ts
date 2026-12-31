@@ -33,7 +33,7 @@ const LOCAL_DATA_SOURCES = new Set([
     "list_processes", "get_system_info",
     "recall", "list_memories", "list_events",
     "device_get_clipboard", "device_list_contacts", "device_get_location",
-    "pc_exec", "pc_processes", "pc_services",
+    "pc_exec", "pc_files", "pc_processes", "pc_services",
 ]);
 
 const URL_PARAM_TOOLS: Record<string, string> = {
