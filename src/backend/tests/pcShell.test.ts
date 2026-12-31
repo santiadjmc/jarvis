@@ -66,3 +66,21 @@ test("command output and journal text taint the conversation", () => {
     assert.equal(isTaintingResult("pc_system_info", { success: true, data: { cpu: {} } } as any), false);
     assert.equal(isLocalDataSource("pc_exec"), true);
 });
+
+test("file actions are tiered and protected paths or overwrites are R3", () => {
+    const files = spec("pc_files");
+    for (const action of ["list", "stat", "read", "search", "history"]) assert.equal(riskOf(files, { action, path: "~/Documents" }), "R0", action);
+    for (const action of ["write", "mkdir", "move", "copy", "delete", "undo"]) assert.equal(riskOf(files, { action, path: "~/Documents/a", to: "~/b" }), "R2", action);
+    assert.equal(riskOf(files, { action: "write", path: "~/a.txt", overwrite: true }), "R3");
+    assert.equal(riskOf(files, { action: "write", path: "~/a.txt", append: true }), "R2");
+    for (const path of ["~/.ssh/id_ed25519", "/home/ana/.gnupg", "/home/ana/.local/share/keyrings/login.keyring", "/home/ana/.config/vivaldi/Default", "~/.mozilla/firefox", "/etc/shadow", "/opt/jarvis/.env", "C:\\Users\\a\\.ssh\\id"]) {
+        assert.equal(riskOf(files, { action: "read", path }), "R3", path);
+    }
+    assert.equal(riskOf(files, { action: "copy", path: "~/a", to: "~/.ssh/x" }), "R3");
+    assert.equal(riskOf(files, { action: "read", path: "~/.sshfoo/a" }), "R0");
+});
+
+test("file contents taint the conversation", () => {
+    assert.equal(isTaintingResult("pc_files", { success: true, data: { content: "x", untrusted: true } } as any), true);
+    assert.equal(isTaintingResult("pc_files", { success: true, data: { undone: 3 } } as any), false);
+});

@@ -11,6 +11,10 @@ mod env;
 #[cfg(target_os = "linux")]
 mod exec;
 #[cfg(target_os = "linux")]
+pub mod files;
+#[cfg(target_os = "linux")]
+mod journal;
+#[cfg(target_os = "linux")]
 mod launch;
 #[cfg(target_os = "linux")]
 mod lock;
@@ -19,7 +23,7 @@ mod media;
 #[cfg(target_os = "linux")]
 mod notify;
 #[cfg(target_os = "linux")]
-mod paths;
+pub mod paths;
 #[cfg(target_os = "linux")]
 mod processes;
 #[cfg(target_os = "linux")]
@@ -120,7 +124,7 @@ pub fn capabilities() -> Vec<String> {
 }
 
 #[cfg(target_os = "linux")]
-const TOOLS: [(&str, &str); 10] = [
+const TOOLS: [(&str, &str); 11] = [
     ("pc_media", "pc:media"),
     ("pc_volume", "pc:volume"),
     ("pc_lock_screen", "pc:lock_screen"),
@@ -131,6 +135,7 @@ const TOOLS: [(&str, &str); 10] = [
     ("pc_processes", "pc:processes"),
     ("pc_system_info", "pc:sysinfo"),
     ("pc_services", "pc:services"),
+    ("pc_files", "pc:files"),
 ];
 
 #[cfg(target_os = "linux")]
@@ -152,6 +157,7 @@ fn execute_with(env: &env::Env<'_>, name: &str, params: &Params, risk: Option<&s
         "pc_processes" => processes::run(params, risk),
         "pc_system_info" => sysinfo::run(env, params),
         "pc_services" => services::run(env, params, risk),
+        "pc_files" => files::run(params, risk),
         other => Outcome::fail(format!("{other} is not a computer control tool")),
     }
 }
@@ -208,7 +214,7 @@ mod tests {
     #[test]
     fn every_tool_has_a_capability() {
         let caps = capabilities();
-        assert_eq!(caps.len(), 10);
+        assert_eq!(caps.len(), 11);
         assert!(caps.iter().all(|c| c.starts_with("pc:")));
     }
 

@@ -51,12 +51,14 @@ const BASE: Record<string, RiskTier> = {
     pc_processes: "R0",
     pc_system_info: "R0",
     pc_services: "R0",
+    pc_files: "R0",
 };
 
 const ACTION_OVERRIDES: Record<string, Record<string, RiskTier>> = {
     pc_media: { list: "R0", status: "R0" },
     pc_volume: { get: "R0" },
     pc_windows: { list: "R0", close: "R2" },
+    pc_files: { list: "R0", stat: "R0", read: "R0", search: "R0", history: "R0", write: "R2", mkdir: "R2", move: "R2", copy: "R2", delete: "R2", undo: "R2" },
     pc_processes: { list: "R0", inspect: "R0", kill: "R2" },
     pc_services: { list: "R0", status: "R0", journal: "R0", start: "R2", stop: "R2", restart: "R2", enable: "R3", disable: "R3" },
 };
@@ -81,6 +83,15 @@ function commandText(params: Record<string, unknown>): string {
     return "";
 }
 
+export function isProtectedPath(value: unknown): boolean {
+    if (typeof value !== "string") return false;
+    const path = value.replace(/\\/g, "/");
+    const segments = path.split("/").filter(Boolean);
+    if (segments.some(s => s === ".ssh" || s === ".gnupg" || s === "keyrings" || s === "kwalletd" || s === ".password-store")) return true;
+    if (/(^|\/)\.(config\/(google-chrome|chromium|vivaldi|BraveSoftware|microsoft-edge|opera|gh|rclone|kwalletrc)|mozilla|librewolf|aws|kube|netrc|git-credentials|claude)(\/|$)/.test(path.replace(/^~/, "").replace(/^\/home\/[^/]+/, "")) ) return true;
+    return /^\/(etc\/(shadow|gshadow|sudoers|ssh)|root|opt\/jarvis|var\/lib\/jarvis)(\/|$)/.test(path);
+}
+
 function escalate(name: string, params: Record<string, unknown>, base: RiskTier): RiskTier {
     switch (name) {
         case "pc_exec": {
@@ -92,6 +103,10 @@ function escalate(name: string, params: Record<string, unknown>, base: RiskTier)
             }
             return base;
         }
+        case "pc_files":
+            if (isProtectedPath(params.path) || isProtectedPath(params.to)) return "R3";
+            if (params.action === "write" && params.overwrite === true) return "R3";
+            return base;
         case "pc_processes":
         case "pc_services":
             return params.force === true && base !== "R0" ? "R3" : base;
