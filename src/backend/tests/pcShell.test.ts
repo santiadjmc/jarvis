@@ -84,3 +84,14 @@ test("file contents taint the conversation", () => {
     assert.equal(isTaintingResult("pc_files", { success: true, data: { content: "x", untrusted: true } } as any), true);
     assert.equal(isTaintingResult("pc_files", { success: true, data: { undone: 3 } } as any), false);
 });
+
+test("clipboard and notification actions are tiered and the clipboard taints", () => {
+    const clip = spec("pc_clipboard");
+    assert.equal(riskOf(clip, { action: "read" }), "R0");
+    assert.equal(riskOf(clip, { action: "status" }), "R0");
+    assert.equal(riskOf(clip, { action: "write", text: "x" }), "R1");
+    assert.equal(riskOf(clip, { action: "clear" }), "R1");
+    assert.equal(riskOf(spec("pc_notify"), { title: "x", actions: [{ id: "a", label: "A" }] }), "R1");
+    assert.equal(isTaintingResult("pc_clipboard", { success: true, data: { text: "x", untrusted: true } } as any), true);
+    assert.equal(isLocalDataSource("pc_clipboard"), true);
+});

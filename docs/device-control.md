@@ -24,6 +24,8 @@ The desktop app registers these tools when it runs on Linux. Each call goes thro
 | `pc_system_info` | CPU, memory, disks, uptime, NVIDIA and AMD GPU usage | R0 |
 | `pc_services` | `systemctl --user` list, status, start, stop, restart, enable, disable and the journal of a unit. System units are read-only. | R0 read, R2 start, stop and restart, R3 enable, disable and session units |
 | `pc_files` | List, stat, read (size capped), search, write, mkdir, move, copy, delete, undo and history | R0 read, R2 change, R3 overwrite or protected paths |
+| `pc_clipboard` | Read, write and clear through Klipper, wl-clipboard, xclip or xsel | R0 read, R1 write |
+| `pc_notify` | Desktop notification, optionally with up to four buttons. The chosen button comes back in the call result when `waitSeconds` is set, and is always reported to the server and written to the audit log. | R1 |
 
 ### Files, Trash and undo
 
@@ -33,7 +35,7 @@ Credentials and private profiles are protected: `~/.ssh`, `~/.gnupg`, keyrings a
 
 ### Availability
 
-These tools are Linux only for now. On Windows and macOS the desktop app builds and runs without them and advertises no computer-control capabilities.
+These tools are Linux only for now. On Windows and macOS the desktop app builds and runs without them and advertises no computer-control capabilities. The Control Center lists the capabilities the app registered on this computer. The clipboard uses the first backend that works: Klipper on KDE Plasma, wl-clipboard on Wayland, xclip or xsel on X11. Notification buttons need a notification daemon that supports actions; without one the notification is still shown.
 
 ## Control sessions
 
