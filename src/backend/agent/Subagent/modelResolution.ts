@@ -1,3 +1,4 @@
+import Log from "../../Log";
 import type { ResolvedAgent } from "./agentSchema";
 
 export interface ModelRoles {
@@ -5,6 +6,7 @@ export interface ModelRoles {
     getDeep(): string;
     getSubagent(): string;
     resolveAlias(name: string): string;
+    validate?(input: string): { id?: string; error?: string };
 }
 
 /**
@@ -22,13 +24,22 @@ export function resolveModelSpec(spec: string | undefined, mm: ModelRoles): stri
     return mm.resolveAlias(spec.trim());
 }
 
+function usable(spec: string | undefined, mm: ModelRoles, agentId: string | undefined, field: string): string | undefined {
+    const resolved = resolveModelSpec(spec, mm);
+    if (!resolved || !mm.validate) return resolved;
+    const check = mm.validate(resolved);
+    if (!check.error) return resolved;
+    Log.warn("Subagent model is not available, falling back to the subagent role", { agent: agentId, field, model: resolved, reason: check.error });
+    return undefined;
+}
+
 /** Ordered model candidates for a run: primary, then the fallback (if different). */
 export function modelCandidates(agent: ResolvedAgent | undefined, mm: ModelRoles): string[] {
-    const primary = resolveModelSpec(agent?.model, mm)
+    const primary = usable(agent?.model, mm, agent?.id, "model")
         ?? (agent?.role ? resolveModelSpec(`role:${agent.role}`, mm) : undefined)
         ?? mm.getSubagent();
     const out = [primary];
-    const fb = resolveModelSpec(agent?.fallbackModel, mm);
+    const fb = usable(agent?.fallbackModel, mm, agent?.id, "fallbackModel");
     if (fb && fb !== primary) out.push(fb);
     return out;
 }
