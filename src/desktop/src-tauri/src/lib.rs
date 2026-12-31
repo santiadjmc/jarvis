@@ -74,6 +74,13 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             guarded.push(dir);
         }
         pc::paths::set_extra(guarded);
+        pc::screen::set_dir(
+            handle
+                .path()
+                .app_data_dir()
+                .map(|dir| dir.join("screen"))
+                .unwrap_or_else(|_| std::env::temp_dir().join("jarvis-screen")),
+        );
     }
     app.manage(control::ControlState::new(control_dir));
     #[cfg(target_os = "linux")]
@@ -266,6 +273,8 @@ pub fn run() {
             control::commands::control_hotkey_reset,
             pc::commands::pc_capabilities,
             pc::commands::pc_execute,
+            pc::commands::pc_screen_status,
+            pc::commands::pc_screen_config_set,
             updater::updater_status,
             updater::updater_check,
             updater::updater_install,

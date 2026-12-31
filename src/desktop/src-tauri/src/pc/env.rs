@@ -61,6 +61,7 @@ pub trait Bus: Send + Sync {
     fn klipper_set(&self, text: &str) -> Result<(), String>;
     fn kwin_present(&self) -> bool;
     fn kwin_run(&self, body: &str) -> Result<String, String>;
+    fn portal_screenshot(&self) -> Result<Vec<u8>, String>;
 }
 
 pub struct Env<'a> {
@@ -91,6 +92,7 @@ pub mod fake {
         pub replies: Mutex<HashMap<String, Result<CmdOutput, String>>>,
         pub calls: Mutex<Vec<String>>,
         pub inputs: Mutex<Vec<String>>,
+        pub writes: Mutex<Option<Vec<u8>>>,
     }
 
     impl FakeRunner {
@@ -128,6 +130,12 @@ pub mod fake {
         fn run(&self, program: &str, args: &[&str]) -> Result<CmdOutput, String> {
             let line = Self::line(program, args);
             self.calls.lock().unwrap().push(line.clone());
+            if let (Some(bytes), Some(path)) = (
+                self.writes.lock().unwrap().clone(),
+                args.last().filter(|a| a.ends_with(".png")),
+            ) {
+                std::fs::write(path, bytes).unwrap();
+            }
             self.replies
                 .lock()
                 .unwrap()
@@ -179,6 +187,7 @@ pub mod fake {
         pub posted: Result<Posted, String>,
         pub klipper: Option<Result<String, String>>,
         pub klipper_writes: Mutex<Vec<String>>,
+        pub portal: Result<Vec<u8>, String>,
     }
 
     impl Default for FakeBus {
@@ -199,6 +208,7 @@ pub mod fake {
                 }),
                 klipper: None,
                 klipper_writes: Mutex::new(Vec::new()),
+                portal: Err("the screenshot portal is not available".to_string()),
             }
         }
     }
@@ -283,6 +293,10 @@ pub mod fake {
         fn kwin_run(&self, body: &str) -> Result<String, String> {
             self.scripts.lock().unwrap().push(body.to_string());
             self.kwin_reply.clone()
+        }
+
+        fn portal_screenshot(&self) -> Result<Vec<u8>, String> {
+            self.portal.clone()
         }
     }
 

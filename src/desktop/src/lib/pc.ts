@@ -25,8 +25,24 @@ export interface PcNotificationAction {
   title?: string;
 }
 
+export interface PcScreenConfig {
+  longEdge: number;
+  redactApps: string[];
+  sensitiveApps: string[];
+}
+
+export interface PcScreenStatus {
+  session: "wayland" | "x11";
+  methods: string[];
+  windows: "kwin" | "wmctrl" | "none";
+  redaction: boolean;
+  config: PcScreenConfig;
+}
+
 export interface PcApi {
   capabilities(): Promise<string[]>;
+  screenStatus(): Promise<PcScreenStatus | null>;
+  saveScreenConfig(config: PcScreenConfig): Promise<PcScreenConfig>;
   execute(
     callId: string,
     tool: string,
@@ -49,6 +65,16 @@ export function createTauriPc(): PcApi {
       } catch {
         return [];
       }
+    },
+    async screenStatus() {
+      try {
+        return (await invoke<PcScreenStatus | null>("pc_screen_status")) ?? null;
+      } catch {
+        return null;
+      }
+    },
+    async saveScreenConfig(config) {
+      return await invoke<PcScreenConfig>("pc_screen_config_set", { config });
     },
     async execute(callId, tool, params, meta) {
       try {
@@ -80,6 +106,8 @@ export function createTauriPc(): PcApi {
 export function createBrowserPc(): PcApi {
   return {
     capabilities: async () => [],
+    screenStatus: async () => null,
+    saveScreenConfig: async (config) => config,
     execute: async (_callId, tool) => ({
       success: false,
       error: `${tool} only works in the desktop app.`,

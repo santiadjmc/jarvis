@@ -33,6 +33,8 @@ mod processes;
 #[cfg(target_os = "linux")]
 mod redact;
 #[cfg(target_os = "linux")]
+pub mod screen;
+#[cfg(target_os = "linux")]
 mod services;
 #[cfg(target_os = "linux")]
 mod sysinfo;
@@ -128,11 +130,12 @@ pub fn capabilities() -> Vec<String> {
 }
 
 #[cfg(target_os = "linux")]
-const TOOLS: [(&str, &str); 12] = [
+const TOOLS: [(&str, &str); 13] = [
     ("pc_media", "pc:media"),
     ("pc_volume", "pc:volume"),
     ("pc_lock_screen", "pc:lock_screen"),
     ("pc_windows", "pc:windows"),
+    ("pc_screenshot", "pc:screen"),
     ("pc_launch", "pc:launch"),
     ("pc_notify", "pc:notify"),
     ("pc_exec", "pc:exec"),
@@ -156,6 +159,7 @@ fn execute_with(env: &env::Env<'_>, name: &str, params: &Params, risk: Option<&s
         "pc_volume" => volume::run(env, params),
         "pc_lock_screen" => lock::run(env),
         "pc_windows" => wm::run(env, params),
+        "pc_screenshot" => screen::run(env, params, risk),
         "pc_launch" => launch::run(env, params),
         "pc_notify" => notify::run(env, params),
         "pc_exec" => exec::run(params, risk),
@@ -220,7 +224,7 @@ mod tests {
     #[test]
     fn every_tool_has_a_capability() {
         let caps = capabilities();
-        assert_eq!(caps.len(), 12);
+        assert_eq!(caps.len(), 13);
         assert!(caps.iter().all(|c| c.starts_with("pc:")));
     }
 

@@ -394,6 +394,10 @@ impl Bus for SystemBus {
     fn kwin_run(&self, body: &str) -> Result<String, String> {
         run_kwin_script(body)
     }
+
+    fn portal_screenshot(&self) -> Result<Vec<u8>, String> {
+        super::screen::portal::screenshot()
+    }
 }
 
 struct Sink(Mutex<Sender<String>>);

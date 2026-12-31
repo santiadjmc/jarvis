@@ -10,6 +10,7 @@ import {
   type PillTone,
 } from "@/components/ui";
 import type { AuditEntry } from "@/lib/control";
+import type { PcScreenConfig, PcScreenStatus } from "@/lib/pc";
 import { formatDuration } from "@/lib/format";
 import { captureChord, displayChord } from "@/lib/hotkey";
 import { useBridge, useConnection, useControl, useControlStore } from "@/state/context";
@@ -242,7 +243,11 @@ const CAPABILITIES: Record<string, { label: string; detail: string }> = {
   "pc:notify": { label: "Notifications", detail: "With buttons you can answer from" },
   "pc:media": { label: "Media", detail: "Play, pause and skip" },
   "pc:volume": { label: "Volume", detail: "Read and change" },
-  "pc:windows": { label: "Windows", detail: "List and manage" },
+  "pc:windows": { label: "Windows", detail: "List, see which one has focus, and manage them" },
+  "pc:screen": {
+    label: "Screenshots",
+    detail: "Sensitive windows are blanked out; what is on screen is treated as untrusted",
+  },
   "pc:launch": { label: "Open apps and links", detail: "Asks first" },
   "pc:lock_screen": { label: "Lock screen", detail: "Asks first" },
 };
@@ -280,6 +285,118 @@ function Capabilities() {
           })}
         </ul>
       )}
+    </Panel>
+  );
+}
+
+const WINDOW_SOURCES: Record<PcScreenStatus["windows"], string> = {
+  kwin: "KDE Plasma (KWin)",
+  wmctrl: "X11 (wmctrl)",
+  none: "Not available on this desktop",
+};
+
+function splitList(value: string): string[] {
+  return value
+    .split(/[\n,]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function ScreenPanel() {
+  const bridge = useBridge();
+  const [status, setStatus] = useState<PcScreenStatus | null>(null);
+  const [redact, setRedact] = useState("");
+  const [sensitive, setSensitive] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    bridge.pc
+      .screenStatus()
+      .then((next) => {
+        if (!live || !next) return;
+        setStatus(next);
+        setRedact(next.config.redactApps.join("\n"));
+        setSensitive(next.config.sensitiveApps.join("\n"));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [bridge]);
+  if (!status) return null;
+  const save = async () => {
+    setProblem(null);
+    setSaved(false);
+    const config: PcScreenConfig = {
+      ...status.config,
+      redactApps: splitList(redact),
+      sensitiveApps: splitList(sensitive),
+    };
+    try {
+      const next = await bridge.pc.saveScreenConfig(config);
+      setStatus({ ...status, config: next });
+      setRedact(next.redactApps.join("\n"));
+      setSensitive(next.sensitiveApps.join("\n"));
+      setSaved(true);
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : String(error));
+    }
+  };
+  return (
+    <Panel title="Screen capture">
+      <ul className="control-list">
+        <li className="control-row">
+          <div>
+            <p className="control-row__title">Capture method</p>
+            <p className="control-row__meta">
+              {status.methods.length > 0
+                ? status.methods.join(", ")
+                : "None found, install spectacle, grim or maim"}{" "}
+              · {status.session === "wayland" ? "Wayland" : "X11"} session
+            </p>
+          </div>
+          <StatusPill tone={status.methods.length > 0 ? "success" : "warning"}>
+            {status.methods.length > 0 ? "Ready" : "Unavailable"}
+          </StatusPill>
+        </li>
+        <li className="control-row">
+          <div>
+            <p className="control-row__title">Window information</p>
+            <p className="control-row__meta">{WINDOW_SOURCES[status.windows]}</p>
+          </div>
+          <StatusPill tone={status.redaction ? "success" : "warning"}>
+            {status.redaction ? "Can blank windows" : "Cannot blank windows"}
+          </StatusPill>
+        </li>
+      </ul>
+      <label className="control-field">
+        <span className="control-row__title">Blank out these apps (one per line)</span>
+        <textarea
+          aria-label="Apps to blank out"
+          rows={4}
+          value={redact}
+          onChange={(event) => setRedact(event.target.value)}
+        />
+      </label>
+      <label className="control-field">
+        <span className="control-row__title">Refuse screenshots while these have focus</span>
+        <textarea
+          aria-label="Sensitive apps"
+          rows={4}
+          value={sensitive}
+          onChange={(event) => setSensitive(event.target.value)}
+        />
+      </label>
+      <p className="control-row__meta">
+        Matched against the app name and the window title. Screenshots are scaled to{" "}
+        {status.config.longEdge} pixels on the long side unless a different size is asked for.
+      </p>
+      <Button size="sm" onClick={() => void save()}>
+        Save
+      </Button>
+      {saved ? <Note>Saved.</Note> : null}
+      {problem ? <Note>{problem}</Note> : null}
     </Panel>
   );
 }
@@ -337,6 +454,7 @@ export function ControlScreen() {
         <Shortcut />
         <Sessions />
         <Capabilities />
+        <ScreenPanel />
         <Activity />
       </div>
     </div>

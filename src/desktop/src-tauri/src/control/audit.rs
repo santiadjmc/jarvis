@@ -343,6 +343,20 @@ pub fn summarize_outcome(success: bool, data: Option<&Value>, error: Option<&str
         return clip(&words.join(" "), MAX_SUMMARY);
     }
     match data {
+        Some(Value::Object(map)) if map.get("fingerprint").is_some_and(Value::is_object) => {
+            let print = &map["fingerprint"];
+            let hash = print["sha256"].as_str().unwrap_or("");
+            clip(
+                &format!(
+                    "ok screenshot sha256={} bytes={} {}x{}",
+                    &hash[..hash.len().min(16)],
+                    print["bytes"],
+                    print["width"],
+                    print["height"]
+                ),
+                MAX_SUMMARY,
+            )
+        }
         Some(Value::Object(map)) => {
             let keys: Vec<&str> = map.keys().map(String::as_str).take(8).collect();
             clip(&format!("ok keys={}", keys.join(",")), MAX_SUMMARY)
@@ -375,6 +389,20 @@ mod tests {
             args: "{}".into(),
             summary: "ok".into(),
         }
+    }
+
+    #[test]
+    fn a_screenshot_is_audited_by_hash_and_size_never_by_content() {
+        let data = json!({
+            "image": {"data": "AAAA".repeat(5000), "width": 1280},
+            "fingerprint": {"sha256": "ab".repeat(32), "bytes": 91234, "width": 1280, "height": 720}
+        });
+        let summary = summarize_outcome(true, Some(&data), None);
+        assert_eq!(
+            summary,
+            "ok screenshot sha256=abababababababab bytes=91234 1280x720"
+        );
+        assert!(!summary.contains("AAAA"));
     }
 
     #[test]

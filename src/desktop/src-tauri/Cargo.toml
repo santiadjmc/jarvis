@@ -55,6 +55,8 @@ libc = "0.2"
 zbus = "5.9"
 sysinfo = { version = "0.38.4", default-features = false, features = ["system", "disk"] }
 trash = "5.4.2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+base64 = "0.22"
 
 [target."cfg(not(target_os = \"linux\"))".dependencies]
 sherpa-onnx = { version = "=1.13.8", default-features = false, features = ["static"] }
