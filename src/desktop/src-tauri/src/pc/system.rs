@@ -11,7 +11,7 @@ use zbus::names::BusName;
 use zbus::zvariant::{OwnedValue, Value};
 
 use super::appenv;
-use super::env::{Bus, CmdOutput, Notification, PlayerState, Runner};
+use super::env::{Bus, CmdOutput, Notification, PlayerState, Posted, Runner};
 
 const MPRIS_PREFIX: &str = "org.mpris.MediaPlayer2.";
 const MPRIS_PATH: &str = "/org/mpris/MediaPlayer2";
@@ -84,6 +84,52 @@ impl Runner for SystemRunner {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| format!("could not start {program}: {error}"))?;
+        let stdout = drain(child.stdout.take());
+        let stderr = drain(child.stderr.take());
+        let deadline = Instant::now() + COMMAND_TIMEOUT;
+        let status = loop {
+            if crate::control::kill::global().is_killed() {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{program} was stopped by the kill switch"));
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Ok(None) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("{program} did not finish in time"));
+                }
+                Err(error) => return Err(format!("{program} failed: {error}")),
+            }
+        };
+        Ok(CmdOutput {
+            code: status.code().unwrap_or(-1),
+            stdout: stdout.collect(),
+            stderr: stderr.collect(),
+        })
+    }
+
+    fn run_input(&self, program: &str, args: &[&str], input: &str) -> Result<CmdOutput, String> {
+        let mut command = Command::new(program);
+        appenv::apply(&mut command);
+        let mut child = command
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("could not start {program}: {error}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let data = input.as_bytes().to_vec();
+            std::thread::spawn(move || {
+                use std::io::Write;
+                let _ = stdin.write_all(&data);
+            });
+        }
         let stdout = drain(child.stdout.take());
         let stderr = drain(child.stderr.take());
         let deadline = Instant::now() + COMMAND_TIMEOUT;
@@ -303,6 +349,57 @@ impl Bus for SystemBus {
         reply
             .body()
             .deserialize::<u32>()
+            .map_err(|error| error.to_string())
+    }
+
+    fn notify_actions(
+        &self,
+        notification: &Notification,
+        wait: Duration,
+        token: &str,
+    ) -> Result<Posted, String> {
+        super::actions::post(notification, wait, token)
+    }
+
+    fn klipper_present(&self) -> bool {
+        let Ok(connection) = session() else {
+            return false;
+        };
+        let Ok(proxy) = DBusProxy::new(&connection) else {
+            return false;
+        };
+        BusName::try_from("org.kde.klipper")
+            .is_ok_and(|name| proxy.name_has_owner(name).unwrap_or(false))
+    }
+
+    fn klipper_get(&self) -> Result<String, String> {
+        let connection = session()?;
+        let reply = connection
+            .call_method(
+                Some("org.kde.klipper"),
+                "/klipper",
+                Some("org.kde.klipper.klipper"),
+                "getClipboardContents",
+                &(),
+            )
+            .map_err(|error| error.to_string())?;
+        reply
+            .body()
+            .deserialize::<String>()
+            .map_err(|error| error.to_string())
+    }
+
+    fn klipper_set(&self, text: &str) -> Result<(), String> {
+        let connection = session()?;
+        connection
+            .call_method(
+                Some("org.kde.klipper"),
+                "/klipper",
+                Some("org.kde.klipper.klipper"),
+                "setClipboardContents",
+                &(text,),
+            )
+            .map(|_| ())
             .map_err(|error| error.to_string())
     }
 

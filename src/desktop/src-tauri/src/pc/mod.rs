@@ -5,7 +5,11 @@ mod calls;
 pub mod commands;
 
 #[cfg(target_os = "linux")]
+pub mod actions;
+#[cfg(target_os = "linux")]
 mod appenv;
+#[cfg(target_os = "linux")]
+mod clipboard;
 #[cfg(target_os = "linux")]
 mod env;
 #[cfg(target_os = "linux")]
@@ -124,7 +128,7 @@ pub fn capabilities() -> Vec<String> {
 }
 
 #[cfg(target_os = "linux")]
-const TOOLS: [(&str, &str); 11] = [
+const TOOLS: [(&str, &str); 12] = [
     ("pc_media", "pc:media"),
     ("pc_volume", "pc:volume"),
     ("pc_lock_screen", "pc:lock_screen"),
@@ -136,6 +140,7 @@ const TOOLS: [(&str, &str); 11] = [
     ("pc_system_info", "pc:sysinfo"),
     ("pc_services", "pc:services"),
     ("pc_files", "pc:files"),
+    ("pc_clipboard", "pc:clipboard"),
 ];
 
 #[cfg(target_os = "linux")]
@@ -158,6 +163,7 @@ fn execute_with(env: &env::Env<'_>, name: &str, params: &Params, risk: Option<&s
         "pc_system_info" => sysinfo::run(env, params),
         "pc_services" => services::run(env, params, risk),
         "pc_files" => files::run(params, risk),
+        "pc_clipboard" => clipboard::run(env, params),
         other => Outcome::fail(format!("{other} is not a computer control tool")),
     }
 }
@@ -214,7 +220,7 @@ mod tests {
     #[test]
     fn every_tool_has_a_capability() {
         let caps = capabilities();
-        assert_eq!(caps.len(), 11);
+        assert_eq!(caps.len(), 12);
         assert!(caps.iter().all(|c| c.starts_with("pc:")));
     }
 
