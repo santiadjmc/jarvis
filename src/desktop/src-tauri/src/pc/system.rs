@@ -324,32 +324,8 @@ impl Bus for SystemBus {
     }
 
     fn notify(&self, notification: &Notification) -> Result<u32, String> {
-        let connection = session()?;
-        let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
-        hints.insert("urgency", Value::U8(notification.urgency));
-        let actions: Vec<&str> = Vec::new();
-        let reply = connection
-            .call_method(
-                Some("org.freedesktop.Notifications"),
-                "/org/freedesktop/Notifications",
-                Some("org.freedesktop.Notifications"),
-                "Notify",
-                &(
-                    "Jarvis",
-                    0u32,
-                    "",
-                    notification.summary.as_str(),
-                    notification.body.as_str(),
-                    actions,
-                    hints,
-                    notification.timeout_ms,
-                ),
-            )
-            .map_err(|error| error.to_string())?;
-        reply
-            .body()
-            .deserialize::<u32>()
-            .map_err(|error| error.to_string())
+        let token = format!("p{}", crate::control::kill::now_ms());
+        super::actions::post(notification, Duration::ZERO, &token).map(|posted| posted.id)
     }
 
     fn notify_actions(
