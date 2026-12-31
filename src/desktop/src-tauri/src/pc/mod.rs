@@ -9,6 +9,8 @@ mod appenv;
 #[cfg(target_os = "linux")]
 mod env;
 #[cfg(target_os = "linux")]
+mod exec;
+#[cfg(target_os = "linux")]
 mod launch;
 #[cfg(target_os = "linux")]
 mod lock;
@@ -16,6 +18,16 @@ mod lock;
 mod media;
 #[cfg(target_os = "linux")]
 mod notify;
+#[cfg(target_os = "linux")]
+mod paths;
+#[cfg(target_os = "linux")]
+mod processes;
+#[cfg(target_os = "linux")]
+mod redact;
+#[cfg(target_os = "linux")]
+mod services;
+#[cfg(target_os = "linux")]
+mod sysinfo;
 #[cfg(target_os = "linux")]
 mod system;
 #[cfg(target_os = "linux")]
@@ -108,23 +120,27 @@ pub fn capabilities() -> Vec<String> {
 }
 
 #[cfg(target_os = "linux")]
-const TOOLS: [(&str, &str); 6] = [
+const TOOLS: [(&str, &str); 10] = [
     ("pc_media", "pc:media"),
     ("pc_volume", "pc:volume"),
     ("pc_lock_screen", "pc:lock_screen"),
     ("pc_windows", "pc:windows"),
     ("pc_launch", "pc:launch"),
     ("pc_notify", "pc:notify"),
+    ("pc_exec", "pc:exec"),
+    ("pc_processes", "pc:processes"),
+    ("pc_system_info", "pc:sysinfo"),
+    ("pc_services", "pc:services"),
 ];
 
 #[cfg(target_os = "linux")]
-pub fn execute(name: &str, params: &Params) -> Outcome {
+pub fn execute(name: &str, params: &Params, risk: Option<&str>) -> Outcome {
     let env = env::Env::system();
-    execute_with(&env, name, params)
+    execute_with(&env, name, params, risk)
 }
 
 #[cfg(target_os = "linux")]
-fn execute_with(env: &env::Env<'_>, name: &str, params: &Params) -> Outcome {
+fn execute_with(env: &env::Env<'_>, name: &str, params: &Params, risk: Option<&str>) -> Outcome {
     match name {
         "pc_media" => media::run(env, params),
         "pc_volume" => volume::run(env, params),
@@ -132,12 +148,16 @@ fn execute_with(env: &env::Env<'_>, name: &str, params: &Params) -> Outcome {
         "pc_windows" => wm::run(env, params),
         "pc_launch" => launch::run(env, params),
         "pc_notify" => notify::run(env, params),
+        "pc_exec" => exec::run(params, risk),
+        "pc_processes" => processes::run(params, risk),
+        "pc_system_info" => sysinfo::run(env, params),
+        "pc_services" => services::run(env, params, risk),
         other => Outcome::fail(format!("{other} is not a computer control tool")),
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn execute(name: &str, _params: &Params) -> Outcome {
+pub fn execute(name: &str, _params: &Params, _risk: Option<&str>) -> Outcome {
     Outcome::fail(format!(
         "{name} is not supported on this operating system yet, computer control only works on Linux for now"
     ))
@@ -188,14 +208,14 @@ mod tests {
     #[test]
     fn every_tool_has_a_capability() {
         let caps = capabilities();
-        assert_eq!(caps.len(), 6);
+        assert_eq!(caps.len(), 10);
         assert!(caps.iter().all(|c| c.starts_with("pc:")));
     }
 
     #[test]
     fn unknown_tool_is_refused() {
         let fakes = env::fake::Fakes::default();
-        let outcome = execute_with(&fakes.env(), "pc_nope", &Params::new());
+        let outcome = execute_with(&fakes.env(), "pc_nope", &Params::new(), None);
         assert!(!outcome.success);
         assert!(outcome.error.unwrap().contains("pc_nope"));
     }

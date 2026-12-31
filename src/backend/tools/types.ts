@@ -4,7 +4,7 @@ import type { Provenance } from "../utils/provenance";
 
 export interface ToolParamJsonSchema {
     type: "object";
-    properties: Record<string, { type: string; description?: string; enum?: unknown[]; default?: unknown }>;
+    properties: Record<string, { type: string; description?: string; enum?: unknown[]; default?: unknown; items?: unknown; maxItems?: number; additionalProperties?: unknown }>;
     required?: string[];
 }
 
