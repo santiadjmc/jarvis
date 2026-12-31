@@ -63,6 +63,18 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .map(|dir| dir.join("control"))
         .unwrap_or_else(|_| std::env::temp_dir().join("jarvis-control"));
     control::kill::global().attach(&control_dir);
+    #[cfg(target_os = "linux")]
+    {
+        pc::files::attach(control_dir.clone());
+        let mut guarded = vec![control_dir.clone()];
+        for dir in [handle.path().app_data_dir(), handle.path().app_config_dir()]
+            .into_iter()
+            .flatten()
+        {
+            guarded.push(dir);
+        }
+        pc::paths::set_extra(guarded);
+    }
     app.manage(control::ControlState::new(control_dir));
     let kill_chord = hotkey::Chord::parse(&saved.kill_hotkey)
         .or_else(|_| hotkey::Chord::parse(control::DEFAULT_KILL_ACCELERATOR))?;
