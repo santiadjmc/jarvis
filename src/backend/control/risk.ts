@@ -47,20 +47,65 @@ const BASE: Record<string, RiskTier> = {
     pc_notify: "R1",
     pc_windows: "R1",
     pc_lock_screen: "R2",
+    pc_exec: "R2",
+    pc_processes: "R0",
+    pc_system_info: "R0",
+    pc_services: "R0",
 };
 
 const ACTION_OVERRIDES: Record<string, Record<string, RiskTier>> = {
     pc_media: { list: "R0", status: "R0" },
     pc_volume: { get: "R0" },
     pc_windows: { list: "R0", close: "R2" },
+    pc_processes: { list: "R0", inspect: "R0", kill: "R2" },
+    pc_services: { list: "R0", status: "R0", journal: "R0", start: "R2", stop: "R2", restart: "R2", enable: "R3", disable: "R3" },
 };
+
+const READ_ONLY_PROGRAMS = new Set(["ls", "pwd", "df", "du", "whoami", "uname", "uptime", "free", "date", "hostname", "id", "lsblk", "nproc"]);
+const SHELL_SYNTAX = /[;&|<>$`(){}*?~!\\"'\n#]/;
+const CRITICAL_COMMAND = [
+    /\b(sudo|pkexec|doas|su|run0)\b/,
+    /\brm\s+(-\w*[rf]|--recursive|--force)/,
+    /\b(mkfs|wipefs|fdisk|parted|shred|crontab)\b/,
+    /\bdd\s+[^|;]*\b(if|of)=/,
+    /\b(shutdown|reboot|poweroff|halt)\b/,
+    /\b(chmod|chown)\s+(-\w*R|--recursive)/,
+    /\b(pacman|paru|yay|apt|apt-get|dnf|zypper|pip|npm)\s+(-\w+\s+)*(install|remove|uninstall|upgrade|-S|-R|-U)\b/,
+    /\|\s*(ba|z)?sh\b/,
+    /\bsystemctl\s+(--user\s+)?(enable|disable|mask)\b/,
+];
+
+function commandText(params: Record<string, unknown>): string {
+    if (typeof params.command === "string") return params.command;
+    if (Array.isArray(params.argv)) return params.argv.filter(a => typeof a === "string").join(" ");
+    return "";
+}
+
+function escalate(name: string, params: Record<string, unknown>, base: RiskTier): RiskTier {
+    switch (name) {
+        case "pc_exec": {
+            const text = commandText(params);
+            if (CRITICAL_COMMAND.some(rx => rx.test(text))) return "R3";
+            if (params.shell !== true && !Array.isArray(params.argv) && typeof params.command === "string") {
+                const first = text.trim().split(/\s+/)[0] ?? "";
+                if (READ_ONLY_PROGRAMS.has(first) && !SHELL_SYNTAX.test(text) && params.env === undefined) return "R0";
+            }
+            return base;
+        }
+        case "pc_processes":
+        case "pc_services":
+            return params.force === true && base !== "R0" ? "R3" : base;
+        default:
+            return base;
+    }
+}
 
 export function riskOf(spec: Pick<ToolSpec, "name" | "requiresApproval" | "alwaysAsk" | "risk">, params: Record<string, unknown> = {}): RiskTier {
     if (spec.alwaysAsk) return "R3";
     const action = typeof params.action === "string" ? params.action : undefined;
     const override = action ? ACTION_OVERRIDES[spec.name]?.[action] : undefined;
-    if (override) return override;
-    return spec.risk ?? BASE[spec.name] ?? (spec.requiresApproval ? "R2" : "R1");
+    const base = override ?? spec.risk ?? BASE[spec.name] ?? (spec.requiresApproval ? "R2" : "R1");
+    return escalate(spec.name, params, base);
 }
 
 export function scopeCovers(scopes: string[], capability: string | undefined): boolean {

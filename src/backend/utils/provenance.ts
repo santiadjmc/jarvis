@@ -102,9 +102,14 @@ export function originOf(provenance: Provenance | undefined): Origin {
 export function isTaintingResult(name: string, result: ToolResult): boolean {
     if (!result.success) return false;
     if (TAINT_SOURCES.has(name) || isDynamicTaintSource(name)) return true;
+    if (name.startsWith("pc_") && flaggedUntrusted(result.data)) return true;
     if (SUBAGENT_RESULT_TOOLS.has(name)) return subagentResultTainted(result.data);
     if (MEMORY_READERS.has(name)) return containsUntrusted(result.data);
     return false;
+}
+
+function flaggedUntrusted(data: unknown): boolean {
+    return !!data && typeof data === "object" && !Array.isArray(data) && (data as Record<string, unknown>).untrusted === true;
 }
 
 function subagentResultTainted(data: unknown): boolean {

@@ -13,6 +13,21 @@ Jarvis can act on the computers and phones you connect to it. This page describe
 
 Without a control session, calls follow your autonomy setting exactly as before. R3 never gets looser than that.
 
+## What Jarvis can do on a Linux desktop
+
+The desktop app registers these tools when it runs on Linux. Each call goes through the same checks: kill switch, control session, risk tier, audit log. Anything they read (command output, file contents, clipboard text, journal lines, process command lines) is untrusted.
+
+| Tool | What it does | Tier |
+| --- | --- | --- |
+| `pc_exec` | Runs a command in its own process group with a timeout (default 30 s, at most 300 s), an output cap per stream with a truncation marker, and secrets stripped from the environment. The command line is split into words and started directly: pipes, redirects and `$variables` only work with `shell: true`. A timeout or the kill switch stops the whole group. | R2. R0 for plain read-only programs (`ls`, `df`, `du`, `uname`, `uptime`, `free`, `id`, ...). R3 for `sudo`, `rm -r`, package installs, disk tools, shutdown and `curl \| sh` |
+| `pc_processes` | List, inspect and signal processes by pid only. Your own processes only. System processes (compositor, shell, sshd, init, Jarvis itself) are protected. | R0 list and inspect, R2 kill, R3 with `force` |
+| `pc_system_info` | CPU, memory, disks, uptime, NVIDIA and AMD GPU usage | R0 |
+| `pc_services` | `systemctl --user` list, status, start, stop, restart, enable, disable and the journal of a unit. System units are read-only. | R0 read, R2 start, stop and restart, R3 enable, disable and session units |
+
+### Availability
+
+These tools are Linux only for now. On Windows and macOS the desktop app builds and runs without them and advertises no computer-control capabilities.
+
 ## Control sessions
 
 A control session says "for the next few minutes Jarvis may act on this device within these scopes". Inside a session R1 and R2 calls that match its scopes run without asking again. R3 is never pre-approved. A session has a time limit (10 minutes by default, 30 seconds to 8 hours) and ends by itself.
