@@ -31,11 +31,20 @@ export interface PcScreenConfig {
   sensitiveApps: string[];
 }
 
+export interface PcSharingStatus {
+  state: "unsupported" | "needs_consent" | "ready" | "revoked";
+  reason?: string | null;
+  grantedAt?: number;
+  renewedAt?: number;
+  uses?: number;
+}
+
 export interface PcScreenStatus {
   session: "wayland" | "x11";
   methods: string[];
   windows: "kwin" | "wmctrl" | "none";
   redaction: boolean;
+  sharing: PcSharingStatus;
   config: PcScreenConfig;
 }
 
@@ -43,6 +52,8 @@ export interface PcApi {
   capabilities(): Promise<string[]>;
   screenStatus(): Promise<PcScreenStatus | null>;
   saveScreenConfig(config: PcScreenConfig): Promise<PcScreenConfig>;
+  grantScreenSharing(): Promise<PcSharingStatus>;
+  forgetScreenSharing(): Promise<void>;
   execute(
     callId: string,
     tool: string,
@@ -76,6 +87,12 @@ export function createTauriPc(): PcApi {
     async saveScreenConfig(config) {
       return await invoke<PcScreenConfig>("pc_screen_config_set", { config });
     },
+    async grantScreenSharing() {
+      return await invoke<PcSharingStatus>("pc_screen_consent");
+    },
+    async forgetScreenSharing() {
+      await invoke<void>("pc_screen_forget");
+    },
     async execute(callId, tool, params, meta) {
       try {
         return await invoke<PcOutcome>("pc_execute", {
@@ -108,6 +125,8 @@ export function createBrowserPc(): PcApi {
     capabilities: async () => [],
     screenStatus: async () => null,
     saveScreenConfig: async (config) => config,
+    grantScreenSharing: async () => ({ state: "unsupported" }),
+    forgetScreenSharing: async () => undefined,
     execute: async (_callId, tool) => ({
       success: false,
       error: `${tool} only works in the desktop app.`,

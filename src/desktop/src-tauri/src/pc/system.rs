@@ -398,6 +398,18 @@ impl Bus for SystemBus {
     fn portal_screenshot(&self) -> Result<Vec<u8>, String> {
         super::screen::portal::screenshot()
     }
+
+    fn cast_support(&self) -> Result<(), String> {
+        super::screen::cast_portal::support()
+    }
+
+    fn cast_shot(
+        &self,
+        token: Option<&str>,
+        interactive: bool,
+    ) -> Result<super::screen::cast::CastShot, super::screen::cast::CastError> {
+        super::screen::cast_portal::shot(token, interactive)
+    }
 }
 
 struct Sink(Mutex<Sender<String>>);

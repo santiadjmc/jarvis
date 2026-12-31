@@ -62,6 +62,12 @@ pub trait Bus: Send + Sync {
     fn kwin_present(&self) -> bool;
     fn kwin_run(&self, body: &str) -> Result<String, String>;
     fn portal_screenshot(&self) -> Result<Vec<u8>, String>;
+    fn cast_support(&self) -> Result<(), String>;
+    fn cast_shot(
+        &self,
+        token: Option<&str>,
+        interactive: bool,
+    ) -> Result<super::screen::cast::CastShot, super::screen::cast::CastError>;
 }
 
 pub struct Env<'a> {
@@ -188,6 +194,11 @@ pub mod fake {
         pub klipper: Option<Result<String, String>>,
         pub klipper_writes: Mutex<Vec<String>>,
         pub portal: Result<Vec<u8>, String>,
+        pub cast_support: Result<(), String>,
+        pub cast: Mutex<
+            Vec<Result<crate::pc::screen::cast::CastShot, crate::pc::screen::cast::CastError>>,
+        >,
+        pub cast_calls: Mutex<Vec<(Option<String>, bool)>>,
     }
 
     impl Default for FakeBus {
@@ -209,6 +220,9 @@ pub mod fake {
                 klipper: None,
                 klipper_writes: Mutex::new(Vec::new()),
                 portal: Err("the screenshot portal is not available".to_string()),
+                cast_support: Ok(()),
+                cast: Mutex::new(Vec::new()),
+                cast_calls: Mutex::new(Vec::new()),
             }
         }
     }
@@ -297,6 +311,29 @@ pub mod fake {
 
         fn portal_screenshot(&self) -> Result<Vec<u8>, String> {
             self.portal.clone()
+        }
+
+        fn cast_support(&self) -> Result<(), String> {
+            self.cast_support.clone()
+        }
+
+        fn cast_shot(
+            &self,
+            token: Option<&str>,
+            interactive: bool,
+        ) -> Result<crate::pc::screen::cast::CastShot, crate::pc::screen::cast::CastError> {
+            self.cast_calls
+                .lock()
+                .unwrap()
+                .push((token.map(str::to_string), interactive));
+            let mut queue = self.cast.lock().unwrap();
+            if queue.is_empty() {
+                Err(crate::pc::screen::cast::CastError::Failed(
+                    "nothing scripted".into(),
+                ))
+            } else {
+                queue.remove(0)
+            }
         }
     }
 

@@ -2,6 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use super::super::env::Env;
+use super::cast::{self, Store};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Session {
@@ -28,6 +29,7 @@ enum Method {
     Maim,
     Scrot,
     Import,
+    Cast,
     Portal,
 }
 
@@ -40,6 +42,7 @@ impl Method {
             Method::Maim => "maim",
             Method::Scrot => "scrot",
             Method::Import => "import",
+            Method::Cast => "screen sharing",
             Method::Portal => "the screenshot portal",
         }
     }
@@ -52,7 +55,7 @@ impl Method {
             Method::Maim => Some("maim"),
             Method::Scrot => Some("scrot"),
             Method::Import => Some("import"),
-            Method::Portal => None,
+            Method::Cast | Method::Portal => None,
         }
     }
 
@@ -64,7 +67,7 @@ impl Method {
             Method::Maim => vec![path],
             Method::Scrot => vec!["-o", path],
             Method::Import => vec!["-window", "root", path],
-            Method::Portal => Vec::new(),
+            Method::Cast | Method::Portal => Vec::new(),
         };
         list.into_iter().map(str::to_string).collect()
     }
@@ -76,6 +79,7 @@ fn order(session: Session) -> Vec<Method> {
             Method::Spectacle,
             Method::Grim,
             Method::GnomeScreenshot,
+            Method::Cast,
             Method::Portal,
         ],
         Session::X11 => vec![
@@ -84,15 +88,19 @@ fn order(session: Session) -> Vec<Method> {
             Method::Scrot,
             Method::Import,
             Method::GnomeScreenshot,
+            Method::Cast,
             Method::Portal,
         ],
     }
 }
 
-pub fn available(env: &Env<'_>, session: Session) -> Vec<&'static str> {
+pub fn available(env: &Env<'_>, session: Session, store: Option<&Store>) -> Vec<&'static str> {
     order(session)
         .into_iter()
-        .filter(|m| m.program().is_none_or(|p| env.runner.exists(p)))
+        .filter(|m| match m {
+            Method::Cast => store.is_some_and(|s| cast::ready(env, s)),
+            other => other.program().is_none_or(|p| env.runner.exists(p)),
+        })
         .map(Method::label)
         .collect()
 }
@@ -114,10 +122,23 @@ pub struct Grab {
     pub method: &'static str,
 }
 
-pub fn grab(env: &Env<'_>, session: Session) -> Result<Grab, String> {
+pub fn grab(env: &Env<'_>, session: Session, store: Option<&Store>) -> Result<Grab, String> {
     let mut failures: Vec<String> = Vec::new();
     for method in order(session) {
-        if let Some(program) = method.program() {
+        if method == Method::Cast {
+            let Some(store) = store.filter(|s| cast::ready(env, s)) else {
+                continue;
+            };
+            match cast::capture(env, store) {
+                Ok(bytes) => {
+                    return Ok(Grab {
+                        bytes,
+                        method: method.label(),
+                    })
+                }
+                Err(error) => failures.push(format!("{}: {error}", method.label())),
+            }
+        } else if let Some(program) = method.program() {
             if !env.runner.exists(program) {
                 continue;
             }
@@ -184,6 +205,7 @@ mod tests {
                 Method::Spectacle,
                 Method::Grim,
                 Method::GnomeScreenshot,
+                Method::Cast,
                 Method::Portal
             ]
         );
@@ -204,7 +226,7 @@ mod tests {
     #[test]
     fn nothing_installed_and_no_portal_gives_one_actionable_error() {
         let fakes = Fakes::default();
-        let error = grab(&fakes.env(), Session::Wayland).err().unwrap();
+        let error = grab(&fakes.env(), Session::Wayland, None).err().unwrap();
         assert!(error.contains("No screenshot method worked"));
         assert!(error.contains("the screenshot portal"));
         assert!(error.contains("spectacle"));
@@ -214,7 +236,7 @@ mod tests {
     fn the_portal_is_the_last_resort() {
         let mut fakes = Fakes::default();
         fakes.bus.portal = Ok(vec![1, 2, 3]);
-        let got = grab(&fakes.env(), Session::Wayland).unwrap();
+        let got = grab(&fakes.env(), Session::Wayland, None).unwrap();
         assert_eq!(
             (got.bytes, got.method),
             (vec![1, 2, 3], "the screenshot portal")
@@ -228,7 +250,7 @@ mod tests {
             ..Fakes::default()
         };
         fakes.bus.portal = Ok(vec![9]);
-        let got = grab(&fakes.env(), Session::Wayland).unwrap();
+        let got = grab(&fakes.env(), Session::Wayland, None).unwrap();
         assert_eq!(got.method, "the screenshot portal");
         assert!(fakes.runner.calls()[0].starts_with("spectacle -b -n -f -o "));
     }
@@ -240,12 +262,51 @@ mod tests {
             ..Fakes::default()
         };
         *fakes.runner.writes.lock().unwrap() = Some(vec![7, 7, 7]);
-        let got = grab(&fakes.env(), Session::Wayland).unwrap();
+        let got = grab(&fakes.env(), Session::Wayland, None).unwrap();
         assert_eq!((got.bytes, got.method), (vec![7, 7, 7], "grim"));
         let path = fakes.runner.calls()[0]
             .strip_prefix("grim ")
             .unwrap()
             .to_string();
         assert!(!std::path::Path::new(&path).exists());
+    }
+
+    #[test]
+    fn screen_sharing_comes_before_the_portal_once_it_is_allowed() {
+        let dir = std::env::temp_dir().join(format!("jarvis-cap-cast-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::in_dir(&dir);
+        let fakes = Fakes::default();
+        fakes.bus.cast.lock().unwrap().push(Ok(cast::CastShot {
+            png: vec![5],
+            token: Some("t".into()),
+        }));
+        assert!(cast::consent(&fakes.env(), &store).is_ok());
+        assert_eq!(
+            available(&fakes.env(), Session::Wayland, Some(&store)),
+            vec!["screen sharing", "the screenshot portal"]
+        );
+        fakes.bus.cast.lock().unwrap().push(Ok(cast::CastShot {
+            png: vec![8, 8],
+            token: Some("t2".into()),
+        }));
+        let got = grab(&fakes.env(), Session::Wayland, Some(&store)).unwrap();
+        assert_eq!((got.bytes, got.method), (vec![8, 8], "screen sharing"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn without_permission_screen_sharing_is_skipped_quietly() {
+        let dir = std::env::temp_dir().join(format!("jarvis-cap-skip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::in_dir(&dir);
+        let mut fakes = Fakes::default();
+        fakes.bus.portal = Ok(vec![4]);
+        let got = grab(&fakes.env(), Session::Wayland, Some(&store)).unwrap();
+        assert_eq!(got.method, "the screenshot portal");
+        assert!(fakes.bus.cast_calls.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuditEntry, ControlApi, ControlStatus } from "@/lib/control";
-import type { PcApi } from "@/lib/pc";
+import type { PcApi, PcSharingStatus } from "@/lib/pc";
 import { ControlScreen } from "@/screens/ControlScreen";
 import { StoresProvider } from "@/state/StoresProvider";
 import { createHarness, type Harness } from "@/test/harness";
@@ -99,6 +99,7 @@ const screenStatus = {
   methods: ["spectacle", "the screenshot portal"],
   windows: "kwin" as const,
   redaction: true,
+  sharing: { state: "needs_consent" as const },
   config: { longEdge: 1280, redactApps: ["keepassxc"], sensitiveApps: ["keepassxc", "bitwarden"] },
 };
 
@@ -158,6 +159,49 @@ describe("Control Center", () => {
       redactApps: ["keepassxc", "Signal", "bank"],
       sensitiveApps: ["keepassxc", "bitwarden"],
     });
+  });
+
+  it("walks through granting, losing and forgetting the screen sharing permission", async () => {
+    let state: PcSharingStatus = { state: "needs_consent" };
+    const grantScreenSharing = vi.fn(async () => {
+      state = { state: "ready", grantedAt: 1_766_200_000, uses: 0 };
+      return state;
+    });
+    const forgetScreenSharing = vi.fn(async () => {
+      state = { state: "needs_consent" };
+    });
+    await mount({}, [], ["pc:screen"], {
+      screenStatus: async () => ({ ...screenStatus, sharing: state }),
+      grantScreenSharing,
+      forgetScreenSharing,
+    });
+    await waitFor(() => expect(screen.getByText("Not allowed yet")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Grant access" }));
+    await waitFor(() => expect(screen.getByText("Allowed")).toBeInTheDocument());
+    expect(grantScreenSharing).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/renewed on every use/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Forget permission" }));
+    await waitFor(() => expect(screen.getByText("Not allowed yet")).toBeInTheDocument());
+    expect(forgetScreenSharing).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers one clear way back when the permission was lost and shows a declined dialog", async () => {
+    const grantScreenSharing = vi.fn(async () => {
+      throw new Error("Screen sharing was declined in the permission dialog.");
+    });
+    await mount({}, [], ["pc:screen"], {
+      screenStatus: async () => ({
+        ...screenStatus,
+        sharing: { state: "revoked", reason: "the desktop no longer accepts the saved permission" },
+      }),
+      grantScreenSharing,
+    });
+    await waitFor(() => expect(screen.getByText("Permission lost")).toBeInTheDocument());
+    expect(screen.getByText(/stopped working/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Grant access" }));
+    await waitFor(() => expect(screen.getByText(/was declined/)).toBeInTheDocument());
+    expect(grantScreenSharing).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Grant access" })).toBeEnabled();
   });
 
   it("lists what Jarvis can do on this computer", async () => {

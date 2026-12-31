@@ -41,6 +41,10 @@ What the model gets back:
 
 The image reaches the model as an image, not as text. The desktop sends it to the server, which checks that it really is a PNG, JPEG, WebP or GIF, stores it with the other attachments (kept for 24 hours by default) and removes the data from the text result. Models behind the Claude CLI get it as an image block of the tool result, other providers get it in the turn that follows the tool result.
 
+Repeated captures without a dialog each time: where the screenshot tools above are missing (GNOME and other portal-only desktops), Jarvis can use the desktop's screen sharing portal instead. The Control Center has a Screen capture section with a Grant access button. You see the desktop's own permission dialog once, Jarvis keeps the permission the desktop hands back in a private file in its data folder (`screen/cast.json`, written atomically, owner-only) and swaps it for the fresh one the desktop returns after every capture. This needs GStreamer with its PipeWire plugin (`gst-launch-1.0`); the Control Center says so when it is missing, and the desktop shows its sharing indicator while a picture is taken.
+
+If the desktop stops accepting the saved permission (revoked in the system settings, or expired after an update) the next capture clears it, posts a single notification and refuses further screen sharing captures until you press Grant access again. It never opens a dialog by itself and never retries in a loop. Forget permission in the same place removes it. Granting and forgetting are written to the audit log.
+
 Safety:
 
 - Windows of the apps in the blank-out list (password managers by default: KeePassXC, Bitwarden, 1Password, LastPass, Enpass, Dashlane, NordPass, Proton Pass, KWalletManager, Seahorse, Authy, Yubico Authenticator) are painted over before the image is scaled, cropped or sent. If the desktop cannot report window geometry the default capture is refused instead of sent unblanked. `redact: false` needs approval at R2.
