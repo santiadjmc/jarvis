@@ -29,6 +29,7 @@ pub async fn pc_execute(
         Value::Null => Params::new(),
         _ => return Outcome::fail("params must be an object"),
     };
+    let level = risk.clone();
     let meta = CallMeta {
         call_id: call_id.clone(),
         tool: name.clone(),
@@ -38,7 +39,9 @@ pub async fn pc_execute(
     };
     app.state::<ControlState>()
         .run_guarded(kill::global(), meta, move || {
-            CALLS.once(&call_id, || super::execute(&name, &params))
+            CALLS.once(&call_id, || {
+                super::execute(&name, &params, level.as_deref())
+            })
         })
         .await
 }

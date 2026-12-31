@@ -53,6 +53,7 @@ sherpa-onnx = { version = "=1.13.8", default-features = false, features = ["shar
 evdev = "0.12"
 libc = "0.2"
 zbus = "5.9"
+sysinfo = { version = "0.38.4", default-features = false, features = ["system", "disk"] }
 
 [target."cfg(not(target_os = \"linux\"))".dependencies]
 sherpa-onnx = { version = "=1.13.8", default-features = false, features = ["static"] }
