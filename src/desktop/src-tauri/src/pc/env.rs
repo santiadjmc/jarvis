@@ -9,6 +9,7 @@ pub struct CmdOutput {
 
 pub trait Runner: Send + Sync {
     fn run(&self, program: &str, args: &[&str]) -> Result<CmdOutput, String>;
+    fn run_input(&self, program: &str, args: &[&str], input: &str) -> Result<CmdOutput, String>;
     fn spawn(&self, program: &str, args: &[&str]) -> Result<(), String>;
     fn exists(&self, program: &str) -> bool;
 }
@@ -32,6 +33,14 @@ pub struct Notification {
     pub body: String,
     pub urgency: u8,
     pub timeout_ms: i32,
+    pub actions: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Posted {
+    pub id: u32,
+    pub action: Option<String>,
+    pub closed_reason: Option<u32>,
 }
 
 pub trait Bus: Send + Sync {
@@ -41,6 +50,15 @@ pub trait Bus: Send + Sync {
     fn mpris_seek(&self, bus_name: &str, offset_us: i64) -> Result<(), String>;
     fn lock_screen(&self) -> Result<(), String>;
     fn notify(&self, notification: &Notification) -> Result<u32, String>;
+    fn notify_actions(
+        &self,
+        notification: &Notification,
+        wait: std::time::Duration,
+        token: &str,
+    ) -> Result<Posted, String>;
+    fn klipper_present(&self) -> bool;
+    fn klipper_get(&self) -> Result<String, String>;
+    fn klipper_set(&self, text: &str) -> Result<(), String>;
     fn kwin_present(&self) -> bool;
     fn kwin_run(&self, body: &str) -> Result<String, String>;
 }
@@ -72,6 +90,7 @@ pub mod fake {
         pub tools: Vec<String>,
         pub replies: Mutex<HashMap<String, Result<CmdOutput, String>>>,
         pub calls: Mutex<Vec<String>>,
+        pub inputs: Mutex<Vec<String>>,
     }
 
     impl FakeRunner {
@@ -123,6 +142,16 @@ pub mod fake {
                 })
         }
 
+        fn run_input(
+            &self,
+            program: &str,
+            args: &[&str],
+            input: &str,
+        ) -> Result<CmdOutput, String> {
+            self.inputs.lock().unwrap().push(input.to_string());
+            self.run(program, args)
+        }
+
         fn spawn(&self, program: &str, args: &[&str]) -> Result<(), String> {
             let line = Self::line(program, args);
             self.calls.lock().unwrap().push(line.clone());
@@ -147,6 +176,9 @@ pub mod fake {
         pub kwin_reply: Result<String, String>,
         pub scripts: Mutex<Vec<String>>,
         pub notifications: Mutex<Vec<Notification>>,
+        pub posted: Result<Posted, String>,
+        pub klipper: Option<Result<String, String>>,
+        pub klipper_writes: Mutex<Vec<String>>,
     }
 
     impl Default for FakeBus {
@@ -161,6 +193,12 @@ pub mod fake {
                 kwin_reply: Ok("{}".to_string()),
                 scripts: Mutex::new(Vec::new()),
                 notifications: Mutex::new(Vec::new()),
+                posted: Ok(Posted {
+                    id: 9,
+                    ..Posted::default()
+                }),
+                klipper: None,
+                klipper_writes: Mutex::new(Vec::new()),
             }
         }
     }
@@ -210,6 +248,32 @@ pub mod fake {
                 .unwrap()
                 .push(notification.clone());
             self.notify.clone()
+        }
+
+        fn notify_actions(
+            &self,
+            notification: &Notification,
+            _wait: std::time::Duration,
+            _token: &str,
+        ) -> Result<Posted, String> {
+            self.notifications
+                .lock()
+                .unwrap()
+                .push(notification.clone());
+            self.posted.clone()
+        }
+
+        fn klipper_present(&self) -> bool {
+            self.klipper.is_some()
+        }
+
+        fn klipper_get(&self) -> Result<String, String> {
+            self.klipper.clone().unwrap_or(Err("no klipper".into()))
+        }
+
+        fn klipper_set(&self, text: &str) -> Result<(), String> {
+            self.klipper_writes.lock().unwrap().push(text.to_string());
+            Ok(())
         }
 
         fn kwin_present(&self) -> bool {

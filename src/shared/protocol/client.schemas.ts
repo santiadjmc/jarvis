@@ -357,6 +357,16 @@ export const AuditSyncMessageSchema = z.object({
     entries: z.array(AuditEntrySchema).max(200),
 });
 
+export const NotificationActionMessageSchema = z.object({
+    type: z.literal("notification_action"),
+    id: z.string().uuid(),
+    ref: z.string().min(1).max(64),
+    event: z.enum(["invoked", "closed"]),
+    action: z.string().max(64).nullable().optional(),
+    reason: z.number().int().min(0).max(10).nullable().optional(),
+    title: z.string().max(200).optional(),
+});
+
 export const ClientMessageSchema = z.discriminatedUnion("type", [
     ChatMessageSchema,
     SttStartMessageSchema,
@@ -398,4 +408,5 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     ControlCommandMessageSchema,
     DeviceControlStateMessageSchema,
     AuditSyncMessageSchema,
+    NotificationActionMessageSchema,
 ]);

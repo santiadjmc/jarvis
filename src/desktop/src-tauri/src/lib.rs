@@ -76,6 +76,22 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         pc::paths::set_extra(guarded);
     }
     app.manage(control::ControlState::new(control_dir));
+    #[cfg(target_os = "linux")]
+    {
+        let sink_app = handle.clone();
+        pc::actions::set_sink(Box::new(move |event| {
+            if let Some(state) = sink_app.try_state::<control::ControlState>() {
+                let what = event["event"].as_str().unwrap_or("closed");
+                let chosen = event["action"].as_str().unwrap_or("-");
+                state.note(
+                    "pc_notify_action",
+                    control::audit::summarize_args(&event),
+                    format!("{what} action={chosen}"),
+                );
+            }
+            let _ = sink_app.emit("jarvis://pc-notification-action", event);
+        }));
+    }
     let kill_chord = hotkey::Chord::parse(&saved.kill_hotkey)
         .or_else(|_| hotkey::Chord::parse(control::DEFAULT_KILL_ACCELERATOR))?;
     let kill_app = handle.clone();

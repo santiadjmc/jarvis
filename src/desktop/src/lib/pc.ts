@@ -17,6 +17,14 @@ export interface PcApprovalRelay {
   action: "approve" | "deny";
 }
 
+export interface PcNotificationAction {
+  ref: string;
+  event: "invoked" | "closed";
+  action?: string | null;
+  reason?: number | null;
+  title?: string;
+}
+
 export interface PcApi {
   capabilities(): Promise<string[]>;
   execute(
@@ -27,9 +35,11 @@ export interface PcApi {
   ): Promise<PcOutcome>;
   relayApproval(relay: PcApprovalRelay): Promise<void>;
   onApprovalRelay(handler: (relay: PcApprovalRelay) => void): Promise<() => void>;
+  onNotificationAction(handler: (action: PcNotificationAction) => void): Promise<() => void>;
 }
 
 const APPROVAL_RELAY_EVENT = "jarvis://pc-approval";
+const NOTIFICATION_ACTION_EVENT = "jarvis://pc-notification-action";
 
 export function createTauriPc(): PcApi {
   return {
@@ -59,6 +69,11 @@ export function createTauriPc(): PcApi {
     onApprovalRelay(handler) {
       return listen<PcApprovalRelay>(APPROVAL_RELAY_EVENT, (message) => handler(message.payload));
     },
+    onNotificationAction(handler) {
+      return listen<PcNotificationAction>(NOTIFICATION_ACTION_EVENT, (message) =>
+        handler(message.payload),
+      );
+    },
   };
 }
 
@@ -71,6 +86,7 @@ export function createBrowserPc(): PcApi {
     }),
     relayApproval: async () => undefined,
     onApprovalRelay: async () => () => undefined,
+    onNotificationAction: async () => () => undefined,
   };
 }
 

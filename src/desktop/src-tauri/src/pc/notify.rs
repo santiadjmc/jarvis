@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use serde_json::json;
 
 use super::env::{Env, Notification};
@@ -7,14 +9,78 @@ const MAX_TITLE: usize = 200;
 const MAX_BODY: usize = 2000;
 const MAX_TIMEOUT_SECONDS: f64 = 3600.0;
 
+const MAX_ACTIONS: usize = 4;
+const MAX_WAIT_SECONDS: f64 = 120.0;
+
 pub fn run(env: &Env<'_>, params: &Params) -> Outcome {
-    match build(params) {
-        Ok(notification) => match env.bus.notify(&notification) {
+    let notification = match build(params) {
+        Ok(notification) => notification,
+        Err(error) => return Outcome::fail(error),
+    };
+    if notification.actions.is_empty() {
+        return match env.bus.notify(&notification) {
             Ok(id) => Outcome::ok(json!({ "posted": true, "id": id })),
             Err(error) => Outcome::fail(format!("Could not post the notification: {error}")),
-        },
-        Err(error) => Outcome::fail(error),
+        };
     }
+    let wait = number(params, "waitSeconds").unwrap_or(0.0);
+    if !(0.0..=MAX_WAIT_SECONDS).contains(&wait) {
+        return Outcome::fail(format!(
+            "waitSeconds must be between 0 and {MAX_WAIT_SECONDS}"
+        ));
+    }
+    let token = format!("n{}", crate::control::kill::now_ms());
+    match env
+        .bus
+        .notify_actions(&notification, Duration::from_secs_f64(wait), &token)
+    {
+        Ok(posted) => Outcome::ok(json!({
+            "posted": true,
+            "id": posted.id,
+            "ref": token,
+            "waited": wait > 0.0,
+            "action": posted.action,
+            "closed": posted.closed_reason.is_some() && posted.action.is_none(),
+        })),
+        Err(error) => Outcome::fail(format!("Could not post the notification: {error}")),
+    }
+}
+
+fn parse_actions(params: &Params) -> Result<Vec<(String, String)>, String> {
+    let Some(value) = params.get("actions") else {
+        return Ok(Vec::new());
+    };
+    let Some(items) = value.as_array() else {
+        return Err("actions must be a list of {id, label}".into());
+    };
+    if items.len() > MAX_ACTIONS {
+        return Err(format!("at most {MAX_ACTIONS} actions"));
+    }
+    let mut out: Vec<(String, String)> = Vec::new();
+    for item in items {
+        let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let label = item
+            .get("label")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let valid_id = !id.is_empty()
+            && id.len() <= 64
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        if !valid_id {
+            return Err("each action needs an id of letters, digits, _ or -".into());
+        }
+        if label.is_empty() || label.chars().count() > 40 {
+            return Err("each action needs a label of up to 40 characters".into());
+        }
+        if out.iter().any(|(existing, _)| existing == id) {
+            return Err(format!("duplicate action id '{id}'"));
+        }
+        out.push((id.to_string(), label.to_string()));
+    }
+    Ok(out)
 }
 
 fn build(params: &Params) -> Result<Notification, String> {
@@ -52,6 +118,7 @@ fn build(params: &Params) -> Result<Notification, String> {
         body,
         urgency,
         timeout_ms,
+        actions: parse_actions(params)?,
     })
 }
 
@@ -77,7 +144,8 @@ mod tests {
                 summary: "Tea".to_string(),
                 body: "ready".to_string(),
                 urgency: 1,
-                timeout_ms: -1
+                timeout_ms: -1,
+                actions: Vec::new()
             }
         );
     }
@@ -126,5 +194,51 @@ mod tests {
         fakes.bus.notify = Err("no daemon".to_string());
         let out = call(&fakes, json!({"title": "x"}));
         assert!(out.error.unwrap().contains("no daemon"));
+    }
+
+    #[test]
+    fn actions_go_through_the_action_path_and_report_the_choice() {
+        let mut fakes = Fakes::default();
+        fakes.bus.posted = Ok(super::super::env::Posted {
+            id: 12,
+            action: Some("do".into()),
+            closed_reason: None,
+        });
+        let out = call(
+            &fakes,
+            json!({"title": "Disk is full", "actions": [{"id": "do", "label": "Clean up"}, {"id": "later", "label": "Not now"}], "waitSeconds": 30}),
+        );
+        let data = out.data.unwrap();
+        assert_eq!(data["action"], "do");
+        assert_eq!(data["waited"], true);
+        assert!(data["ref"].as_str().unwrap().starts_with('n'));
+        let sent = fakes.bus.notifications.lock().unwrap()[0].clone();
+        assert_eq!(sent.actions.len(), 2);
+    }
+
+    #[test]
+    fn bad_actions_are_rejected() {
+        let fakes = Fakes::default();
+        let bad = |actions: Value| {
+            call(&fakes, json!({"title": "x", "actions": actions}))
+                .error
+                .is_some()
+        };
+        assert!(bad(json!("do")));
+        assert!(bad(json!([{"id": "a b", "label": "x"}])));
+        assert!(bad(json!([{"id": "a", "label": ""}])));
+        assert!(bad(
+            json!([{"id": "a", "label": "x"}, {"id": "a", "label": "y"}])
+        ));
+        assert!(bad(json!([1, 2, 3, 4, 5]
+            .iter()
+            .map(|i| json!({"id": format!("a{i}"), "label": "x"}))
+            .collect::<Vec<_>>())));
+        let wait = call(
+            &fakes,
+            json!({"title": "x", "actions": [{"id": "a", "label": "A"}], "waitSeconds": 999}),
+        );
+        assert!(wait.error.unwrap().contains("waitSeconds"));
+        assert!(fakes.bus.notifications.lock().unwrap().is_empty());
     }
 }

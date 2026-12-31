@@ -35,7 +35,11 @@ const entry = (seq: number, outcome: AuditEntry["outcome"]): AuditEntry => ({
   hash: "1".repeat(64),
 });
 
-async function mount(initial: Partial<ControlStatus> = {}, entries: AuditEntry[] = []) {
+async function mount(
+  initial: Partial<ControlStatus> = {},
+  entries: AuditEntry[] = [],
+  capabilities: string[] = [],
+) {
   let status: ControlStatus = {
     killed: false,
     since: null,
@@ -75,7 +79,10 @@ async function mount(initial: Partial<ControlStatus> = {}, entries: AuditEntry[]
       message: null,
     })),
   };
-  const h = (harness = await createHarness({ control: api }));
+  const h = (harness = await createHarness({
+    control: api,
+    pc: { capabilities: async () => capabilities },
+  }));
   render(
     <StoresProvider stores={h.stores}>
       <ControlScreen />
@@ -119,6 +126,22 @@ describe("Control Center", () => {
     expect(screen.getByText("pc_media")).toBeInTheDocument();
     expect(screen.getByText("Stopped by the kill switch", { exact: false })).toBeInTheDocument();
     expect(screen.getByText("Log verified (2)")).toBeInTheDocument();
+  });
+
+  it("lists what Jarvis can do on this computer", async () => {
+    await mount({}, [], ["pc:exec", "pc:files", "pc:clipboard", "pc:custom"]);
+    await waitFor(() => expect(screen.getByText("Shell commands")).toBeInTheDocument());
+    expect(screen.getByText("Files")).toBeInTheDocument();
+    expect(screen.getByText(/Deletes go to the Trash/)).toBeInTheDocument();
+    expect(screen.getByText("Clipboard")).toBeInTheDocument();
+    expect(screen.getByText("pc:custom")).toBeInTheDocument();
+  });
+
+  it("says so when computer control is not available", async () => {
+    await mount();
+    await waitFor(() =>
+      expect(screen.getByText(/Computer control is not available/)).toBeInTheDocument(),
+    );
   });
 
   it("explains an empty activity list and an unknown session state", async () => {

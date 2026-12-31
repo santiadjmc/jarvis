@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PcApprovalRelay, PcOutcome } from "@/lib/pc";
+import type { PcApprovalRelay, PcNotificationAction, PcOutcome } from "@/lib/pc";
 import { createMemoryStub } from "@/lib/memory";
 import { DEFAULT_PREFS, type PrefsStorage } from "@/lib/prefs";
 import { immediateSchedule } from "@/lib/scheduler";
@@ -19,6 +19,7 @@ afterEach(() => {
 async function setup(execute: () => Promise<PcOutcome> = async () => ({ success: true })) {
   const run = vi.fn(execute);
   const relayHandlers: Array<(relay: PcApprovalRelay) => void> = [];
+  const actionHandlers: Array<(action: PcNotificationAction) => void> = [];
   const fake = createFakeBridge({
     stored: { url: "ws://nas:3000/ws", hasKey: true },
     autoReply: defaultReplies,
@@ -27,6 +28,12 @@ async function setup(execute: () => Promise<PcOutcome> = async () => ({ success:
       execute: run,
       relayApproval: async (relay) => {
         for (const handler of relayHandlers) handler(relay);
+      },
+      onNotificationAction: async (handler) => {
+        actionHandlers.push(handler);
+        return () => {
+          actionHandlers.splice(actionHandlers.indexOf(handler), 1);
+        };
       },
       onApprovalRelay: async (handler) => {
         relayHandlers.push(handler);
@@ -83,13 +90,29 @@ async function setup(execute: () => Promise<PcOutcome> = async () => ({ success:
     });
     return requestId;
   };
-  return { main, overlay, run, frames, dispatch };
+  const answer = (action: PcNotificationAction) => {
+    for (const handler of [...actionHandlers]) handler(action);
+  };
+  return { main, overlay, run, frames, dispatch, answer };
 }
 
 describe("device call ownership across windows", () => {
   it("registers the device once, from the main window", async () => {
     const { frames } = await setup();
     await vi.waitFor(() => expect(frames("device_hello")).toHaveLength(1));
+  });
+
+  it("reports the button chosen on a desktop notification once, from the owner", async () => {
+    const { frames, answer } = await setup();
+    await vi.waitFor(() => expect(frames("device_hello")).toHaveLength(1));
+    answer({ ref: "n1", event: "invoked", action: "do", title: "Disk is full" });
+    await vi.waitFor(() => expect(frames("notification_action")).toHaveLength(1));
+    expect(frames("notification_action")[0]).toMatchObject({
+      ref: "n1",
+      event: "invoked",
+      action: "do",
+      title: "Disk is full",
+    });
   });
 
   it("approving in the main window runs the tool once and sends one result", async () => {

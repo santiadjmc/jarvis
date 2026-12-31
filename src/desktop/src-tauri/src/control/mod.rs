@@ -119,6 +119,18 @@ impl ControlState {
         }
     }
 
+    pub fn note(&self, tool: &str, args: String, summary: String) {
+        let started = now_ms();
+        let meta = CallMeta {
+            call_id: format!("note-{started}-{}", fastrand::u32(..)),
+            tool: tool.to_string(),
+            session_id: None,
+            risk: Some("R0".into()),
+            args,
+        };
+        self.record(&meta, started, "ok", summary);
+    }
+
     pub fn status(&self, kill: &KillSwitch) -> ControlStatus {
         let info = kill.info();
         let log = self.log();
@@ -254,6 +266,18 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].outcome, "ok");
         assert_eq!(entries[0].session_id, "s1");
+        assert!(state.log().unwrap().verify().ok);
+        let _ = std::fs::remove_dir_all(state.dir());
+    }
+
+    #[tokio::test]
+    async fn a_note_is_chained_like_any_other_entry() {
+        let state = state("note");
+        state.note("pc_notify_action", "{}".into(), "invoked do".into());
+        state.note("pc_notify_action", "{}".into(), "closed".into());
+        let entries = state.log().unwrap().after(None, 10);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].tool, "pc_notify_action");
         assert!(state.log().unwrap().verify().ok);
         let _ = std::fs::remove_dir_all(state.dir());
     }

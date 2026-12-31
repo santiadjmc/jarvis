@@ -52,12 +52,14 @@ const BASE: Record<string, RiskTier> = {
     pc_system_info: "R0",
     pc_services: "R0",
     pc_files: "R0",
+    pc_clipboard: "R1",
 };
 
 const ACTION_OVERRIDES: Record<string, Record<string, RiskTier>> = {
     pc_media: { list: "R0", status: "R0" },
     pc_volume: { get: "R0" },
     pc_windows: { list: "R0", close: "R2" },
+    pc_clipboard: { status: "R0", read: "R0", write: "R1", clear: "R1" },
     pc_files: { list: "R0", stat: "R0", read: "R0", search: "R0", history: "R0", write: "R2", mkdir: "R2", move: "R2", copy: "R2", delete: "R2", undo: "R2" },
     pc_processes: { list: "R0", inspect: "R0", kill: "R2" },
     pc_services: { list: "R0", status: "R0", journal: "R0", start: "R2", stop: "R2", restart: "R2", enable: "R3", disable: "R3" },
