@@ -741,6 +741,7 @@ export function createChatStore(deps: ChatDeps): ChatStore {
           })
           .catch(() => undefined);
         let stopRelay: (() => void) | null = null;
+        let stopActions: (() => void) | null = null;
         let stopped = false;
         if (deviceOwner) {
           bridge.pc
@@ -749,11 +750,29 @@ export function createChatStore(deps: ChatDeps): ChatStore {
             })
             .then((unlisten) => (stopped ? unlisten() : (stopRelay = unlisten)))
             .catch(() => undefined);
+          bridge.pc
+            .onNotificationAction((answer) => {
+              try {
+                liveClient(connection)?.send({
+                  type: "notification_action",
+                  ref: answer.ref,
+                  event: answer.event,
+                  action: answer.action ?? null,
+                  reason: answer.reason ?? null,
+                  title: answer.title,
+                });
+              } catch {
+                return;
+              }
+            })
+            .then((unlisten) => (stopped ? unlisten() : (stopActions = unlisten)))
+            .catch(() => undefined);
         }
         const stopLink = watchLink(connection, { attach, lost });
         return () => {
           stopped = true;
           stopRelay?.();
+          stopActions?.();
           stopLink();
         };
       },

@@ -12,7 +12,7 @@ import {
 import type { AuditEntry } from "@/lib/control";
 import { formatDuration } from "@/lib/format";
 import { captureChord, displayChord } from "@/lib/hotkey";
-import { useConnection, useControl, useControlStore } from "@/state/context";
+import { useBridge, useConnection, useControl, useControlStore } from "@/state/context";
 
 const OUTCOME: Record<AuditEntry["outcome"], { tone: PillTone; label: string }> = {
   ok: { tone: "success", label: "Done" },
@@ -229,6 +229,61 @@ function Sessions() {
   );
 }
 
+const CAPABILITIES: Record<string, { label: string; detail: string }> = {
+  "pc:exec": {
+    label: "Shell commands",
+    detail: "Read-only ones run freely, anything else asks first",
+  },
+  "pc:processes": { label: "Processes", detail: "List and inspect; stopping one is by pid only" },
+  "pc:sysinfo": { label: "System info", detail: "CPU, memory, disks and GPU" },
+  "pc:services": { label: "User services", detail: "systemd --user; system units are read-only" },
+  "pc:files": { label: "Files", detail: "Deletes go to the Trash and can be undone" },
+  "pc:clipboard": { label: "Clipboard", detail: "Treated as untrusted text" },
+  "pc:notify": { label: "Notifications", detail: "With buttons you can answer from" },
+  "pc:media": { label: "Media", detail: "Play, pause and skip" },
+  "pc:volume": { label: "Volume", detail: "Read and change" },
+  "pc:windows": { label: "Windows", detail: "List and manage" },
+  "pc:launch": { label: "Open apps and links", detail: "Asks first" },
+  "pc:lock_screen": { label: "Lock screen", detail: "Asks first" },
+};
+
+function Capabilities() {
+  const bridge = useBridge();
+  const [available, setAvailable] = useState<string[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    bridge.pc
+      .capabilities()
+      .then((list) => live && setAvailable(list))
+      .catch(() => live && setAvailable([]));
+    return () => {
+      live = false;
+    };
+  }, [bridge]);
+  return (
+    <Panel title="What Jarvis can do here">
+      {available === null ? null : available.length === 0 ? (
+        <Empty>Computer control is not available on this system.</Empty>
+      ) : (
+        <ul className="control-list">
+          {available.map((capability) => {
+            const info = CAPABILITIES[capability];
+            return (
+              <li key={capability} className="control-row">
+                <div>
+                  <p className="control-row__title">{info?.label ?? capability}</p>
+                  {info ? <p className="control-row__meta">{info.detail}</p> : null}
+                </div>
+                <StatusPill tone="success">Available</StatusPill>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
 function Activity() {
   const audit = useControl((state) => state.audit);
   const check = useControl((state) => state.check);
@@ -281,6 +336,7 @@ export function ControlScreen() {
         <KillSwitch />
         <Shortcut />
         <Sessions />
+        <Capabilities />
         <Activity />
       </div>
     </div>
