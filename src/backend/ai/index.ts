@@ -48,6 +48,7 @@ import { getAttachmentMeta, isValidRef } from "../attachments/store";
 import { thinkingRequest } from "./thinking";
 import { formatBytes, providerImageLimit } from "../attachments/limits";
 import type { ImageRef, ThinkingBlock } from "../types/ai";
+import { extractDeviceImages, loadImageParts } from "../tools/deviceImages";
 
 
 function maxToolTurns(): number {
@@ -695,11 +696,14 @@ class AIOrchestrator {
         };
     }
 
-    private toolOutcome(conversationId: string, callId: string): HarnessToolResult {
+    private async toolOutcome(conversationId: string, callId: string): Promise<HarnessToolResult> {
         const messages = conversationManager.get(conversationId)?.messages ?? [];
         for (let i = messages.length - 1; i >= 0; i--) {
             const m = messages[i];
-            if (m.role === "tool" && m.tool_call_id === callId) return { text: m.content, isError: toolResultFailed(m.content) };
+            if (m.role === "tool" && m.tool_call_id === callId) {
+                const images = await loadImageParts(m.images);
+                return { text: m.content, isError: toolResultFailed(m.content), ...(images.length > 0 ? { images } : {}) };
+            }
         }
         return { text: "The tool did not return a result.", isError: true };
     }
@@ -820,12 +824,13 @@ class AIOrchestrator {
             return;
         }
 
-        const result: ToolResult = {
+        const extracted = await extractDeviceImages(name, {
             success: outcome.success,
             data: outcome.data ?? null,
-            error: outcome.error, 
+            error: outcome.error,
             executionTimeMs: outcome.executionTimeMs ?? 0,
-        };
+        });
+        const result: ToolResult = extracted.result;
         recordToolAudit({
             level, tool: name, args: sendableParams, approval: !gate.needsApproval ? (approvalsAuto || gate.sessionId ? "auto" : "not-required") : "user",
             success: result.success, summary: summarize(result.success ? result.data : result.error),
@@ -844,6 +849,7 @@ class AIOrchestrator {
             timestamp: Date.now(),
             tool_name: name,
             tool_call_id: callId,
+            ...(extracted.images.length > 0 ? { images: extracted.images } : {}),
         });
 
         Log.info("Device tool completed", {

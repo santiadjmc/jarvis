@@ -46,6 +46,7 @@ const BASE: Record<string, RiskTier> = {
     pc_launch: "R1",
     pc_notify: "R1",
     pc_windows: "R1",
+    pc_screenshot: "R1",
     pc_lock_screen: "R2",
     pc_exec: "R2",
     pc_processes: "R0",
@@ -58,7 +59,7 @@ const BASE: Record<string, RiskTier> = {
 const ACTION_OVERRIDES: Record<string, Record<string, RiskTier>> = {
     pc_media: { list: "R0", status: "R0" },
     pc_volume: { get: "R0" },
-    pc_windows: { list: "R0", close: "R2" },
+    pc_windows: { list: "R0", active: "R0", close: "R2" },
     pc_clipboard: { status: "R0", read: "R0", write: "R1", clear: "R1" },
     pc_files: { list: "R0", stat: "R0", read: "R0", search: "R0", history: "R0", write: "R2", mkdir: "R2", move: "R2", copy: "R2", delete: "R2", undo: "R2" },
     pc_processes: { list: "R0", inspect: "R0", kill: "R2" },
@@ -108,6 +109,10 @@ function escalate(name: string, params: Record<string, unknown>, base: RiskTier)
         case "pc_files":
             if (isProtectedPath(params.path) || isProtectedPath(params.to)) return "R3";
             if (params.action === "write" && params.overwrite === true) return "R3";
+            return base;
+        case "pc_screenshot":
+            if (params.allowSensitive === true) return "R3";
+            if (params.redact === false) return maxRisk(base, "R2");
             return base;
         case "pc_processes":
         case "pc_services":

@@ -38,6 +38,7 @@ export interface HarnessToolCall {
 export interface HarnessToolResult {
     text: string;
     isError: boolean;
+    images?: ImagePart[];
 }
 
 export interface HarnessVoiceContext {
