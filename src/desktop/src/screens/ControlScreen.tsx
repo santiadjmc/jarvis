@@ -10,7 +10,7 @@ import {
   type PillTone,
 } from "@/components/ui";
 import type { AuditEntry } from "@/lib/control";
-import type { PcScreenConfig, PcScreenStatus } from "@/lib/pc";
+import type { PcScreenConfig, PcScreenStatus, PcSharingStatus } from "@/lib/pc";
 import { formatDuration } from "@/lib/format";
 import { captureChord, displayChord } from "@/lib/hotkey";
 import { useBridge, useConnection, useControl, useControlStore } from "@/state/context";
@@ -295,6 +295,28 @@ const WINDOW_SOURCES: Record<PcScreenStatus["windows"], string> = {
   none: "Not available on this desktop",
 };
 
+const SHARING: Record<PcSharingStatus["state"], { tone: PillTone; label: string }> = {
+  ready: { tone: "success", label: "Allowed" },
+  needs_consent: { tone: "neutral", label: "Not allowed yet" },
+  revoked: { tone: "warning", label: "Permission lost" },
+  unsupported: { tone: "neutral", label: "Not available" },
+};
+
+function sharingDetail(sharing: PcSharingStatus): string {
+  switch (sharing.state) {
+    case "ready":
+      return `Remembered since ${new Date((sharing.grantedAt ?? 0) * 1000).toLocaleDateString()}, renewed on every use${
+        sharing.uses ? ` (${sharing.uses} so far)` : ""
+      }. The desktop shows its own sharing indicator while a picture is taken.`;
+    case "needs_consent":
+      return "Grant access once and Jarvis can take screenshots without asking again, even where the screenshot tools are missing.";
+    case "revoked":
+      return `The saved permission stopped working (${sharing.reason ?? "revoked"}). Grant it again to continue.`;
+    default:
+      return sharing.reason ?? "This desktop cannot share the screen with Jarvis.";
+  }
+}
+
 function splitList(value: string): string[] {
   return value
     .split(/[\n,]/)
@@ -309,6 +331,7 @@ function ScreenPanel() {
   const [sensitive, setSensitive] = useState("");
   const [saved, setSaved] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
     let live = true;
     bridge.pc
@@ -343,6 +366,21 @@ function ScreenPanel() {
       setProblem(error instanceof Error ? error.message : String(error));
     }
   };
+  const changeSharing = async (action: () => Promise<PcSharingStatus | void>) => {
+    setProblem(null);
+    setBusy(true);
+    try {
+      const next = await action();
+      const fresh = await bridge.pc.screenStatus();
+      if (fresh) setStatus(fresh);
+      else if (next) setStatus({ ...status, sharing: next });
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const sharing = SHARING[status.sharing.state];
   return (
     <Panel title="Screen capture">
       <ul className="control-list">
@@ -369,7 +407,32 @@ function ScreenPanel() {
             {status.redaction ? "Can blank windows" : "Cannot blank windows"}
           </StatusPill>
         </li>
+        <li className="control-row">
+          <div>
+            <p className="control-row__title">Screen sharing permission</p>
+            <p className="control-row__meta">{sharingDetail(status.sharing)}</p>
+          </div>
+          <StatusPill tone={sharing.tone}>{sharing.label}</StatusPill>
+        </li>
       </ul>
+      {status.sharing.state === "needs_consent" || status.sharing.state === "revoked" ? (
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={() => void changeSharing(() => bridge.pc.grantScreenSharing())}
+        >
+          Grant access
+        </Button>
+      ) : null}
+      {status.sharing.state === "ready" ? (
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={() => void changeSharing(() => bridge.pc.forgetScreenSharing())}
+        >
+          Forget permission
+        </Button>
+      ) : null}
       <label className="control-field">
         <span className="control-row__title">Blank out these apps (one per line)</span>
         <textarea

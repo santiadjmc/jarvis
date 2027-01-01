@@ -275,6 +275,8 @@ pub fn run() {
             pc::commands::pc_execute,
             pc::commands::pc_screen_status,
             pc::commands::pc_screen_config_set,
+            pc::commands::pc_screen_consent,
+            pc::commands::pc_screen_forget,
             updater::updater_status,
             updater::updater_check,
             updater::updater_install,

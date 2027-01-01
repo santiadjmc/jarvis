@@ -1,4 +1,6 @@
 mod capture;
+pub mod cast;
+pub mod cast_portal;
 pub mod config;
 mod picture;
 pub mod portal;
@@ -10,7 +12,22 @@ use sha2::{Digest, Sha256};
 use super::env::Env;
 use super::wm::{self, Rect, Snapshot};
 use super::{text, Outcome, Params};
+use cast::Store;
 use config::{matches, ScreenConfig, MAX_LONG_EDGE, MIN_LONG_EDGE};
+
+fn store() -> Option<Store> {
+    config::dir().map(Store::in_dir)
+}
+
+pub fn consent(env: &Env<'_>) -> Result<Value, String> {
+    let store = store().ok_or("the settings folder is not ready yet")?;
+    cast::consent(env, &store)
+}
+
+pub fn forget() -> Result<(), String> {
+    let store = store().ok_or("the settings folder is not ready yet")?;
+    store.forget()
+}
 
 pub fn set_dir(dir: std::path::PathBuf) {
     config::set_dir(dir);
@@ -23,15 +40,26 @@ pub fn run(env: &Env<'_>, params: &Params, risk: Option<&str>) -> Outcome {
         risk,
         capture::Session::detect(),
         &ScreenConfig::load(),
+        store().as_ref(),
     )
     .into()
 }
 
 pub fn status(env: &Env<'_>) -> Value {
-    status_with(env, capture::Session::detect(), &ScreenConfig::load())
+    status_with(
+        env,
+        capture::Session::detect(),
+        &ScreenConfig::load(),
+        store().as_ref(),
+    )
 }
 
-fn status_with(env: &Env<'_>, session: capture::Session, config: &ScreenConfig) -> Value {
+fn status_with(
+    env: &Env<'_>,
+    session: capture::Session,
+    config: &ScreenConfig,
+    cast: Option<&Store>,
+) -> Value {
     let windows = if env.bus.kwin_present() {
         "kwin"
     } else if env.runner.exists("wmctrl") {
@@ -39,12 +67,17 @@ fn status_with(env: &Env<'_>, session: capture::Session, config: &ScreenConfig) 
     } else {
         "none"
     };
-    let methods = capture::available(env, session);
+    let methods = capture::available(env, session, cast);
+    let sharing = match cast {
+        Some(store) => cast::status(env, store),
+        None => json!({ "state": "unsupported", "reason": "the settings folder is not ready yet" }),
+    };
     json!({
         "session": if session == capture::Session::Wayland { "wayland" } else { "x11" },
         "methods": methods,
         "windows": windows,
         "redaction": windows != "none",
+        "sharing": sharing,
         "config": config,
     })
 }
@@ -154,6 +187,7 @@ fn run_inner(
     risk: Option<&str>,
     session: capture::Session,
     config: &ScreenConfig,
+    cast: Option<&Store>,
 ) -> Result<Value, String> {
     let request = parse(params)?;
     if request.allow_sensitive && rank(risk) < 3 {
@@ -195,7 +229,7 @@ fn run_inner(
         }
     }
 
-    let grab = capture::grab(env, session)?;
+    let grab = capture::grab(env, session, cast)?;
     let mut image = picture::decode(&grab.bytes)?;
     let monitors: Vec<Rect> = snapshot.monitors.iter().map(|m| m.geometry).collect();
     let bounds = picture::union(&monitors).unwrap_or(Rect {
@@ -365,6 +399,7 @@ mod tests {
             risk,
             Session::Wayland,
             &ScreenConfig::default(),
+            None,
         )
     }
 
@@ -587,14 +622,19 @@ mod tests {
             ..Fakes::default()
         };
         fakes.bus.kwin = false;
-        let status = status_with(&fakes.env(), Session::Wayland, &ScreenConfig::default());
+        let status = status_with(
+            &fakes.env(),
+            Session::Wayland,
+            &ScreenConfig::default(),
+            None,
+        );
         assert_eq!(status["session"], "wayland");
         assert_eq!(status["methods"], json!(["grim", "the screenshot portal"]));
         assert_eq!(status["windows"], "none");
         assert_eq!(status["redaction"], false);
         assert_eq!(status["config"]["longEdge"], 1280);
         fakes.bus.kwin = true;
-        let status = status_with(&fakes.env(), Session::X11, &ScreenConfig::default());
+        let status = status_with(&fakes.env(), Session::X11, &ScreenConfig::default(), None);
         assert_eq!(status["windows"], "kwin");
         assert_eq!(status["redaction"], true);
     }
