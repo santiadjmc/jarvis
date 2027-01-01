@@ -170,7 +170,9 @@ export class McpBridge {
             run.onCall?.();
             try {
                 const out = await run.runTool({ id: `call_${randomBytes(8).toString("hex")}`, name, arguments: args });
-                return rpcResult(msg.id, { content: [{ type: "text", text: out.text }], isError: out.isError });
+                const content: unknown[] = [{ type: "text", text: out.text }];
+                for (const image of out.images ?? []) content.push({ type: "image", data: image.data, mimeType: image.mime });
+                return rpcResult(msg.id, { content, isError: out.isError });
             } catch (err: any) {
                 return fail(String(err?.message ?? err));
             }

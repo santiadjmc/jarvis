@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuditEntry, ControlApi, ControlStatus } from "@/lib/control";
+import type { PcApi } from "@/lib/pc";
 import { ControlScreen } from "@/screens/ControlScreen";
 import { StoresProvider } from "@/state/StoresProvider";
 import { createHarness, type Harness } from "@/test/harness";
@@ -39,6 +40,7 @@ async function mount(
   initial: Partial<ControlStatus> = {},
   entries: AuditEntry[] = [],
   capabilities: string[] = [],
+  pc: Partial<PcApi> = {},
 ) {
   let status: ControlStatus = {
     killed: false,
@@ -81,7 +83,7 @@ async function mount(
   };
   const h = (harness = await createHarness({
     control: api,
-    pc: { capabilities: async () => capabilities },
+    pc: { capabilities: async () => capabilities, ...pc },
   }));
   render(
     <StoresProvider stores={h.stores}>
@@ -91,6 +93,14 @@ async function mount(
   await waitFor(() => expect(h.stores.control.getState().local).not.toBeNull());
   return { h, api };
 }
+
+const screenStatus = {
+  session: "wayland" as const,
+  methods: ["spectacle", "the screenshot portal"],
+  windows: "kwin" as const,
+  redaction: true,
+  config: { longEdge: 1280, redactApps: ["keepassxc"], sensitiveApps: ["keepassxc", "bitwarden"] },
+};
 
 describe("Control Center", () => {
   it("shows the shortcut and that control is on", async () => {
@@ -126,6 +136,28 @@ describe("Control Center", () => {
     expect(screen.getByText("pc_media")).toBeInTheDocument();
     expect(screen.getByText("Stopped by the kill switch", { exact: false })).toBeInTheDocument();
     expect(screen.getByText("Log verified (2)")).toBeInTheDocument();
+  });
+
+  it("shows how screenshots work here and saves the blank-out lists", async () => {
+    const saveScreenConfig = vi.fn(async (config) => config);
+    await mount({}, [], ["pc:screen"], {
+      screenStatus: async () => screenStatus,
+      saveScreenConfig,
+    });
+    await waitFor(() => expect(screen.getByText("Screen capture")).toBeInTheDocument());
+    expect(screen.getByText(/spectacle, the screenshot portal/)).toBeInTheDocument();
+    expect(screen.getByText("KDE Plasma (KWin)")).toBeInTheDocument();
+    expect(screen.getByText("Can blank windows")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Apps to blank out"), {
+      target: { value: "keepassxc\n Signal, bank " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+    expect(saveScreenConfig).toHaveBeenCalledWith({
+      longEdge: 1280,
+      redactApps: ["keepassxc", "Signal", "bank"],
+      sensitiveApps: ["keepassxc", "bitwarden"],
+    });
   });
 
   it("lists what Jarvis can do on this computer", async () => {

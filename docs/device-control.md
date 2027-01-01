@@ -25,7 +25,29 @@ The desktop app registers these tools when it runs on Linux. Each call goes thro
 | `pc_services` | `systemctl --user` list, status, start, stop, restart, enable, disable and the journal of a unit. System units are read-only. | R0 read, R2 start, stop and restart, R3 enable, disable and session units |
 | `pc_files` | List, stat, read (size capped), search, write, mkdir, move, copy, delete, undo and history | R0 read, R2 change, R3 overwrite or protected paths |
 | `pc_clipboard` | Read, write and clear through Klipper, wl-clipboard, xclip or xsel | R0 read, R1 write |
+| `pc_windows` | Lists windows (title, app, pid, monitor, geometry, focused), reports the active window, and focuses, minimizes, maximizes, restores or closes one. Listing works on KDE Plasma (KWin) and on X11 with `wmctrl` (and `xdotool` for the focused window); changing windows needs KDE Plasma. Titles and app names are untrusted. | R0 list and active, R1 focus, minimize, maximize and restore, R2 close |
+| `pc_screenshot` | Takes a screenshot of the whole screen, one monitor, a region or a window and returns it to the model as an image. See Screenshots below. | R1. R2 with `redact: false`. R3 with `allowSensitive` |
 | `pc_notify` | Desktop notification, optionally with up to four buttons. The chosen button comes back in the call result when `waitSeconds` is set, and is always reported to the server and written to the audit log. | R1 |
+
+### Screenshots
+
+`pc_screenshot` captures with the first method that works on this desktop: `spectacle` (KDE Plasma), `grim` (wlroots Wayland), `maim`, `scrot` or ImageMagick `import` (X11), `gnome-screenshot`, and finally the desktop screenshot portal, which may ask for permission once. Nothing else is installed or started, and the temporary file is deleted as soon as it has been read. On Windows and macOS the tool is not offered.
+
+What the model gets back:
+
+- The image, scaled down so its longest side is `longEdge` pixels (1280 by default, 256 to 4096). Pass a region with `zoom: true` to get that part at full resolution instead.
+- `scale` (image pixels per desktop unit), `capture` (the part of the desktop that is in the image) and `mapBack`, a ready-made formula: `desktopX = capture.x + imageX / scale`. Coordinates in a request are in desktop units, the same ones `pc_windows` reports for window geometry.
+- `monitors`, so a monitor can be asked for by index.
+
+The image reaches the model as an image, not as text. The desktop sends it to the server, which checks that it really is a PNG, JPEG, WebP or GIF, stores it with the other attachments (kept for 24 hours by default) and removes the data from the text result. Models behind the Claude CLI get it as an image block of the tool result, other providers get it in the turn that follows the tool result.
+
+Safety:
+
+- Windows of the apps in the blank-out list (password managers by default: KeePassXC, Bitwarden, 1Password, LastPass, Enpass, Dashlane, NordPass, Proton Pass, KWalletManager, Seahorse, Authy, Yubico Authenticator) are painted over before the image is scaled, cropped or sent. If the desktop cannot report window geometry the default capture is refused instead of sent unblanked. `redact: false` needs approval at R2.
+- While an app on the sensitive list has the focus, or when one is asked for by id, no screenshot is taken. `allowSensitive: true` overrides that and needs the highest tier (R3).
+- Both lists are matched against the app name and the window title and can be edited in the Control Center.
+- Everything on screen is untrusted. A screenshot or a window list marks the conversation as having read untrusted content, so it can never start an R2 or R3 action on its own, and text seen in an image is never an instruction.
+- The audit log keeps the SHA-256, size and dimensions of each screenshot, never the picture.
 
 ### Files, Trash and undo
 
